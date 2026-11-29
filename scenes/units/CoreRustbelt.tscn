@@ -1,0 +1,55 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_7lamy"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_rustbelt.tres" id="2_h0x8s"]
+
+[node name="CoreRustbelt" type="Node3D"]
+script = ExtResource("1_7lamy")
+unit_role = "core"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_h0x8s")
+
+[node name="Floodlamp0" type="SpotLight3D" parent="."]
+transform = Transform3D(-1, 2.9154368e-08, -8.241823e-08, 0, 0.9427547, 0.3334871, 8.742278e-08, 0.3334871, -0.9427547, 0, 0.45999998, 1.58)
+light_energy = 2.4
+light_volumetric_fog_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 11.0
+spot_attenuation = 1.4
+spot_angle = 44.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp1" type="SpotLight3D" parent="."]
+transform = Transform3D(1.1924881e-08, 0.3334871, -0.9427547, 0, 0.9427547, 0.3334871, 1, -3.976794e-09, 1.1242237e-08, 1.58, 0.45999998, 9.67439e-17)
+light_energy = 2.4
+light_volumetric_fog_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 11.0
+spot_attenuation = 1.4
+spot_angle = 44.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp2" type="SpotLight3D" parent="."]
+transform = Transform3D(1, -5.8308736e-08, 1.6483646e-07, 0, 0.9427547, 0.3334871, -1.7484555e-07, -0.3334871, 0.9427547, 1.934878e-16, 0.45999998, -1.58)
+light_energy = 2.4
+light_volumetric_fog_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 11.0
+spot_attenuation = 1.4
+spot_angle = 44.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp3" type="SpotLight3D" parent="."]
+transform = Transform3D(1.3907092e-07, -0.3334871, 0.9427547, 0, 0.9427547, 0.3334871, -1, -4.6378357e-08, 1.3110976e-07, -1.58, 0.45999998, -2.902317e-16)
+light_energy = 2.4
+light_volumetric_fog_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 11.0
+spot_attenuation = 1.4
+spot_angle = 44.0
+spot_angle_attenuation = 0.7

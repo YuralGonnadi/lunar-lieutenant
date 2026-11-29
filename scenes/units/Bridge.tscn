@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_n60oa"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/bridge.tres" id="2_sila5"]
+
+[node name="Bridge" type="Node3D"]
+script = ExtResource("1_n60oa")
+unit_role = "bridge"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_sila5")
+
+[node name="WorkGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0)
+light_energy = 0.85
+light_volumetric_fog_energy = 0.55
+omni_range = 3.4
+omni_attenuation = 1.5

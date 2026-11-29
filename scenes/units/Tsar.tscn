@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_xquqe"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster.tres" id="2_jqdmb"]
+
+[node name="Tsar" type="Node3D"]
+script = ExtResource("1_xquqe")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_jqdmb")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.44, 0)
+light_energy = 1.4
+light_volumetric_fog_energy = 0.55
+omni_range = 3.6
+omni_attenuation = 1.5

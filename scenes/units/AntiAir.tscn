@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_u7sh0"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flak.tres" id="2_52xuf"]
+
+[node name="AntiAir" type="Node3D"]
+script = ExtResource("1_u7sh0")
+unit_role = "antiair"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_52xuf")
+
+[node name="WorkGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.78, 0)
+light_energy = 1.1
+light_volumetric_fog_energy = 0.55
+omni_range = 3.6
+omni_attenuation = 1.5

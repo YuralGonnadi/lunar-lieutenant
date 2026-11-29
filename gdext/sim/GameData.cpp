@@ -1,0 +1,150 @@
+#include "GameData.h"
+#include "../core/JsonMini.h"
+
+namespace ll {
+
+GameData& GameData::instance() {
+    static GameData g;
+    return g;
+}
+
+static UnitCategory parseCat(const std::string& s) {
+    if (s == "CORE") return UnitCategory::Core;
+    if (s == "INFRA") return UnitCategory::Infra;
+    if (s == "DEFENSE") return UnitCategory::Defense;
+    return UnitCategory::Ordnance;
+}
+
+void GameData::initBiomesAndColors() {
+    // 6 Authentic Solar-System Planetary Worlds (clean cold-space lighting, zero sickly green/yellow/purple cast)
+    _biomes = {
+        {0, "LUNA",    "Earth's Moon - Basalt mares & cratered silver highlands", {0.052f, 0.055f, 0.060f}, {0.145f, 0.146f, 0.150f}, {0.020f, 0.022f, 0.026f}, {0.38f, 0.16f, 0.62f}, {0.005f, 0.007f, 0.014f}, {0.016f, 0.020f, 0.034f}, {0.52f, 0.52f, 0.54f}, {0.10f, 0.11f, 0.14f}},
+        {1, "MARS",    "Red Planet - Iron-oxide canyons, mesas & dust dunes",    {0.082f, 0.038f, 0.026f}, {0.172f, 0.088f, 0.054f}, {0.032f, 0.016f, 0.012f}, {0.42f, 0.18f, 0.60f}, {0.009f, 0.006f, 0.010f}, {0.032f, 0.018f, 0.018f}, {0.54f, 0.50f, 0.46f}, {0.13f, 0.10f, 0.09f}},
+        {2, "EUROPA",  "Jovian Ice Moon - Glacial crust & mineral lineae",       {0.052f, 0.082f, 0.122f}, {0.152f, 0.194f, 0.232f}, {0.048f, 0.032f, 0.030f}, {0.36f, 0.16f, 0.64f}, {0.005f, 0.009f, 0.018f}, {0.016f, 0.028f, 0.048f}, {0.50f, 0.52f, 0.56f}, {0.09f, 0.12f, 0.16f}},
+        {3, "TITAN",   "Saturnian Moon - Hydrocarbon dunes & cryo-basins",       {0.062f, 0.046f, 0.034f}, {0.138f, 0.106f, 0.074f}, {0.022f, 0.018f, 0.014f}, {0.40f, 0.16f, 0.62f}, {0.008f, 0.007f, 0.010f}, {0.028f, 0.022f, 0.018f}, {0.53f, 0.49f, 0.44f}, {0.12f, 0.10f, 0.09f}},
+        {4, "TRITON",  "Neptunian Cryo-Moon - Nitrogen frost & cantaloupe ridges",{0.042f, 0.056f, 0.092f}, {0.126f, 0.148f, 0.186f}, {0.018f, 0.024f, 0.042f}, {0.36f, 0.16f, 0.64f}, {0.005f, 0.008f, 0.018f}, {0.016f, 0.024f, 0.046f}, {0.49f, 0.51f, 0.55f}, {0.09f, 0.11f, 0.15f}},
+        {5, "MIRANDA", "Uranian Moon - Chevron fault-scarps & ice coronae",      {0.044f, 0.052f, 0.064f}, {0.134f, 0.150f, 0.166f}, {0.016f, 0.020f, 0.026f}, {0.36f, 0.16f, 0.62f}, {0.005f, 0.007f, 0.014f}, {0.016f, 0.022f, 0.034f}, {0.51f, 0.52f, 0.55f}, {0.09f, 0.11f, 0.14f}},
+    };
+
+    // Deep, rich, saturated cold-space corporate liveries (zero pale/washed-out pastels)
+    _colors = {
+        {"EMERALD", {0.05f, 0.34f, 0.11f}, {0.10f, 0.56f, 0.18f}, {0.02f, 0.14f, 0.05f}},
+        {"CRIMSON", {0.42f, 0.07f, 0.08f}, {0.66f, 0.14f, 0.12f}, {0.18f, 0.03f, 0.03f}},
+        {"COBALT",  {0.08f, 0.20f, 0.48f}, {0.16f, 0.36f, 0.76f}, {0.03f, 0.08f, 0.20f}},
+        {"AMBER",   {0.46f, 0.24f, 0.05f}, {0.72f, 0.40f, 0.09f}, {0.20f, 0.10f, 0.02f}},
+        {"VIOLET",  {0.28f, 0.09f, 0.44f}, {0.48f, 0.18f, 0.72f}, {0.12f, 0.04f, 0.20f}},
+        {"STEEL",   {0.26f, 0.29f, 0.34f}, {0.44f, 0.48f, 0.56f}, {0.11f, 0.12f, 0.15f}},
+    };
+}
+
+void GameData::loadDefaults() {
+    _factions = {
+        {0, "IRONWORKS", "Vulcan Ironworks", "Commander Vance", "Cog-wheel foundry citadel with diagonal hazard deck", "gear_citadel", "iron", {0.98f, 0.72f, 0.16f}},
+        {1, "BIOSPHERE", "Solstice Biosphere", "Chief Botanist Aris", "Tri-lobe sculpted orbital pod & recessed iris cockpit", "tri_lobe", "bio", {0.28f, 0.94f, 0.56f}},
+        {2, "AETHERIUM", "Aetherium Directorate", "Director Nyx", "Swept delta-fin stabilizer wings & cryo core", "delta_core", "aeth", {0.30f, 0.84f, 1.00f}},
+        {3, "RUSTBELT", "Cinder Salvage Guild", "Foreman Krag", "Reinforced ring-barge hull & quad radial sponsons", "ring_barge", "rust", {0.96f, 0.36f, 0.24f}},
+    };
+    _units = {
+        {UnitType::CommandCore, "command_core", "Command Hub",      "CORE HUB",  UnitCategory::Core,     0, 5, 26.0f, 7.50f, 3, 7, 22.0f, 0.0f,  1.25f, true,  true,  false, true,  "Primary citadel (+7E/gen, 5 Armor)."},
+        {UnitType::Shell,       "shell",        "Artillery Bomb",   "BOMB",      UnitCategory::Ordnance, 1, 1,  0.0f, 2.20f, 3, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "1E explosive bomb (3 dmg + deep crater)."},
+        {UnitType::Repair,      "repair",       "Repair Charge",    "REPAIR",    UnitCategory::Infra,    1, 1,  0.0f, 2.60f, 0, 0,  0.0f, 2.60f, 0.90f, false, false, false, false, "Restores +2 Armor to friendly units in radius."},
+        {UnitType::Bridge,      "bridge",       "Water Bridge",     "BRIDGE",    UnitCategory::Infra,    1, 1,  0.0f, 1.50f, 0, 0, 10.0f, 3.20f, 0.85f, false, false, false, false, "1E untethered 1-Armor iron platform that lands in water so pipes can cross."},
+        {UnitType::Spike,       "spike",        "Anchor Spike",     "SPIKE",     UnitCategory::Ordnance, 3, 2,  0.0f, 1.20f, 1, 0, 10.0f, 0.0f,  1.00f, false, false, true,  true,  "Deals 1 dmg on impact and anchors tether."},
+        {UnitType::Reclaim,     "reclaim",      "Reclaim Beacon",   "RECLAIM",   UnitCategory::Infra,    3, 1,  0.0f, 1.75f, 0, 0,  0.0f, 1.75f, 0.90f, false, false, false, false, "Salvages friendly unit Armor into Energy."},
+        {UnitType::Mine,        "mine",         "Proximity Mine",   "MINE",      UnitCategory::Ordnance, 3, 1,  0.0f, 2.25f, 2, 0,  6.0f, 2.25f, 0.90f, false, false, true,  false, "Scatters 3 stealth proximity mines (2 dmg each)."},
+        {UnitType::Cluster,     "cluster",      "Cluster Bomb",     "CLUSTER",   UnitCategory::Ordnance, 1, 1,  0.0f, 1.30f, 1, 0,  0.0f, 0.0f,  0.90f, false, false, true,  false, "Splits into 5 scouting pellets (1 dmg each, tiny dent)."},
+        {UnitType::Flak,        "flak",         "Anti-Air Turret",  "ANTI-AIR",  UnitCategory::Defense,  1, 3,  0.0f, 1.50f, 1, 0, 16.0f, 15.0f, 1.00f, false, false, false, true,  "Launches high-speed homing interceptor missiles within 15u (2-cycle cooldown)."},
+        {UnitType::Tower,       "tower",        "Relay Tower",      "TOWER",     UnitCategory::Infra,    1, 3,  0.0f, 1.50f, 1, 0, 36.0f, 0.0f,  1.00f, false, false, false, true,  "Tethered 3-Armor sensor watchtower clearing 36u Fog of War (cannot launch)."},
+        {UnitType::Emp,         "emp",          "EMP Pulse",        "EMP",       UnitCategory::Ordnance, 3, 1,  0.0f,13.50f, 0, 0,  0.0f,13.50f, 1.00f, false, false, true,  false, "Disables shields & structures in 13.5u for 1 turn (fries on direct shield dome hit)."},
+        {UnitType::Scout,       "scout",        "Recon Balloon",    "BALLOON",   UnitCategory::Infra,    3, 2,  0.0f, 1.25f, 0, 0, 36.0f, 36.0f, 0.75f, false, false, false, false, "High-altitude sky aerostat flying far and lifting 36u fog."},
+        {UnitType::Crawler,     "crawler",      "Assault Crawler",  "CRAWLER",   UnitCategory::Ordnance, 7, 2,  0.0f, 2.75f, 4, 0, 12.0f, 18.0f, 1.12f, false, false, true,  false, "2-Armor walker marching at end of gen (4 dmg blast)."},
+        {UnitType::Missile,     "missile",      "Guided Missile",   "MISSILE",   UnitCategory::Ordnance, 3, 1,  0.0f, 2.90f, 4, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "Precision terminal-homing rocket (4 dmg)."},
+        {UnitType::Virus,       "virus",        "Virus Pod",        "VIRUS",     UnitCategory::Ordnance, 7, 1,  0.0f, 2.40f, 1, 0,  0.0f, 2.40f, 1.12f, false, false, true,  false, "Deals 1 dmg once, disables 1 turn, then spreads & clears itself."},
+        {UnitType::Collector,   "collector",    "Energy Collector", "COLLECTOR", UnitCategory::Infra,    7, 5,  0.0f,10.50f, 3, 3, 14.0f, 4.5f,  1.25f, false, false, false, true,  "+3E/gen on pool (+1E off). Violent 10.5u blast when powered."},
+        {UnitType::Shield,      "shield",       "Shield Generator", "SHIELD",    UnitCategory::Defense,  7, 3,  0.0f, 1.50f, 1, 0, 14.0f, 10.5f, 1.18f, false, false, false, true,  "Deflector dome frying incoming enemy fire & pods."},
+        {UnitType::Cannon,      "cannon",       "Offense Hub",      "OFFENSE",   UnitCategory::Ordnance, 7, 3, 46.8f, 1.75f, 1, 0, 18.0f, 0.0f,  1.25f, true,  false, false, true,  "Heavy artillery hub (46.8u range, weapons only)."},
+        {UnitType::Hub,         "hub",          "Auxiliary Hub",    "HUB",       UnitCategory::Infra,    7, 5, 26.0f, 7.50f, 3, 0, 20.0f, 0.0f,  1.25f, true,  true,  false, true,  "5-Armor secondary hub. Explodes violently if lost."},
+        {UnitType::Flare,       "flare",        "Flare Shell",      "FLARE",     UnitCategory::Ordnance, 1, 1,  0.0f, 0.80f, 0, 0, 20.0f, 20.0f, 0.5714f,false,false, true,  false, "Rocket-boosted (+75% range) flare showering glowing embers over 20u (shared vision)."},
+        {UnitType::Thumper,     "thumper",      "Seismic Thumper",  "THUMPER",   UnitCategory::Ordnance, 1, 1,  0.0f, 3.00f, 1, 0,  0.0f, 3.00f, 0.90f, false, false, true,  false, "1-dmg shockwave clearing mines & triggering water waves."},
+        {UnitType::Pylon,       "pylon",        "Tesla Pylon",      "TESLA",     UnitCategory::Defense,  1, 4,  0.0f, 1.25f, 0, 0, 12.0f, 8.0f,  1.00f, false, false, false, true,  "4-Armor magnetic decoy pulling weapons & Crawlers within 8u."},
+        {UnitType::Capacitor,   "capacitor",    "Capacitor Node",   "CAPACITOR", UnitCategory::Infra,    5, 3,  0.0f, 2.25f, 3, 0, 12.0f, 0.0f,  1.18f, false, false, false, true,  "Stores +1E/gen to redeem later; volatile scaled blast if lost."},
+        {UnitType::DroneBay,    "drone_bay",    "Repair Drone Bay", "DRONE BAY", UnitCategory::Infra,    3, 1,  0.0f, 1.25f, 0, 0, 12.0f, 10.0f, 1.00f, false, false, false, true,  "1-Armor auto-repair pad healing +1 HP/gen within 10u."},
+        {UnitType::BunkerBuster,"bunker_buster","Subterranean Tsar","TSAR",      UnitCategory::Ordnance, 7, 1,  0.0f, 1.60f, 5, 0,  0.0f, 0.0f,  1.12f, false, false, true,  false, "Launches underground on an inverse arc, erupting where it breaches the surface (5 dmg)."},
+        {UnitType::Leech,       "leech",        "Siphon Leech",     "LEECH",     UnitCategory::Ordnance, 7, 1,  0.0f, 2.25f, 1, 0,  0.0f, 2.25f, 1.12f, false, false, true,  false, "Latches onto enemy Collector/Hub stealing 2E/gen for 2 gens."},
+        {UnitType::MortarHub,   "mortar_hub",   "Siege Mortar Hub", "MORTAR",    UnitCategory::Ordnance, 7, 4, 39.0f, 2.25f, 2, 0, 20.0f, 0.0f,  1.25f, true,  false, false, true,  "4-Armor steep-arc weapons hub (39u range, 2x projectile vision)."},
+    };
+}
+
+bool GameData::load(const std::string& dataDir) {
+    initBiomesAndColors();
+    loadDefaults();
+
+    JsonVal fj;
+    if (JsonParser::loadFile(dataDir + "/factions.json", fj)) {
+        const auto* arr = fj.get("factions");
+        if (arr && arr->type == JsonVal::Array && arr->arr.size() >= 4) {
+            for (size_t i = 0; i < arr->arr.size() && i < _factions.size(); ++i) {
+                const auto& o = arr->arr[i];
+                _factions[i].code = o.getStr("code", _factions[i].code);
+                _factions[i].name = o.getStr("name", _factions[i].name);
+                _factions[i].commander = o.getStr("commander", _factions[i].commander);
+                _factions[i].tagline = o.getStr("tagline", _factions[i].tagline);
+                _factions[i].coreStyle = o.getStr("coreStyle", _factions[i].coreStyle);
+                _factions[i].voicePrefix = o.getStr("voicePrefix", _factions[i].voicePrefix);
+                if (const auto* tc = o.get("trimColor"); tc && tc->type == JsonVal::Array && tc->arr.size() == 3) {
+                    _factions[i].trimColor = {
+                        static_cast<float>(tc->arr[0].num),
+                        static_cast<float>(tc->arr[1].num),
+                        static_cast<float>(tc->arr[2].num)
+                    };
+                }
+            }
+        }
+    }
+
+    JsonVal uj;
+    if (JsonParser::loadFile(dataDir + "/units.json", uj)) {
+        const auto* arr = uj.get("units");
+        if (arr && arr->type == JsonVal::Array) {
+            for (size_t i = 0; i < arr->arr.size(); ++i) {
+                const auto& o = arr->arr[i];
+                int idx = unitIndex(o.getStr("id", ""));
+                if (idx < 0) continue;
+                UnitDef& u = _units[static_cast<size_t>(idx)];
+                u.id = o.getStr("id", u.id);
+                u.name = o.getStr("name", u.name);
+                u.shortName = o.getStr("shortName", u.shortName);
+                u.category = parseCat(o.getStr("category", "ORDNANCE"));
+                u.cost = o.getInt("cost", u.cost);
+                u.maxHp = o.getInt("maxHp", u.maxHp);
+                u.launchRange = static_cast<float>(o.getNum("launchRange", u.launchRange));
+                u.blastRadius = static_cast<float>(o.getNum("blastRadius", u.blastRadius));
+                u.damage = o.getInt("damage", u.damage);
+                u.energyIncome = o.getInt("energyIncome", u.energyIncome);
+                u.visionRadius = static_cast<float>(o.getNum("visionRadius", u.visionRadius));
+                u.effectRadius = static_cast<float>(o.getNum("effectRadius", u.effectRadius));
+                u.weight = static_cast<float>(o.getNum("weight", u.weight));
+                u.isLauncher = o.getBool("isLauncher", u.isLauncher);
+                u.canBuildStructures = o.getBool("canBuildStructures", u.canBuildStructures);
+                u.isWeapon = o.getBool("isWeapon", u.isWeapon);
+                u.requiresTether = o.getBool("requiresTether", u.requiresTether);
+                u.description = o.getStr("description", u.description);
+            }
+        }
+    }
+    return true;
+}
+
+const UnitDef& GameData::unit(UnitType t) const {
+    if (_units.empty()) const_cast<GameData*>(this)->loadDefaults();
+    return _units[static_cast<int>(t)];
+}
+
+int GameData::unitIndex(const std::string& id) const {
+    for (size_t i = 0; i < _units.size(); ++i) {
+        if (_units[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+} // namespace ll

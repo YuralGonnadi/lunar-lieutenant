@@ -1,0 +1,77 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_yfewa"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_biosphere.tres" id="2_tode8"]
+
+[node name="CoreBiosphere" type="Node3D"]
+script = ExtResource("1_yfewa")
+unit_role = "core"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_tode8")
+
+[node name="Floodlamp0" type="SpotLight3D" parent="."]
+transform = Transform3D(-1, 2.9154368e-08, -8.241823e-08, 0, 0.9427547, 0.3334871, 8.742278e-08, 0.3334871, -0.9427547, 0, 0.42, 1.72)
+light_energy = 2.0
+light_volumetric_fog_energy = 1.15
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 10.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp1" type="SpotLight3D" parent="."]
+transform = Transform3D(-0.4999999, 0.27242264, -0.8220621, 0, 0.94923544, 0.31456655, 0.86602545, 0.15728325, -0.47461763, 1.2990382, 0.32, 0.75)
+light_energy = 1.8
+light_volumetric_fog_energy = 1.1
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 9.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp2" type="SpotLight3D" parent="."]
+transform = Transform3D(0.4999999, 0.28880832, -0.8164495, 0, 0.9427547, 0.3334871, 0.86602545, -0.16674352, 0.47137725, 1.4895637, 0.42, -0.86)
+light_energy = 2.0
+light_volumetric_fog_energy = 1.15
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 10.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp3" type="SpotLight3D" parent="."]
+transform = Transform3D(1, -5.5000562e-08, 1.659696e-07, 0, 0.94923544, 0.31456655, -1.7484555e-07, -0.31456655, 0.94923544, 1.8369095e-16, 0.32, -1.5)
+light_energy = 1.8
+light_volumetric_fog_energy = 1.1
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 9.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp4" type="SpotLight3D" parent="."]
+transform = Transform3D(0.50000006, -0.2888083, 0.81644946, 0, 0.9427547, 0.3334871, -0.8660254, -0.16674356, 0.4713774, -1.4895637, 0.42, -0.86)
+light_energy = 2.0
+light_volumetric_fog_energy = 1.15
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 10.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7
+
+[node name="Floodlamp5" type="SpotLight3D" parent="."]
+transform = Transform3D(-0.5000002, -0.27242258, 0.8220619, 0, 0.94923544, 0.31456655, -0.86602527, 0.15728334, -0.4746179, -1.2990382, 0.32, 0.75)
+light_energy = 1.8
+light_volumetric_fog_energy = 1.1
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 9.5
+spot_attenuation = 1.4
+spot_angle = 42.0
+spot_angle_attenuation = 0.7

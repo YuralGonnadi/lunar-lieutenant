@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_m3q12"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/mine.tres" id="2_ubkfx"]
+
+[node name="Mine" type="Node3D"]
+script = ExtResource("1_m3q12")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_ubkfx")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.32, 0)
+light_energy = 0.7
+light_volumetric_fog_energy = 0.55
+omni_range = 2.4
+omni_attenuation = 1.5

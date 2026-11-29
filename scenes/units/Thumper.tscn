@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_n55kc"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/thumper.tres" id="2_tdm4j"]
+
+[node name="Thumper" type="Node3D"]
+script = ExtResource("1_n55kc")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_tdm4j")

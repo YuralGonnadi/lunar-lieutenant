@@ -1,0 +1,25 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_myum3"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/tower.tres" id="2_6muhr"]
+
+[node name="Tower" type="Node3D"]
+script = ExtResource("1_myum3")
+unit_role = "tower"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_6muhr")
+
+[node name="SearchlightPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+
+[node name="Searchlight" type="SpotLight3D" parent="SearchlightPivot"]
+transform = Transform3D(-1, 2.0780623e-08, -8.491706e-08, 0, 0.971338, 0.23770262, 8.742278e-08, 0.23770262, -0.971338, 0, 0, 0.4)
+light_energy = 3.2
+light_volumetric_fog_energy = 1.65
+shadow_enabled = true
+shadow_bias = 0.06
+spot_range = 16.0
+spot_attenuation = 1.2
+spot_angle = 26.0
+spot_angle_attenuation = 0.65

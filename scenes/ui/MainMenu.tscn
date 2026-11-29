@@ -1,0 +1,448 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/MainMenu.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/UnitPreview3D.gd" id="2_prev3d"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_deck"]
+bg_color = Color(0.04, 0.06, 0.11, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.28, 0.62, 0.92, 0.82)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+content_margin_left = 36.0
+content_margin_top = 34.0
+content_margin_right = 36.0
+content_margin_bottom = 34.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_badge"]
+bg_color = Color(0.04, 0.06, 0.11, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.34, 0.72, 0.98, 0.82)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 22.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_skirmish"]
+bg_color = Color(0.08, 0.42, 0.18, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.32, 0.96, 0.46, 0.95)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_skirmish_hov"]
+bg_color = Color(0.14, 0.56, 0.28, 0.98)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.54, 1.0, 0.72, 1.0)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_blue"]
+bg_color = Color(0.10, 0.24, 0.58, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.38, 0.72, 1.0, 0.95)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slate"]
+bg_color = Color(0.60, 0.28, 0.06, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1.0, 0.62, 0.22, 0.95)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_purple"]
+bg_color = Color(0.36, 0.10, 0.56, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.76, 0.34, 1.0, 0.95)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_crimson"]
+bg_color = Color(0.58, 0.10, 0.12, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.96, 0.30, 0.28, 0.95)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_quit"]
+bg_color = Color(0.10, 0.14, 0.22, 0.92)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.42, 0.54, 0.68, 0.78)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hull"]
+bg_color = Color(0.08, 0.13, 0.22, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.34, 0.72, 0.98, 0.88)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+
+[node name="MainMenu" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="TitlePreview3D" type="SubViewportContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("2_prev3d")
+show_moon_backdrop = true
+spin_speed = 0.42
+
+[node name="CommandDeckPanel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 9
+anchor_bottom = 1.0
+offset_left = 54.0
+offset_top = 64.0
+offset_right = 654.0
+offset_bottom = -64.0
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_deck")
+
+[node name="DeckVBox" type="VBoxContainer" parent="CommandDeckPanel"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="SuiteLabel" type="Label" parent="CommandDeckPanel/DeckVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.82, 0.98, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "ORBITAL COMMAND SUITE // V1.0"
+
+[node name="TitleLunar" type="Label" parent="CommandDeckPanel/DeckVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 66
+text = "LUNAR"
+
+[node name="TitleLieutenant" type="Label" parent="CommandDeckPanel/DeckVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.74, 0.24, 1.0)
+theme_override_font_sizes/font_size = 54
+text = "LIEUTENANT"
+
+[node name="Divider" type="ColorRect" parent="CommandDeckPanel/DeckVBox"]
+custom_minimum_size = Vector2(0, 2)
+layout_mode = 2
+color = Color(0.28, 0.62, 0.92, 0.65)
+
+[node name="SubTagLabel" type="Label" parent="CommandDeckPanel/DeckVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.80, 0.90, 0.95)
+theme_override_font_sizes/font_size = 16
+text = "TACTICAL LUNAR ARTILLERY & GRID WARFARE"
+
+[node name="SpacerTop" type="Control" parent="CommandDeckPanel/DeckVBox"]
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+
+[node name="OnlineLobbyButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.96, 1.0, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_skirmish")
+theme_override_styles/hover = SubResource("StyleBoxFlat_skirmish_hov")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_skirmish_hov")
+text = "ONLINE P2P (STEAM)"
+
+[node name="HotseatButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.95, 0.95, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_crimson")
+theme_override_styles/hover = SubResource("StyleBoxFlat_crimson")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_crimson")
+text = "LOCAL HOTSEAT"
+
+[node name="SkirmishButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 1.0, 0.98, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_skirmish")
+theme_override_styles/hover = SubResource("StyleBoxFlat_skirmish_hov")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_skirmish_hov")
+text = "SINGLE PLAYER"
+
+[node name="MapEditorButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.94, 1.0, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_purple")
+theme_override_styles/hover = SubResource("StyleBoxFlat_purple")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_purple")
+text = "MAP EDITOR"
+
+[node name="SettingsButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.97, 0.92, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_slate")
+theme_override_styles/hover = SubResource("StyleBoxFlat_slate")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_slate")
+text = "OPTIONS"
+
+[node name="ReplayButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94, 0.97, 1.0, 1.0)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_blue")
+theme_override_styles/hover = SubResource("StyleBoxFlat_blue")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_blue")
+text = "REPLAY THEATRE"
+
+[node name="SpacerFill" type="Control" parent="CommandDeckPanel/DeckVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="QuitButton" type="Button" parent="CommandDeckPanel/DeckVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.78, 0.84, 0.92, 0.95)
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_quit")
+theme_override_styles/hover = SubResource("StyleBoxFlat_quit")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_quit")
+text = "EXIT BRIDGE"
+
+[node name="FeaturedBadge" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -720.0
+offset_top = -118.0
+offset_right = -50.0
+offset_bottom = -42.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_badge")
+
+[node name="BadgeHBox" type="HBoxContainer" parent="FeaturedBadge"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="BadgeVBox" type="VBoxContainer" parent="FeaturedBadge/BadgeHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 1
+theme_override_constants/separation = 4
+
+[node name="CitadelTitle" type="Label" parent="FeaturedBadge/BadgeHBox/BadgeVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.80, 0.32, 1.0)
+theme_override_font_sizes/font_size = 17
+text = "FEATURED CITADEL // IRONWORKS"
+
+[node name="CitadelDesc" type="Label" parent="FeaturedBadge/BadgeHBox/BadgeVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.78, 0.86, 0.94, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Commander Vance - Cog-wheel foundry citadel with diagonal hazard deck"
+
+[node name="HullCycleButton" type="Button" parent="FeaturedBadge/BadgeHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(118, 44)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.95, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_hull")
+theme_override_styles/hover = SubResource("StyleBoxFlat_hull")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_hull")
+text = "HULL [ > ]"
+
+[node name="SettingsOverlay" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -320.0
+offset_top = -180.0
+offset_right = 320.0
+offset_bottom = 180.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_deck")
+
+[node name="SettingsVBox" type="VBoxContainer" parent="SettingsOverlay"]
+layout_mode = 2
+theme_override_constants/separation = 18
+alignment = 1
+
+[node name="SettingsTitle" type="Label" parent="SettingsOverlay/SettingsVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 26
+text = "AUDIO & 4K DISPLAY SETTINGS"
+horizontal_alignment = 1
+
+[node name="SettingsGfxBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_blue")
+text = "GRAPHICS: HIGH 4K (DIRECTX 12)"
+
+[node name="SettingsDisplayBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_slate")
+text = "DISPLAY: FULLSCREEN"
+
+[node name="SettingsCloseBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_skirmish")
+text = "BACK TO BRIDGE"
+
+[node name="FeatureOverlay" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -320.0
+offset_top = -155.0
+offset_right = 320.0
+offset_bottom = 155.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_deck")
+
+[node name="FeatureVBox" type="VBoxContainer" parent="FeatureOverlay"]
+layout_mode = 2
+theme_override_constants/separation = 18
+alignment = 1
+
+[node name="FeatureTitle" type="Label" parent="FeatureOverlay/FeatureVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 26
+text = "SECTOR MODULE"
+horizontal_alignment = 1
+
+[node name="FeatureDesc" type="Label" parent="FeatureOverlay/FeatureVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.84, 0.94, 0.95)
+theme_override_font_sizes/font_size = 16
+text = "Module initializing..."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="FeatureCloseBtn" type="Button" parent="FeatureOverlay/FeatureVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_skirmish")
+text = "BACK TO BRIDGE"
+
+[node name="FadeOverlay" type="ColorRect" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.008, 0.012, 0.024, 0.0)
+
+[node name="VoicePlayer" type="AudioStreamPlayer" parent="."]
+unique_name_in_owner = true
+volume_db = 2.0

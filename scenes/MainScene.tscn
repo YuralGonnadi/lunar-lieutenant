@@ -1,0 +1,37 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/WorldController.gd" id="1_wc"]
+[ext_resource type="PackedScene" path="res://scenes/world/PlanetaryWorld.tscn" id="2_pw"]
+[ext_resource type="Script" path="res://scripts/TacticalCamera.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/VfxManager.gd" id="4_vfx"]
+[ext_resource type="Script" path="res://scripts/AudioController.gd" id="5_aud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/HUD.tscn" id="6_hud"]
+
+[node name="MainScene" type="Node3D"]
+script = ExtResource("1_wc")
+
+[node name="SimBridge" type="LLSimBridge" parent="."]
+
+[node name="PlanetaryWorld" parent="." instance=ExtResource("2_pw")]
+
+[node name="TacticalCamera" type="Camera3D" parent="."]
+script = ExtResource("3_cam")
+current = true
+fov = 42.0
+near = 0.5
+far = 360.0
+
+[node name="EntitiesRoot" type="Node3D" parent="."]
+
+[node name="ProjectilesRoot" type="Node3D" parent="."]
+
+[node name="VfxManager" type="Node3D" parent="."]
+script = ExtResource("4_vfx")
+
+[node name="AudioController" type="Node" parent="."]
+script = ExtResource("5_aud")
+
+[node name="HUDLayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="HUD" parent="HUDLayer" instance=ExtResource("6_hud")]

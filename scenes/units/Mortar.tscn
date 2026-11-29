@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_gqqvp"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/mortar_hub.tres" id="2_pfm2t"]
+
+[node name="Mortar" type="Node3D"]
+script = ExtResource("1_gqqvp")
+unit_role = "mortar"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_pfm2t")
+
+[node name="WorkGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+light_energy = 1.2
+light_volumetric_fog_energy = 0.55
+omni_range = 4.2
+omni_attenuation = 1.5

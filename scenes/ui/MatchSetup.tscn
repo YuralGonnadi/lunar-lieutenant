@@ -1,0 +1,439 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/MatchSetup.gd" id="1_match_setup"]
+[ext_resource type="Script" path="res://scripts/SectorRadar.gd" id="2_radar"]
+[ext_resource type="Script" path="res://scripts/UnitPreview3D.gd" id="3_prev3d"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.04, 0.06, 0.11, 0.92)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.28, 0.56, 0.86, 0.84)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 24.0
+content_margin_top = 18.0
+content_margin_right = 24.0
+content_margin_bottom = 18.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_biome_card"]
+bg_color = Color(0.055, 0.075, 0.125, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.38, 0.24, 0.68, 0.92)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 12.0
+content_margin_top = 10.0
+content_margin_right = 12.0
+content_margin_bottom = 10.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_citadel_card"]
+bg_color = Color(0.03, 0.05, 0.09, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.32, 0.72, 0.98, 0.86)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 18.0
+content_margin_top = 12.0
+content_margin_right = 12.0
+content_margin_bottom = 12.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_back"]
+bg_color = Color(0.26, 0.12, 0.14, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.95, 0.38, 0.36, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_launch"]
+bg_color = Color(0.10, 0.44, 0.24, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.38, 0.98, 0.58, 1.0)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_launch_hov"]
+bg_color = Color(0.15, 0.58, 0.32, 1.0)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.56, 1.0, 0.74, 1.0)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="MatchSetup" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_match_setup")
+
+[node name="BgRect" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.008, 0.012, 0.024, 1.0)
+
+[node name="RootMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 28
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 26
+
+[node name="RootVBox" type="VBoxContainer" parent="RootMargin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="HeaderPanel" type="PanelContainer" parent="RootMargin/RootVBox"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="HeaderHBox" type="HBoxContainer" parent="RootMargin/RootVBox/HeaderPanel"]
+layout_mode = 2
+
+[node name="HeaderTitle" type="Label" parent="RootMargin/RootVBox/HeaderPanel/HeaderHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 28
+text = "SKIRMISH HANGAR // OPERATION BRIEFING"
+
+[node name="GraphicsToggleBtn" type="Button" parent="RootMargin/RootVBox/HeaderPanel/HeaderHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(240, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "GRAPHICS: HIGH 4K"
+
+[node name="TopRowHBox" type="HBoxContainer" parent="RootMargin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 20
+
+[node name="CitadelInfoCard" type="PanelContainer" parent="RootMargin/RootVBox/TopRowHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 0.92
+theme_override_styles/panel = SubResource("StyleBoxFlat_citadel_card")
+
+[node name="CitadelHBox" type="HBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="CitadelPreview3D" type="SubViewportContainer" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 240)
+layout_mode = 2
+size_flags_horizontal = 3
+script = ExtResource("3_prev3d")
+spin_speed = 0.65
+cam_distance = 6.5
+cam_height = 2.8
+
+[node name="CitadelInfoVBox" type="VBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.15
+alignment = 1
+theme_override_constants/separation = 8
+
+[node name="CitadelInfoTitle" type="Label" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "ACTIVE CITADEL // IRONWORKS"
+
+[node name="CitadelCommander" type="Label" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.96, 1.0, 1.0)
+theme_override_font_sizes/font_size = 16
+text = "Commander Vance"
+
+[node name="CitadelInfoSub" type="Label" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.74, 0.82, 0.92, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Cog-wheel foundry citadel with diagonal hazard deck"
+autowrap_mode = 3
+
+[node name="CitadelColorLabel" type="Label" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.84, 1.0, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "LIVERY COLOR"
+
+[node name="CitadelColorGrid" type="GridContainer" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 6
+
+[node name="CitadelFactionLabel" type="Label" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.84, 1.0, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "FACTION CHASSIS"
+
+[node name="CitadelFactionGrid" type="GridContainer" parent="RootMargin/RootVBox/TopRowHBox/CitadelInfoCard/CitadelHBox/CitadelInfoVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 2
+
+[node name="RosterPanel" type="PanelContainer" parent="RootMargin/RootVBox/TopRowHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.08
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="RosterVBox" type="VBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="RosterHeader" type="Label" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel/RosterVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.84, 1.0, 1.0)
+theme_override_font_sizes/font_size = 19
+text = "COMMANDER SLOTS (CLICK TO CONFIGURE)"
+
+[node name="SlotsVBox" type="VBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel/RosterVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="BottomRowHBox" type="HBoxContainer" parent="RootMargin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 20
+
+[node name="BiomeCard" type="PanelContainer" parent="RootMargin/RootVBox/BottomRowHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 0.92
+theme_override_styles/panel = SubResource("StyleBoxFlat_biome_card")
+
+[node name="BiomeHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="TerrainPreviewRadar" type="Control" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard/BiomeHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 220)
+layout_mode = 2
+size_flags_vertical = 4
+script = ExtResource("2_radar")
+
+[node name="BiomeRightVBox" type="VBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard/BiomeHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 1
+theme_override_constants/separation = 8
+
+[node name="BiomeTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard/BiomeHBox/BiomeRightVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "PLANET: LUNA"
+
+[node name="BiomeSubtitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard/BiomeHBox/BiomeRightVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.80, 0.88, 0.96, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Earth's Moon - Basalt mares & cratered silver highlands"
+autowrap_mode = 3
+
+[node name="BiomeGrid" type="GridContainer" parent="RootMargin/RootVBox/BottomRowHBox/BiomeCard/BiomeHBox/BiomeRightVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 2
+
+[node name="SectorPanel" type="PanelContainer" parent="RootMargin/RootVBox/BottomRowHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.08
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="SectorVBox" type="VBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SectorHeader" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.84, 1.0, 1.0)
+theme_override_font_sizes/font_size = 19
+text = "SECTOR PARAMETERS"
+
+[node name="SizeRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SizeTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/SizeRow"]
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "SECTOR SIZE"
+
+[node name="SizeHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/SizeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="WindRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="WindTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/WindRow"]
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "SOLAR WIND"
+
+[node name="WindHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/WindRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="ClockRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ClockTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/ClockRow"]
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "TURN CLOCK"
+
+[node name="ClockHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/ClockRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="FogRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="FogTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/FogRow"]
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "FOG OF WAR"
+
+[node name="FogHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/FogRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="TreatyRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TreatyTitle" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/TreatyRow"]
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "TREATY"
+
+[node name="TreatyHBox" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/TreatyRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="SeedRow" type="HBoxContainer" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SeedLabel" type="Label" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/SeedRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.72, 0.84, 0.96, 1.0)
+theme_override_font_sizes/font_size = 16
+text = "SECTOR SEED: #40812"
+
+[node name="RandomizeSeedBtn" type="Button" parent="RootMargin/RootVBox/BottomRowHBox/SectorPanel/SectorVBox/SeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 38)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "RANDOMIZE SEED"
+
+[node name="FooterHBox" type="HBoxContainer" parent="RootMargin/RootVBox"]
+layout_mode = 2
+
+[node name="BackButton" type="Button" parent="RootMargin/RootVBox/FooterHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(240, 64)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.92, 0.92, 1.0)
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_back")
+text = "BACK TO BRIDGE"
+
+[node name="FooterSpacer" type="Control" parent="RootMargin/RootVBox/FooterHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="LaunchButton" type="Button" parent="RootMargin/RootVBox/FooterHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(330, 64)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 1.0, 0.98, 1.0)
+theme_override_font_sizes/font_size = 24
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_launch_hov")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_launch_hov")
+text = "LAUNCH OPERATION"

@@ -1,0 +1,388 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/OnlineLobby.gd" id="1_online_lobby"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.04, 0.06, 0.11, 0.92)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.28, 0.56, 0.86, 0.84)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 22.0
+content_margin_top = 18.0
+content_margin_right = 22.0
+content_margin_bottom = 18.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_back"]
+bg_color = Color(0.26, 0.12, 0.14, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.95, 0.38, 0.36, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_launch"]
+bg_color = Color(0.10, 0.44, 0.24, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.38, 0.98, 0.58, 1.0)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_cyan"]
+bg_color = Color(0.08, 0.24, 0.42, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.34, 0.78, 0.98, 0.95)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="OnlineLobby" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_online_lobby")
+
+[node name="BgRect" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.024, 0.036, 0.068, 1.0)
+
+[node name="MainMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 36
+theme_override_constants/margin_top = 28
+theme_override_constants/margin_right = 36
+theme_override_constants/margin_bottom = 28
+
+[node name="RootVBox" type="VBoxContainer" parent="MainMargin"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="HeaderHBox" type="HBoxContainer" parent="MainMargin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="TitleLabel" type="Label" parent="MainMargin/RootVBox/HeaderHBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94, 0.97, 1.0, 1.0)
+theme_override_font_sizes/font_size = 32
+text = "STEAM P2P SECTOR LOBBY"
+
+[node name="SteamStatusLabel" type="Label" parent="MainMargin/RootVBox/HeaderHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+text = "STEAM STATUS"
+vertical_alignment = 1
+
+[node name="ModHashLabel" type="Label" parent="MainMargin/RootVBox/HeaderHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.56, 0.84, 1.0, 1.0)
+theme_override_font_sizes/font_size = 16
+text = "MOD HASH: --------"
+vertical_alignment = 1
+
+[node name="BackButton" type="Button" parent="MainMargin/RootVBox/HeaderHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_back")
+text = "BACK TO MENU"
+
+[node name="ErrorLabel" type="Label" parent="MainMargin/RootVBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.42, 0.38, 1.0)
+theme_override_font_sizes/font_size = 16
+text = ""
+
+[node name="BrowseHostHBox" type="HBoxContainer" parent="MainMargin/RootVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 22
+
+[node name="BrowserPanel" type="PanelContainer" parent="MainMargin/RootVBox/BrowseHostHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.4
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="BrowserVBox" type="VBoxContainer" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="BrowserTop" type="HBoxContainer" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox"]
+layout_mode = 2
+
+[node name="LobbyCountLabel" type="Label" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox/BrowserTop"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.84, 0.92, 1.0, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "PUBLIC STEAM LOBBIES"
+
+[node name="RefreshButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox/BrowserTop"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(160, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cyan")
+text = "REFRESH LIST"
+
+[node name="LobbyScroll" type="ScrollContainer" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="LobbyListVBox" type="VBoxContainer" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox/LobbyScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="LanJoinHBox" type="HBoxContainer" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LanIpEdit" type="LineEdit" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox/LanJoinHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+text = "127.0.0.1"
+placeholder_text = "Host IP (127.0.0.1 for same PC)"
+
+[node name="JoinLanButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/BrowserPanel/BrowserVBox/LanJoinHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cyan")
+text = "JOIN LAN (:7777)"
+
+[node name="HostPanel" type="PanelContainer" parent="MainMargin/RootVBox/BrowseHostHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="HostVBox" type="VBoxContainer" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="HostTitle" type="Label" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.92, 1.0, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "HOST NEW P2P LOBBY"
+
+[node name="LobbyNameEdit" type="LineEdit" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+placeholder_text = "Commander's Sector"
+
+[node name="VisibilityButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "VISIBILITY: PUBLIC"
+
+[node name="MaxPlayersButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "MAX PLAYERS: 4"
+
+[node name="BiomeButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "BIOME: LUNA"
+
+[node name="MapTypeButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "TERRAIN: CONTINENTS"
+
+[node name="SizeButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "SECTOR SIZE: 144m"
+
+[node name="TreatyButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "TREATY: NONE"
+
+[node name="FogButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "FOG OF WAR: ON"
+
+[node name="HostSpacer" type="Control" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="CreateLobbyButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+text = "CREATE STEAM P2P LOBBY"
+
+[node name="HostLanButton" type="Button" parent="MainMargin/RootVBox/BrowseHostHBox/HostPanel/HostVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cyan")
+text = "HOST LAN :7777 (2-WINDOW)"
+
+[node name="RoomHBox" type="HBoxContainer" parent="MainMargin/RootVBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 22
+
+[node name="RosterPanel" type="PanelContainer" parent="MainMargin/RootVBox/RoomHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.45
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="RosterWrapVBox" type="VBoxContainer" parent="MainMargin/RootVBox/RoomHBox/RosterPanel"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="RoomTitleLabel" type="Label" parent="MainMargin/RootVBox/RoomHBox/RosterPanel/RosterWrapVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 24
+text = "SECTOR LOBBY"
+
+[node name="RoomMetaLabel" type="Label" parent="MainMargin/RootVBox/RoomHBox/RosterPanel/RosterWrapVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.56, 0.84, 1.0, 1.0)
+theme_override_font_sizes/font_size = 15
+text = "HOST | MOD HASH"
+
+[node name="RosterVBox" type="VBoxContainer" parent="MainMargin/RootVBox/RoomHBox/RosterPanel/RosterWrapVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="RoomSettingsPanel" type="PanelContainer" parent="MainMargin/RootVBox/RoomHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="RoomSettingsVBox" type="VBoxContainer" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SettingsTitle" type="Label" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.92, 1.0, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "SECTOR PARAMETERS"
+
+[node name="RoomBiomeButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "BIOME: LUNA"
+
+[node name="RoomSizeButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "SECTOR SIZE: 144m"
+
+[node name="RoomTreatyButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "TREATY: NONE"
+
+[node name="RoomFogButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "FOG OF WAR: ON"
+
+[node name="RoomSpacer" type="Control" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="LaunchMatchButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+text = "LAUNCH ONLINE MATCH"
+
+[node name="LeaveLobbyButton" type="Button" parent="MainMargin/RootVBox/RoomHBox/RoomSettingsPanel/RoomSettingsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_back")
+text = "LEAVE LOBBY"

@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_iex5q"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/crawler.tres" id="2_3t6sh"]
+
+[node name="Crawler" type="Node3D"]
+script = ExtResource("1_iex5q")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_3t6sh")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.54, 0.54)
+light_energy = 0.9
+light_volumetric_fog_energy = 0.55
+omni_range = 3.2
+omni_attenuation = 1.5

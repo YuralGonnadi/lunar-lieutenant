@@ -1,0 +1,724 @@
+extends SceneTree
+
+## Automated headless smoke test for Lunar Lieutenant (Godot 4.5.1).
+## Run via:
+##   Godot_v4.5.1-stable_win64_console.exe --headless --path <project_dir> --script res://scripts/SmokeTest.gd
+
+var _failures: Array[String] = []
+
+
+func _fail(msg: String) -> void:
+	_failures.append(msg)
+	printerr("[SMOKE FAIL] " + msg)
+
+
+func _pass(msg: String) -> void:
+	print("[SMOKE OK]   " + msg)
+
+
+func _make_match_config(seed_val: int, biome_id: int, world_size: float = 144.0) -> Dictionary:
+	return {
+		"seed": seed_val,
+		"biome_id": biome_id,
+		"map_type": biome_id % 5,
+		"world_size": world_size,
+		"wind_mode": 1,
+		"turn_time_sec": 60,
+		"treaty_rounds": 0,
+		"fog_enabled": true,
+		"players": [
+			{"name": "ALPHA BOT", "kind": 1, "faction_id": 0, "color_id": 0, "team": 0, "bot_skill": 1},
+			{"name": "OMEGA BOT", "kind": 1, "faction_id": 1, "color_id": 1, "team": 1, "bot_skill": 1},
+			{"name": "SLOT 3", "kind": 2, "faction_id": 2, "color_id": 2, "team": 2, "bot_skill": 1},
+			{"name": "SLOT 4", "kind": 2, "faction_id": 3, "color_id": 3, "team": 3, "bot_skill": 1},
+		]
+	}
+
+
+func _create_bridge() -> Node:
+	if not ClassDB.class_exists("LLSimBridge"):
+		_fail("GDExtension class LLSimBridge is not registered in ClassDB")
+		return null
+	var bridge: Node = ClassDB.instantiate("LLSimBridge")
+	if bridge == null:
+		_fail("Failed to instantiate LLSimBridge")
+		return null
+	var data_dir: String = ProjectSettings.globalize_path("res://data")
+	if not bridge.load_data(data_dir):
+		if not bridge.load_data("data"):
+			_fail("LLSimBridge.load_data failed for both '%s' and 'data'" % data_dir)
+	return bridge
+
+
+func _advance_bot_turns(bridge: Node, num_turns: int) -> int:
+	var executed: int = 0
+	for _t in range(num_turns):
+		var st: Dictionary = bridge.get_match_state()
+		if int(st.get("phase", 0)) == 3:
+			break
+		var cur_p: int = int(st.get("current_turn_player", 0))
+		var cmd: Dictionary = bridge.choose_bot_command(cur_p)
+		if cmd.is_empty():
+			cmd = {"seq": executed + 1, "player_id": cur_p, "kind": 1}
+		if bridge.execute_command(cmd):
+			executed += 1
+		else:
+			bridge.execute_command({"seq": executed + 1, "player_id": cur_p, "kind": 1})
+			executed += 1
+		for _step in range(80):
+			bridge.step_sim(0.05)
+			var pst: Dictionary = bridge.get_match_state()
+			var phase: int = int(pst.get("phase", 0))
+			if phase == 0 or phase == 3:
+				break
+	return executed
+
+
+func _check_sim_and_biomes() -> void:
+	var bridge: Node = _create_bridge()
+	if bridge == null:
+		return
+
+	var defs: Array = bridge.get_unit_defs()
+	if defs.size() < 27:
+		_fail("Expected >= 27 unit defs, got %d" % defs.size())
+	else:
+		_pass("LLSimBridge loaded %d unit defs" % defs.size())
+
+	var cap_checked: bool = false
+	var mine_checked: bool = false
+	var emp_checked: bool = false
+	var c1: int = 0
+	var c3: int = 0
+	var c5: int = 0
+	var c7: int = 0
+	for d in defs:
+		var utype: int = int(d.get("type", -1))
+		var ucost: int = int(d.get("cost", -1))
+		var ubuild: bool = bool(d.get("buildable", false))
+		if utype == 22:
+			cap_checked = true
+			if ucost != 5 or ubuild:
+				_fail("Capacitor must be stowed at cost=5 & buildable=false, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
+			else:
+				_pass("Capacitor stowed verified (cost=5, buildable=false)")
+		elif utype == 6:
+			mine_checked = true
+			if ucost != 3 or not ubuild:
+				_fail("Mine (type=6) must be cost=3 & buildable=true, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
+			else:
+				_pass("Mine 3E verified (cost=3, buildable=true)")
+		elif utype == 10:
+			emp_checked = true
+			var br: float = float(d.get("blast_radius", 0.0))
+			if absf(br - 13.5) > 0.05:
+				_fail("EMP (type=10) blast_radius must be 13.5 (0.75x), got %f" % br)
+			else:
+				_pass("EMP 0.75x blast_radius verified (13.5u)")
+		if ubuild and utype != 0:
+			if ucost == 1:
+				c1 += 1
+			elif ucost == 3:
+				c3 += 1
+			elif ucost == 5:
+				c5 += 1
+			elif ucost == 7:
+				c7 += 1
+	if not cap_checked:
+		_fail("Capacitor (type=22) missing from get_unit_defs()")
+	if not mine_checked:
+		_fail("Mine (type=6) missing from get_unit_defs()")
+	if not emp_checked:
+		_fail("EMP (type=9) missing from get_unit_defs()")
+	if c1 != 9 or c3 != 7 or c5 != 0 or c7 != 9:
+		_fail("Unexpected buildable deck counts: 1E=%d 3E=%d 5E=%d 7E=%d (expected 9/7/0/9)" % [c1, c3, c5, c7])
+	else:
+		_pass("Deck tier counts verified (1E=9, 3E=7, 5E=0, 7E=9)")
+
+	for biome_id in range(6):
+		var cfg: Dictionary = _make_match_config(40812 + biome_id * 101, biome_id, 144.0)
+		bridge.start_match(cfg)
+
+		var ws: float = float(bridge.get_world_size())
+		if absf(ws - 144.0) > 0.01:
+			_fail("Biome %d: expected world_size 144.0, got %f" % [biome_id, ws])
+
+		var entities: Array = bridge.get_entities()
+		if entities.size() < 2:
+			_fail("Biome %d: expected >= 2 starting entities, got %d" % [biome_id, entities.size()])
+
+		var hf: Image = bridge.get_height_fog_image()
+		if hf == null or hf.get_width() != 128 or hf.get_height() != 128 or hf.get_format() != Image.FORMAT_RGBAF:
+			_fail("Biome %d: invalid height_fog_image" % biome_id)
+
+		var liq: Image = bridge.get_liquid_image()
+		if liq == null or liq.get_width() != 128 or liq.get_height() != 128 or liq.get_format() != Image.FORMAT_RGF:
+			_fail("Biome %d: invalid liquid_image" % biome_id)
+
+		if not bridge.is_terrain_dirty():
+			_fail("Biome %d: expected terrain_dirty == true right after start_match" % biome_id)
+		bridge.clear_terrain_dirty()
+		if bridge.is_terrain_dirty():
+			_fail("Biome %d: clear_terrain_dirty() did not clear flag" % biome_id)
+
+		if biome_id == 0 and entities.size() > 0:
+			var core_id: int = int(entities[0].get("id", 0))
+			var aim_res: Dictionary = bridge.check_aim_block(core_id, 18, 0.5, 0.5)
+			if not aim_res.has("blocked"):
+				_fail("check_aim_block missing 'blocked' key")
+			var cap_ok: bool = bridge.execute_command({
+				"seq": 999,
+				"player_id": 0,
+				"kind": 0,
+				"launcher_id": core_id,
+				"unit_type": 22,
+				"angle_rad": 0.2,
+				"power01": 0.5
+			})
+			if cap_ok:
+				_fail("execute_command allowed Capacitor (type=22) launch!")
+
+		var turns_run: int = _advance_bot_turns(bridge, 2)
+		var h: int = int(bridge.compute_state_hash())
+		if turns_run < 1 or h == 0:
+			_fail("Biome %d: simulation failed to advance (turns=%d, hash=%d)" % [biome_id, turns_run, h])
+
+	_pass("All 6 biomes (0..5) simulated cleanly with valid height/fog/liquid images")
+	bridge.free()
+
+
+func _check_determinism() -> void:
+	var sim_a: Node = _create_bridge()
+	var sim_b: Node = _create_bridge()
+	if sim_a == null or sim_b == null:
+		if sim_a != null:
+			sim_a.free()
+		if sim_b != null:
+			sim_b.free()
+		return
+
+	var cfg: Dictionary = _make_match_config(777123, 2, 144.0)
+	sim_a.start_match(cfg)
+	sim_b.start_match(cfg)
+
+	var h0_a: int = int(sim_a.compute_state_hash())
+	var h0_b: int = int(sim_b.compute_state_hash())
+	if h0_a != h0_b:
+		_fail("Initial hash mismatch: %d vs %d" % [h0_a, h0_b])
+
+	_advance_bot_turns(sim_a, 6)
+	_advance_bot_turns(sim_b, 6)
+
+	var h1_a: int = int(sim_a.compute_state_hash())
+	var h1_b: int = int(sim_b.compute_state_hash())
+	if h1_a != h1_b:
+		_fail("Post-match determinism hash mismatch: %d vs %d" % [h1_a, h1_b])
+	elif h1_a == h0_a:
+		_fail("State hash did not change after 6 bot turns (%d)" % h1_a)
+	else:
+		_pass("Determinism verified across 2 independent runs (init=%d -> final=%d)" % [h0_a, h1_a])
+
+	sim_a.free()
+	sim_b.free()
+
+
+func _load_and_check_scene(res_path: String) -> bool:
+	if not ResourceLoader.exists(res_path):
+		_fail("Scene missing: %s" % res_path)
+		return false
+	var res: Resource = ResourceLoader.load(res_path)
+	if res == null or not (res is PackedScene):
+		_fail("Failed to load PackedScene: %s" % res_path)
+		return false
+	var ps: PackedScene = res as PackedScene
+	if not ps.can_instantiate():
+		_fail("PackedScene cannot instantiate: %s" % res_path)
+		return false
+	var inst: Node = ps.instantiate()
+	if inst == null:
+		_fail("PackedScene.instantiate() returned null: %s" % res_path)
+		return false
+	inst.free()
+	return true
+
+
+func _check_scenes() -> void:
+	var core_scenes: Array[String] = [
+		"res://scenes/ui/MainMenu.tscn",
+		"res://scenes/ui/MatchSetup.tscn",
+		"res://scenes/MainScene.tscn",
+		"res://scenes/ui/HUD.tscn",
+		"res://scenes/world/PlanetaryWorld.tscn",
+	]
+	var core_ok: int = 0
+	for p in core_scenes:
+		if _load_and_check_scene(p):
+			core_ok += 1
+	if core_ok == core_scenes.size():
+		_pass("All %d core UI/World scenes loaded & instantiated cleanly" % core_ok)
+
+	var dir: DirAccess = DirAccess.open("res://scenes/units")
+	if dir == null:
+		_fail("Cannot open res://scenes/units directory")
+		return
+	var unit_scenes: Array[String] = []
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir():
+			var clean_name: String = fname
+			if clean_name.ends_with(".remap"):
+				clean_name = clean_name.trim_suffix(".remap")
+			if clean_name.ends_with(".tscn"):
+				var full_path: String = "res://scenes/units/" + clean_name
+				if not unit_scenes.has(full_path):
+					unit_scenes.append(full_path)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	unit_scenes.sort()
+
+	if unit_scenes.size() < 25:
+		_fail("Expected >= 25 unit scenes in res://scenes/units, found %d" % unit_scenes.size())
+	var unit_ok: int = 0
+	for up in unit_scenes:
+		if _load_and_check_scene(up):
+			unit_ok += 1
+	if unit_ok == unit_scenes.size() and unit_ok > 0:
+		_pass("All %d unit scenes in res://scenes/units/ loaded & instantiated cleanly" % unit_ok)
+
+
+func _wrap_delta_2d(a: Vector2, b: Vector2, ws: float) -> Vector2:
+	var dx: float = b.x - a.x
+	var dz: float = b.y - a.y
+	if dx > ws * 0.5:
+		dx -= ws
+	elif dx < -ws * 0.5:
+		dx += ws
+	if dz > ws * 0.5:
+		dz -= ws
+	elif dz < -ws * 0.5:
+		dz += ws
+	return Vector2(dx, dz)
+
+
+func _find_entity_by_id(bridge: Node, eid: int) -> Dictionary:
+	for e in bridge.get_entities():
+		if int(e.get("id", -1)) == eid:
+			return e
+	return {}
+
+
+func _step_until_aim(bridge: Node, max_steps: int = 240, dt: float = 0.025) -> Dictionary:
+	var obs := {
+		"saw_aa_proj": false,
+		"aa_init_vel": Vector3.ZERO,
+		"aa_max_horiz_speed": 0.0,
+		"saw_aa_beam": false,
+		"notices": [],
+	}
+	var seen_aa_ids: Dictionary = {}
+	for _i in range(max_steps):
+		bridge.step_sim(dt)
+		for b in bridge.get_beams():
+			obs["saw_aa_beam"] = true
+		for p in bridge.get_projectiles():
+			if bool(p.get("is_aa_interceptor", false)):
+				obs["saw_aa_proj"] = true
+				var pid: int = int(p.get("id", -1))
+				var v: Vector3 = p.get("vel", Vector3.ZERO)
+				if not seen_aa_ids.has(pid):
+					seen_aa_ids[pid] = true
+					obs["aa_init_vel"] = v
+				var hspd: float = Vector2(v.x, v.z).length()
+				if hspd > float(obs["aa_max_horiz_speed"]):
+					obs["aa_max_horiz_speed"] = hspd
+		var ms: Dictionary = bridge.get_match_state()
+		var n: String = str(ms.get("last_event_notice", ""))
+		if not n.is_empty() and not (obs["notices"] as Array).has(n):
+			(obs["notices"] as Array).append(n)
+		var phase: int = int(ms.get("phase", 0))
+		if phase == 0 or phase == 3:
+			break
+	return obs
+
+
+func _wait_for_player_turn(bridge: Node, target_pid: int, max_passes: int = 12) -> bool:
+	for _k in range(max_passes):
+		var ms: Dictionary = bridge.get_match_state()
+		if int(ms.get("phase", 0)) == 3:
+			return false
+		var cur: int = int(ms.get("current_turn_player", -1))
+		if cur == target_pid:
+			return true
+		bridge.execute_command({"player_id": cur, "kind": 1})
+		_step_until_aim(bridge, 40, 0.05)
+	return int(bridge.get_match_state().get("current_turn_player", -1)) == target_pid
+
+
+func _stockpile_energy(bridge: Node, target_energy: int) -> void:
+	for _r in range(30):
+		var ps: Array = bridge.get_players()
+		if ps.size() >= 2 and int(ps[0].get("energy", 0)) >= target_energy and int(ps[1].get("energy", 0)) >= target_energy:
+			return
+		var cur: int = int(bridge.get_match_state().get("current_turn_player", 0))
+		bridge.execute_command({"player_id": cur, "kind": 1})
+		_step_until_aim(bridge, 40, 0.05)
+
+
+func _find_shot_to_target(bridge: Node, launcher_id: int, unit_type: int, target_xz: Vector2, ws: float, exact_tol: float = 2.0) -> Dictionary:
+	var l_ent: Dictionary = _find_entity_by_id(bridge, launcher_id)
+	var l_pos: Vector2 = l_ent.get("pos_xz", Vector2.ZERO)
+	var d_vec: Vector2 = _wrap_delta_2d(l_pos, target_xz, ws)
+	var base_ang: float = atan2(d_vec.y, d_vec.x)
+	var best := {"ok": false, "angle": base_ang, "power": 0.5, "dist": 9999.0}
+	for pi in range(10, 101, 1):
+		var pow01: float = float(pi) / 100.0
+		var arc: Array = bridge.preview_arc(launcher_id, unit_type, base_ang, pow01, 48)
+		if arc.is_empty():
+			continue
+		var end3: Vector3 = arc[arc.size() - 1]
+		var end2 := Vector2(end3.x, end3.z)
+		var dist: float = _wrap_delta_2d(end2, target_xz, ws).length()
+		if dist < float(best["dist"]):
+			best["dist"] = dist
+			best["angle"] = base_ang
+			best["power"] = pow01
+			best["ok"] = (dist <= exact_tol)
+	return best
+
+
+func _launch_and_find_new_entity(bridge: Node, pid: int, launcher_id: int, unit_type: int, angle: float, power: float) -> Dictionary:
+	var before_ids: Dictionary = {}
+	for e in bridge.get_entities():
+		before_ids[int(e.get("id", -1))] = true
+	if not _wait_for_player_turn(bridge, pid):
+		return {}
+	var ok: bool = bridge.execute_command({
+		"player_id": pid,
+		"kind": 0,
+		"launcher_id": launcher_id,
+		"unit_type": unit_type,
+		"angle_rad": angle,
+		"power01": power,
+	})
+	if not ok:
+		return {}
+	_step_until_aim(bridge, 260, 0.025)
+	for e in bridge.get_entities():
+		var eid: int = int(e.get("id", -1))
+		if not before_ids.has(eid) and bool(e.get("alive", false)) and int(e.get("type", -1)) == unit_type:
+			return e
+	return {}
+
+
+func _setup_close_skirmish(bridge: Node) -> Dictionary:
+	# 2-player zero-wind flat-ish skirmish; walk P0 and P1 hubs closer so they are well within weapon range
+	var cfg := {
+		"seed": 40812,
+		"biome_id": 0,
+		"map_type": 0,
+		"world_size": 144.0,
+		"wind_mode": 0,
+		"turn_time_sec": 0,
+		"treaty_rounds": 0,
+		"fog_enabled": false,
+		"players": [
+			{"name": "P0", "kind": 0, "faction_id": 0, "color_id": 0, "team": 0, "bot_skill": 1},
+			{"name": "P1", "kind": 0, "faction_id": 1, "color_id": 1, "team": 1, "bot_skill": 1},
+			{"name": "OFF1", "kind": 2, "faction_id": 2, "color_id": 2, "team": 2, "bot_skill": 1},
+			{"name": "OFF2", "kind": 2, "faction_id": 3, "color_id": 3, "team": 3, "bot_skill": 1},
+		]
+	}
+	bridge.start_match(cfg)
+	_stockpile_energy(bridge, 40)
+	var ws: float = float(bridge.get_world_size())
+	var ps: Array = bridge.get_players()
+	var p0_id: int = int(ps[0].get("core_entity_id", -1))
+	var p1_id: int = int(ps[1].get("core_entity_id", -1))
+
+	# Step P0 hub chain toward P1 until distance is ~24..30u
+	for _hop in range(4):
+		var e0: Dictionary = _find_entity_by_id(bridge, p0_id)
+		var e1: Dictionary = _find_entity_by_id(bridge, p1_id)
+		var dvec: Vector2 = _wrap_delta_2d(e0.get("pos_xz", Vector2.ZERO), e1.get("pos_xz", Vector2.ZERO), ws)
+		if dvec.length() <= 32.0:
+			break
+		var ang: float = atan2(dvec.y, dvec.x)
+		var deployed: Dictionary = {}
+		for a_off in [0.0, 0.25, -0.25, 0.5, -0.5]:
+			for pw in [0.88, 0.72, 0.58]:
+				var blk: Dictionary = bridge.check_aim_block(p0_id, 18, ang + a_off, pw)
+				if bool(blk.get("blocked", false)):
+					continue
+				deployed = _launch_and_find_new_entity(bridge, 0, p0_id, 18, ang + a_off, pw)
+				if not deployed.is_empty():
+					break
+			if not deployed.is_empty():
+				break
+		if deployed.is_empty():
+			break
+		p0_id = int(deployed.get("id", p0_id))
+
+	return {"p0_hub": p0_id, "p1_core": p1_id, "ws": ws}
+
+
+func _check_emp_and_shield_rules() -> void:
+	var bridge: Node = _create_bridge()
+	if bridge == null:
+		return
+	var sk: Dictionary = _setup_close_skirmish(bridge)
+	var p0_hub: int = int(sk["p0_hub"])
+	var p1_core: int = int(sk["p1_core"])
+	var ws: float = float(sk["ws"])
+
+	var e0: Dictionary = _find_entity_by_id(bridge, p0_hub)
+	var e1: Dictionary = _find_entity_by_id(bridge, p1_core)
+	var d_p1_to_p0: Vector2 = _wrap_delta_2d(e1.get("pos_xz", Vector2.ZERO), e0.get("pos_xz", Vector2.ZERO), ws)
+	var ang_toward_p0: float = atan2(d_p1_to_p0.y, d_p1_to_p0.x)
+
+	# P1 deploys a Shield (type 16) near P1 core facing P0
+	var shield_ent: Dictionary = {}
+	for a_off in [0.0, 0.35, -0.35, 0.7, -0.7, 1.2, -1.2]:
+		for pw in [0.32, 0.42, 0.52]:
+			var blk: Dictionary = bridge.check_aim_block(p1_core, 16, ang_toward_p0 + a_off, pw)
+			if bool(blk.get("blocked", false)):
+				continue
+			shield_ent = _launch_and_find_new_entity(bridge, 1, p1_core, 16, ang_toward_p0 + a_off, pw)
+			if not shield_ent.is_empty():
+				break
+		if not shield_ent.is_empty():
+			break
+	if shield_ent.is_empty():
+		_fail("EMP+Shield test setup: failed to deploy P1 Shield")
+		bridge.free()
+		return
+
+	var sh_id: int = int(shield_ent.get("id", -1))
+	var sh_pos: Vector2 = shield_ent.get("pos_xz", Vector2.ZERO)
+	var sh_hp_init: int = int(shield_ent.get("hp", 0))
+
+	# 1. Direct EMP (type 10) hit into enemy Shield dome -> fries EMP with ZERO HP loss, Shield NOT deleted, emp_turns == 0
+	var direct_shot: Dictionary = _find_shot_to_target(bridge, p0_hub, 10, sh_pos, ws, 4.0)
+	if not bool(direct_shot["ok"]):
+		_fail("EMP+Shield test: could not aim direct EMP at Shield (dist=%f)" % float(direct_shot["dist"]))
+		bridge.free()
+		return
+	_wait_for_player_turn(bridge, 0)
+	var fired_direct: bool = bridge.execute_command({
+		"player_id": 0, "kind": 0, "launcher_id": p0_hub, "unit_type": 10,
+		"angle_rad": float(direct_shot["angle"]), "power01": float(direct_shot["power"]),
+	})
+	if not fired_direct:
+		_fail("EMP+Shield test: failed to fire direct EMP")
+		bridge.free()
+		return
+	var obs_direct: Dictionary = _step_until_aim(bridge, 260, 0.025)
+	var sh_after_direct: Dictionary = _find_entity_by_id(bridge, sh_id)
+	if not bool(sh_after_direct.get("alive", false)):
+		_fail("EMP+Shield bug: direct EMP deleted enemy Shield!")
+	elif int(sh_after_direct.get("hp", -1)) != sh_hp_init:
+		_fail("EMP+Shield bug: direct EMP damaged Shield HP (%d -> %d)" % [sh_hp_init, int(sh_after_direct.get("hp", -1))])
+	elif int(sh_after_direct.get("emp_turns", -1)) != 0:
+		_fail("EMP+Shield bug: direct EMP hit into dome should be fried (emp_turns=%d)" % int(sh_after_direct.get("emp_turns", -1)))
+	elif not (obs_direct["notices"] as Array).has("EMP FRIED BY ENEMY SHIELD"):
+		_fail("EMP+Shield test: expected 'EMP FRIED BY ENEMY SHIELD' notice, got %s" % str(obs_direct["notices"]))
+	else:
+		_pass("Direct EMP into Shield dome fried cleanly (0 HP loss, Shield alive & active)")
+
+	# 2. Near-miss EMP landing OUTSIDE Shield dome (~12.0u away, within 13.5u EMP radius)
+	var e0_pos: Vector2 = _find_entity_by_id(bridge, p0_hub).get("pos_xz", Vector2.ZERO)
+	var dir_to_sh: Vector2 = _wrap_delta_2d(e0_pos, sh_pos, ws).normalized()
+	var perp := Vector2(-dir_to_sh.y, dir_to_sh.x)
+	var near_shot := {"ok": false}
+	for offset_vec in [
+		-dir_to_sh * 12.3,
+		(-dir_to_sh + perp * 0.4).normalized() * 12.3,
+		(-dir_to_sh - perp * 0.4).normalized() * 12.3,
+		perp * 12.6,
+		-perp * 12.6,
+	]:
+		var aim_pt := Vector2(fposmod(sh_pos.x + offset_vec.x, ws), fposmod(sh_pos.y + offset_vec.y, ws))
+		var cand: Dictionary = _find_shot_to_target(bridge, p0_hub, 10, aim_pt, ws, 1.5)
+		if bool(cand["ok"]):
+			# Make sure landing spot is outside 10.5u dome and inside 13.5u EMP radius
+			var arc: Array = bridge.preview_arc(p0_hub, 10, float(cand["angle"]), float(cand["power"]), 64)
+			if not arc.is_empty():
+				var end3: Vector3 = arc[arc.size() - 1]
+				var dist_to_sh: float = _wrap_delta_2d(Vector2(end3.x, end3.z), sh_pos, ws).length()
+				if dist_to_sh >= 11.7 and dist_to_sh <= 13.0:
+					near_shot = cand
+					break
+	if not bool(near_shot["ok"]):
+		_fail("EMP+Shield test: could not find near-miss EMP landing point 11.7..13.0u from Shield")
+		bridge.free()
+		return
+
+	_wait_for_player_turn(bridge, 0)
+	var fired_near: bool = bridge.execute_command({
+		"player_id": 0, "kind": 0, "launcher_id": p0_hub, "unit_type": 10,
+		"angle_rad": float(near_shot["angle"]), "power01": float(near_shot["power"]),
+	})
+	if not fired_near:
+		_fail("EMP+Shield test: failed to fire near-miss EMP")
+		bridge.free()
+		return
+	var obs_near: Dictionary = _step_until_aim(bridge, 260, 0.025)
+	var sh_after_near: Dictionary = _find_entity_by_id(bridge, sh_id)
+	if not bool(sh_after_near.get("alive", false)):
+		_fail("EMP+Shield bug: near-miss EMP deleted Shield!")
+	elif int(sh_after_near.get("hp", -1)) != sh_hp_init:
+		_fail("EMP+Shield bug: near-miss EMP damaged Shield HP (%d -> %d)" % [sh_hp_init, int(sh_after_near.get("hp", -1))])
+	elif int(sh_after_near.get("emp_turns", 0)) < 1:
+		_fail("EMP+Shield bug: near-miss EMP within 13.5u failed to EMP-disable Shield (emp_turns=%d, notices=%s)" % [int(sh_after_near.get("emp_turns", 0)), str(obs_near["notices"])])
+	else:
+		_pass("Near-miss EMP outside dome disabled Shield for 1 turn with 0 HP loss (never deleted)")
+
+	# 3. Verify weapon fired while Shield is EMPed passes through unblocked and damages Shield
+	var bomb_shot: Dictionary = _find_shot_to_target(bridge, p0_hub, 1, sh_pos, ws, 2.5)
+	if bool(bomb_shot["ok"]):
+		_wait_for_player_turn(bridge, 0)
+		if bridge.execute_command({
+			"player_id": 0, "kind": 0, "launcher_id": p0_hub, "unit_type": 1,
+			"angle_rad": float(bomb_shot["angle"]), "power01": float(bomb_shot["power"]),
+		}):
+			var obs_bomb: Dictionary = _step_until_aim(bridge, 260, 0.025)
+			if (obs_bomb["notices"] as Array).has("INTERCEPTED BY ENEMY SHIELD"):
+				_fail("EMP+Shield bug: EMP-disabled Shield still intercepted incoming Bomb!")
+			else:
+				_pass("EMP-disabled Shield allowed incoming Bomb through unblocked")
+	bridge.free()
+
+
+func _check_aa_interceptor_rules() -> void:
+	var bridge: Node = _create_bridge()
+	if bridge == null:
+		return
+	var sk: Dictionary = _setup_close_skirmish(bridge)
+	var p0_hub: int = int(sk["p0_hub"])
+	var p1_core: int = int(sk["p1_core"])
+	var ws: float = float(sk["ws"])
+
+	var e0: Dictionary = _find_entity_by_id(bridge, p0_hub)
+	var e1: Dictionary = _find_entity_by_id(bridge, p1_core)
+	var d_p1_to_p0: Vector2 = _wrap_delta_2d(e1.get("pos_xz", Vector2.ZERO), e0.get("pos_xz", Vector2.ZERO), ws)
+	var ang_toward_p0: float = atan2(d_p1_to_p0.y, d_p1_to_p0.x)
+
+	# P1 deploys an Anti-Air (Flak, type 8) toward P0
+	var aa_ent: Dictionary = {}
+	for a_off in [0.0, 0.3, -0.3, 0.65, -0.65, 1.1, -1.1]:
+		for pw in [0.16, 0.22, 0.28]:
+			var blk: Dictionary = bridge.check_aim_block(p1_core, 8, ang_toward_p0 + a_off, pw)
+			if bool(blk.get("blocked", false)):
+				continue
+			aa_ent = _launch_and_find_new_entity(bridge, 1, p1_core, 8, ang_toward_p0 + a_off, pw)
+			if not aa_ent.is_empty():
+				break
+		if not aa_ent.is_empty():
+			break
+	if aa_ent.is_empty():
+		_fail("AA test setup: failed to deploy P1 Anti-Air (Flak)")
+		bridge.free()
+		return
+
+	var aa_id: int = int(aa_ent.get("id", -1))
+	var aa_pos: Vector2 = aa_ent.get("pos_xz", Vector2.ZERO)
+
+	# Case 1: High Bomb lob passing right over AA -> AA fires straight-up 34 u/s interceptor, curves 90deg, intercepts mid-air, ZERO beams!
+	var bomb_shot: Dictionary = _find_shot_to_target(bridge, p0_hub, 1, aa_pos, ws, 3.0)
+	if not bool(bomb_shot["ok"]):
+		_fail("AA test: could not aim Bomb at AA (dist=%f)" % float(bomb_shot["dist"]))
+		bridge.free()
+		return
+	_wait_for_player_turn(bridge, 0)
+	if not bridge.execute_command({
+		"player_id": 0, "kind": 0, "launcher_id": p0_hub, "unit_type": 1,
+		"angle_rad": float(bomb_shot["angle"]), "power01": float(bomb_shot["power"]),
+	}):
+		_fail("AA test: failed to fire Bomb")
+		bridge.free()
+		return
+	var obs_aa: Dictionary = _step_until_aim(bridge, 260, 0.02)
+	var init_v: Vector3 = obs_aa["aa_init_vel"]
+	if bool(obs_aa["saw_aa_beam"]):
+		_fail("AA bug: AA emitted a laser beam instead of interceptor projectile!")
+	elif not bool(obs_aa["saw_aa_proj"]):
+		_fail("AA bug: AA did not launch an interceptor projectile!")
+	elif init_v.y < 33.0 or Vector2(init_v.x, init_v.z).length() > 0.1:
+		_fail("AA bug: AA interceptor must launch straight up at ~34 u/s, got vel=%s" % str(init_v))
+	elif float(obs_aa["aa_max_horiz_speed"]) < 10.0:
+		_fail("AA bug: AA interceptor did not curve horizontally toward target (max_hspd=%f)" % float(obs_aa["aa_max_horiz_speed"]))
+	elif not (obs_aa["notices"] as Array).has("INTERCEPTED BY ANTI-AIR"):
+		_fail("AA bug: AA interceptor failed to intercept Bomb lob (notices=%s)" % str(obs_aa["notices"]))
+	else:
+		_pass("AA interceptor verified: 0 beams, straight-up 34u/s -> 90deg curve (hspd=%.1f) -> intercepted Bomb" % float(obs_aa["aa_max_horiz_speed"]))
+
+	# Reset AA cooldown (2 turns for P0)
+	for _k in range(3):
+		_wait_for_player_turn(bridge, 0)
+		var aa_now: Dictionary = _find_entity_by_id(bridge, aa_id)
+		if int(aa_now.get("aa_cooldown_cycles", 0)) == 0:
+			break
+		bridge.execute_command({"player_id": 0, "kind": 1})
+		_step_until_aim(bridge, 40, 0.05)
+
+	# Case 2: Bait / fast-edge shot -> sweeps angles/powers from p0_hub to find a Bomb arc that clips the outer 15u AA ring right before impact, triggering AA launch & cooldown yet still hitting ground!
+	var e0_pos: Vector2 = _find_entity_by_id(bridge, p0_hub).get("pos_xz", Vector2.ZERO)
+	var aa_y: float = float(_find_entity_by_id(bridge, aa_id).get("y", 0.0))
+	var dir_to_aa: Vector2 = _wrap_delta_2d(e0_pos, aa_pos, ws).normalized()
+	var base_aa_ang: float = atan2(dir_to_aa.y, dir_to_aa.x)
+	var edge_shot := {"ok": false}
+	var best_score: float = 9999.0
+	for side_sign in [1.0, -1.0]:
+		for ai in range(0, 42):
+			var cand_ang: float = base_aa_ang + side_sign * float(ai) * 0.035
+			for pi in range(10, 101, 2):
+				var cand_pow: float = float(pi) / 100.0
+				var blk: Dictionary = bridge.check_aim_block(p0_hub, 1, cand_ang, cand_pow)
+				if bool(blk.get("blocked", false)):
+					continue
+				var arc: Array = bridge.preview_arc(p0_hub, 1, cand_ang, cand_pow, 64)
+				if arc.is_empty():
+					continue
+				var inside_count: int = 0
+				var min_d: float = 9999.0
+				for pt3 in arc:
+					var d_aa: float = _wrap_delta_2d(Vector2(pt3.x, pt3.z), aa_pos, ws).length()
+					min_d = minf(min_d, d_aa)
+					if d_aa <= 15.0 and pt3.y > aa_y + 0.75:
+						inside_count += 1
+				if inside_count >= 2 and inside_count <= 6:
+					var score: float = float(inside_count) * 10.0 + (15.0 - min_d)
+					if score < best_score:
+						best_score = score
+						edge_shot = {"ok": true, "angle": cand_ang, "power": cand_pow}
+	if bool(edge_shot["ok"]):
+		_wait_for_player_turn(bridge, 0)
+		if bridge.execute_command({
+			"player_id": 0, "kind": 0, "launcher_id": p0_hub, "unit_type": 1,
+			"angle_rad": float(edge_shot["angle"]), "power01": float(edge_shot["power"]),
+		}):
+			var obs_bait: Dictionary = _step_until_aim(bridge, 260, 0.02)
+			var aa_after_bait: Dictionary = _find_entity_by_id(bridge, aa_id)
+			if bool(obs_bait["saw_aa_proj"]) and not (obs_bait["notices"] as Array).has("INTERCEPTED BY ANTI-AIR") and int(aa_after_bait.get("aa_cooldown_cycles", 0)) > 0:
+				_pass("AA bait/slip-through verified: edge shot triggered AA interceptor & cooldown yet still impacted ground")
+			else:
+				_fail("AA bait test unexpected result: saw_aa=%s notices=%s cd=%d" % [str(obs_bait["saw_aa_proj"]), str(obs_bait["notices"]), int(aa_after_bait.get("aa_cooldown_cycles", 0))])
+	else:
+		_fail("AA bait test: could not find edge shot skimming 13.6..14.85u from AA")
+	bridge.free()
+
+
+func _init() -> void:
+	print("=== Lunar Lieutenant Headless SmokeTest ===")
+	_check_sim_and_biomes()
+	_check_emp_and_shield_rules()
+	_check_aa_interceptor_rules()
+	_check_determinism()
+	_check_scenes()
+
+	if _failures.is_empty():
+		print("=== SMOKE_TEST_PASS (0 failures) ===")
+		quit(0)
+	else:
+		printerr("=== SMOKE_TEST_FAIL (%d failures) ===" % _failures.size())
+		quit(1)

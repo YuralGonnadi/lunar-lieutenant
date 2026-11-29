@@ -1,0 +1,26 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_y17wn"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield.tres" id="2_ault7"]
+[ext_resource type="Material" path="res://assets/meshes/materials/mat_shield_dome.tres" id="3_u7tew"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_field_sphere.tres" id="4_35j75"]
+
+[node name="Shield" type="Node3D"]
+script = ExtResource("1_y17wn")
+unit_role = "shield"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_ault7")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.62, 0)
+light_energy = 1.8
+light_volumetric_fog_energy = 0.55
+omni_range = 5.5
+omni_attenuation = 1.5
+
+[node name="ShieldDome" type="MeshInstance3D" parent="."]
+transform = Transform3D(10.5, 0, 0, 0, 7.56, 0, 0, 0, 10.5, 0, 0, 0)
+material_override = ExtResource("3_u7tew")
+cast_shadow = 0
+mesh = ExtResource("4_35j75")

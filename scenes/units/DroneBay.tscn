@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_lhx1r"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/drone_bay.tres" id="2_rh67f"]
+
+[node name="DroneBay" type="Node3D"]
+script = ExtResource("1_lhx1r")
+unit_role = "drone_bay"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_rh67f")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
+light_energy = 1.4
+light_volumetric_fog_energy = 0.55
+omni_range = 4.5
+omni_attenuation = 1.5

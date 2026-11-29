@@ -1,0 +1,47 @@
+[gd_resource type="Environment" load_steps=4 format=3]
+
+[ext_resource type="Shader" path="res://shaders/planetary_sky.gdshader" id="1_sky_sh"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = ExtResource("1_sky_sh")
+shader_parameter/u_sky_top = Vector3(0.005, 0.007, 0.014)
+shader_parameter/u_sky_horizon = Vector3(0.016, 0.02, 0.034)
+shader_parameter/u_show_stars = 0.0
+
+[sub_resource type="Sky" id="Sky_planetary"]
+sky_material = SubResource("ShaderMaterial_sky")
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_planetary")
+ambient_light_source = 2
+ambient_light_color = Color(0.14, 0.17, 0.24, 1)
+ambient_light_energy = 0.03
+reflected_light_source = 2
+tonemap_mode = 3
+tonemap_exposure = 0.96
+tonemap_white = 6.0
+sdfgi_enabled = false
+sdfgi_use_occlusion = true
+sdfgi_bounce_feedback = 0.45
+sdfgi_cascades = 4
+sdfgi_min_cell_size = 0.4
+sdfgi_energy = 0.85
+ssao_enabled = false
+ssao_radius = 1.2
+ssao_intensity = 1.6
+ssao_power = 1.5
+glow_enabled = true
+glow_normalized = false
+glow_intensity = 0.68
+glow_strength = 0.92
+glow_bloom = 0.22
+glow_blend_mode = 1
+glow_hdr_threshold = 0.92
+volumetric_fog_enabled = false
+volumetric_fog_density = 0.008
+volumetric_fog_albedo = Color(0.55, 0.62, 0.75, 1)
+volumetric_fog_emission = Color(0, 0, 0, 1)
+volumetric_fog_emission_energy = 0.0
+volumetric_fog_anisotropy = 0.55
+volumetric_fog_length = 96.0

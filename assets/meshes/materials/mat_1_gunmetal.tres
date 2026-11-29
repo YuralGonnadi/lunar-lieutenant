@@ -1,0 +1,11 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "mat_1_gunmetal"
+albedo_color = Color(0.14, 0.17, 0.22, 1)
+metallic = 0.82
+metallic_specular = 0.6
+roughness = 0.34
+clearcoat_enabled = true
+clearcoat = 0.25
+clearcoat_roughness = 0.3

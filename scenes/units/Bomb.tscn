@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_21njt"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shell.tres" id="2_yxdsy"]
+
+[node name="Bomb" type="Node3D"]
+script = ExtResource("1_21njt")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+mesh = ExtResource("2_yxdsy")

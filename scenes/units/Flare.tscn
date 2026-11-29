@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_frudk"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare.tres" id="2_154cr"]
+
+[node name="Flare" type="Node3D"]
+script = ExtResource("1_frudk")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_154cr")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+light_energy = 2.5
+light_volumetric_fog_energy = 0.55
+omni_range = 7.0
+omni_attenuation = 1.5

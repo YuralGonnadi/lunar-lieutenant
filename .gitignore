@@ -1,0 +1,27 @@
+# Godot 4 generated / local cache
+.godot/
+*.import.tmp
+
+# Build & export outputs
+dist/
+build/
+gdext/build/
+gdext/godot-cpp/bin/
+*.obj
+*.o
+*.pdb
+*.lib
+*.exp
+*.ilk
+
+# Secrets & environment files (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.log

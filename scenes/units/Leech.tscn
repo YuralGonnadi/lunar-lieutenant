@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_sxjqj"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/leech.tres" id="2_yrp4r"]
+
+[node name="Leech" type="Node3D"]
+script = ExtResource("1_sxjqj")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_yrp4r")
+
+[node name="CoreGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, 0)
+light_energy = 1.1
+light_volumetric_fog_energy = 0.55
+omni_range = 3.0
+omni_attenuation = 1.5

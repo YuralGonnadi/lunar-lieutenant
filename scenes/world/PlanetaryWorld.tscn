@@ -1,0 +1,55 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/TerrainLiquidController.gd" id="1_ctrl"]
+[ext_resource type="Environment" path="res://scenes/world/WorldEnvironment.tres" id="2_env"]
+[ext_resource type="Shader" path="res://shaders/planetary_terrain.gdshader" id="3_ter_sh"]
+[ext_resource type="Shader" path="res://shaders/planetary_liquid.gdshader" id="4_liq_sh"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_terrain"]
+shader = ExtResource("3_ter_sh")
+shader_parameter/u_patch_origin = Vector2(0, 0)
+shader_parameter/u_world_size = 144.0
+shader_parameter/u_biome_id = 0
+shader_parameter/u_ground_low = Vector3(0.052, 0.055, 0.06)
+shader_parameter/u_ground_high = Vector3(0.145, 0.146, 0.15)
+shader_parameter/u_crater_tint = Vector3(0.02, 0.022, 0.026)
+shader_parameter/u_vent_color = Vector3(0.38, 0.16, 0.62)
+shader_parameter/u_fog_enabled = 1.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_liquid"]
+shader = ExtResource("4_liq_sh")
+shader_parameter/u_patch_origin = Vector2(0, 0)
+shader_parameter/u_world_size = 144.0
+shader_parameter/u_fog_enabled = 1.0
+
+[node name="PlanetaryWorld" type="Node3D"]
+script = ExtResource("1_ctrl")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.57735, -0.49101, 0.65252, 0.0, 0.79901, 0.60132, -0.81650, -0.34717, 0.46131, 0, 24, 0)
+light_color = Color(0.95, 0.96, 1, 1)
+light_energy = 2.0
+light_volumetric_fog_energy = 0.25
+shadow_enabled = true
+shadow_bias = 0.06
+shadow_normal_bias = 1.2
+directional_shadow_mode = 0
+directional_shadow_max_distance = 115.0
+
+[node name="RimLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.57735, -0.35112, -0.73706, 0.0, 0.90259, -0.43051, 0.81650, -0.24826, -0.52110, 0, 16, 0)
+light_color = Color(0.55, 0.68, 0.9, 1)
+light_energy = 0.11
+light_volumetric_fog_energy = 0.0
+shadow_enabled = false
+
+[node name="TerrainMesh" type="MeshInstance3D" parent="."]
+material_override = SubResource("ShaderMaterial_terrain")
+cast_shadow = 0
+
+[node name="LiquidMesh" type="MeshInstance3D" parent="."]
+material_override = SubResource("ShaderMaterial_liquid")
+cast_shadow = 0

@@ -1,0 +1,44 @@
+{
+  "factions": [
+    {
+      "id": 0,
+      "code": "IRONWORKS",
+      "name": "Vulcan Ironworks",
+      "commander": "Commander Vance",
+      "tagline": "Cog-wheel foundry citadel with diagonal hazard deck",
+      "coreStyle": "gear_citadel",
+      "voicePrefix": "iron",
+      "trimColor": [0.98, 0.72, 0.16]
+    },
+    {
+      "id": 1,
+      "code": "BIOSPHERE",
+      "name": "Solstice Biosphere",
+      "commander": "Chief Botanist Aris",
+      "tagline": "Tri-lobe sculpted orbital pod & recessed iris cockpit",
+      "coreStyle": "tri_lobe",
+      "voicePrefix": "bio",
+      "trimColor": [0.28, 0.94, 0.56]
+    },
+    {
+      "id": 2,
+      "code": "AETHERIUM",
+      "name": "Aetherium Directorate",
+      "commander": "Director Nyx",
+      "tagline": "Swept delta-fin stabilizer wings & cryo core",
+      "coreStyle": "delta_core",
+      "voicePrefix": "aeth",
+      "trimColor": [0.30, 0.84, 1.00]
+    },
+    {
+      "id": 3,
+      "code": "RUSTBELT",
+      "name": "Cinder Salvage Guild",
+      "commander": "Foreman Krag",
+      "tagline": "Reinforced ring-barge hull & quad radial sponsons",
+      "coreStyle": "ring_barge",
+      "voicePrefix": "rust",
+      "trimColor": [0.96, 0.36, 0.24]
+    }
+  ]
+}

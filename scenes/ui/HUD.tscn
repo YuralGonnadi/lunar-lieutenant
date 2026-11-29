@@ -1,0 +1,958 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/HUDController.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/SectorRadar.gd" id="2_radar"]
+[ext_resource type="Script" path="res://scripts/UnitPreview3D.gd" id="3_prev3d"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar"]
+bg_color = Color(0.04, 0.06, 0.11, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.32, 0.70, 0.96, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 10.0
+content_margin_top = 6.0
+content_margin_right = 12.0
+content_margin_bottom = 6.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_console"]
+bg_color = Color(0.04, 0.06, 0.11, 0.93)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.32, 0.70, 0.96, 0.92)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 14.0
+content_margin_top = 12.0
+content_margin_right = 14.0
+content_margin_bottom = 12.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_treaty"]
+bg_color = Color(0.06, 0.16, 0.22, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.32, 0.92, 0.96, 0.95)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 10.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 4.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_subbox"]
+bg_color = Color(0.03, 0.05, 0.09, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.26, 0.48, 0.72, 0.72)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 10.0
+content_margin_top = 7.0
+content_margin_right = 10.0
+content_margin_bottom = 7.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_preview_box"]
+bg_color = Color(0.02, 0.04, 0.08, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.28, 0.56, 0.86, 0.75)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 3.0
+content_margin_top = 3.0
+content_margin_right = 3.0
+content_margin_bottom = 3.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_armed_box"]
+bg_color = Color(0.06, 0.11, 0.18, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1.0, 0.82, 0.28, 0.86)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn"]
+bg_color = Color(0.08, 0.12, 0.20, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.32, 0.60, 0.88, 0.82)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_amber"]
+bg_color = Color(0.34, 0.16, 0.07, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1.0, 0.72, 0.25, 0.95)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_launch"]
+bg_color = Color(0.10, 0.34, 0.22, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.98, 0.58, 0.95)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_cancel"]
+bg_color = Color(0.28, 0.10, 0.12, 0.95)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.96, 0.38, 0.34, 0.94)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_energy_bg"]
+bg_color = Color(0.06, 0.09, 0.15, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.26, 0.52, 0.76, 0.78)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_toast"]
+bg_color = Color(0.36, 0.10, 0.10, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1.0, 0.42, 0.35, 1.0)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_modal"]
+bg_color = Color(0.04, 0.06, 0.11, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.74, 1.0, 0.95)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+content_margin_left = 28.0
+content_margin_top = 24.0
+content_margin_right = 28.0
+content_margin_bottom = 24.0
+
+[node name="HUD" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_hud")
+
+[node name="RootControl" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="ArmorBarsCanvas" type="Control" parent="RootControl"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TopBarPanel" type="PanelContainer" parent="RootControl"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 18.0
+offset_top = 16.0
+offset_right = -368.0
+offset_bottom = 72.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bar")
+
+[node name="TopBarHBox" type="HBoxContainer" parent="RootControl/TopBarPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MenuButton" type="Button" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(110, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "MENU [ESC]"
+
+[node name="NextHubTopBtn" type="Button" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(142, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "NEXT HUB [TAB]"
+
+[node name="GenLabel" type="Label" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.86, 0.98, 1.0)
+theme_override_font_sizes/font_size = 18
+text = "GEN 1"
+
+[node name="TreatyBadge" type="PanelContainer" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_treaty")
+
+[node name="TreatyLabel" type="Label" parent="RootControl/TopBarPanel/TopBarHBox/TreatyBadge"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.84, 0.30, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "TREATY: 3 GEN"
+
+[node name="TurnOrderHBox" type="HBoxContainer" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TopSpacer" type="Control" parent="RootControl/TopBarPanel/TopBarHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="TurnBannerLabel" type="Label" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.36, 0.92, 1.0, 1.0)
+theme_override_font_sizes/font_size = 19
+text = "LIEUTENANT'S TURN"
+
+[node name="ClockLabel" type="Label" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.96, 1.0, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "60s"
+
+[node name="InGameGfxButton" type="Button" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 36)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 11
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "HIGH 4K"
+
+[node name="RightConsolePanel" type="PanelContainer" parent="RootControl"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -350.0
+offset_top = 16.0
+offset_right = -18.0
+offset_bottom = -16.0
+grow_horizontal = 0
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_console")
+
+[node name="ConsoleVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel"]
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="HeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="WindCompass" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+
+[node name="WindZoomVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="WindLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.82, 0.90, 0.98, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "WIND 0.0"
+
+[node name="ZoomRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ZoomLbl" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox/ZoomRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.76, 0.90, 0.95)
+theme_override_font_sizes/font_size = 11
+text = "ZOOM"
+
+[node name="ZoomOutBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox/ZoomRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(30, 23)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "-"
+
+[node name="ZoomInBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox/ZoomRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(30, 23)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "+"
+
+[node name="EndTurnBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(114, 44)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.95, 0.85, 1.0)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_amber")
+text = "END ROUND"
+
+[node name="SectorRadar" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 150)
+layout_mode = 2
+script = ExtResource("2_radar")
+
+[node name="RadarFooter" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+layout_mode = 2
+
+[node name="RadarLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/RadarFooter"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.72, 0.84, 0.96, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "SECTOR RADAR"
+
+[node name="HomeBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/RadarFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 22)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "HOME"
+
+[node name="HubSwitcherRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="HubPrevBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 36)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "<"
+
+[node name="HubInfoPanel" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_subbox")
+
+[node name="HubInfoHBox" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow/HubInfoPanel"]
+layout_mode = 2
+
+[node name="HubTitleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow/HubInfoPanel/HubInfoHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "CORE HUB (1/1)"
+
+[node name="HubHpLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow/HubInfoPanel/HubInfoHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.36, 0.96, 0.60, 1.0)
+theme_override_font_sizes/font_size = 12
+text = "HP 5/5"
+
+[node name="HubNextBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(34, 36)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = ">"
+
+[node name="PreviewTeleRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PreviewFrame" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow"]
+custom_minimum_size = Vector2(88, 72)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_preview_box")
+
+[node name="HudPreview3D" type="SubViewportContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/PreviewFrame"]
+unique_name_in_owner = true
+layout_mode = 2
+script = ExtResource("3_prev3d")
+spin_speed = 0.85
+cam_distance = 4.6
+cam_height = 2.2
+
+[node name="TeleBox" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_subbox")
+
+[node name="TeleVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/TeleBox"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 2
+
+[node name="TeleHdrLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/TeleBox/TeleVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94, 0.98, 1.0, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "Command Hub"
+clip_text = true
+
+[node name="TeleStatLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/TeleBox/TeleVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.66, 0.86, 0.98, 0.96)
+theme_override_font_sizes/font_size = 11
+text = "RANGE 26u"
+
+[node name="HubRoleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/TeleBox/TeleVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.94, 0.66, 0.95)
+theme_override_font_sizes/font_size = 10
+text = "BUILD & WEAPONS HUB"
+
+[node name="EnergyHeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+layout_mode = 2
+
+[node name="EnergyLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyHeaderRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1.0, 0.84, 0.30, 1.0)
+theme_override_font_sizes/font_size = 14
+text = "ENERGY POOL: 11 E"
+
+[node name="IncomeLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyHeaderRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.35, 0.96, 0.64, 1.0)
+theme_override_font_sizes/font_size = 12
+text = "+7E/GEN"
+
+[node name="EnergyBarBg" type="Panel" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 15)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_energy_bg")
+
+[node name="EnergyBarFill" type="ColorRect" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyBarBg"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = -1
+anchor_right = 0.31
+anchor_bottom = 1.0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = -2.0
+offset_bottom = -2.0
+color = Color(0.22, 0.92, 0.60, 0.98)
+
+[node name="EnergyTicks" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyBarBg"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="SelectModeBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 7
+
+[node name="TierTabsRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Tier1Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "1E TIER"
+
+[node name="Tier3Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "3E TIER"
+
+[node name="Tier7Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "7E TIER"
+
+[node name="PayloadGrid" type="GridContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 3
+
+[node name="SpecPanel" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_subbox")
+
+[node name="SpecVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="SpecTitleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.84, 0.32, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "Artillery Bomb  [1E / DMG 3]"
+
+[node name="SpecDescLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.91, 0.98, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "Standard 1E explosive payload. Deals 3 damage and carves a deep crater."
+autowrap_mode = 3
+
+[node name="SpecDivider" type="ColorRect" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+color = Color(0.26, 0.52, 0.76, 0.48)
+
+[node name="PrepHintLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.94, 0.68, 0.96)
+theme_override_font_sizes/font_size = 11
+text = "CLICK A PAYLOAD TO ENTER LAUNCH MODE"
+horizontal_alignment = 1
+
+[node name="LaunchModeBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="ArmedPanel" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_armed_box")
+
+[node name="ArmedVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ArmedTitleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel/ArmedVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1.0)
+theme_override_font_sizes/font_size = 14
+text = "Artillery Bomb  [1E / DMG 3]"
+
+[node name="ArmedDescLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel/ArmedVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.91, 0.98, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "Standard 1E explosive payload. Deals 3 damage and carves a deep crater."
+autowrap_mode = 3
+
+[node name="AimHeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+layout_mode = 2
+
+[node name="AimHeadingLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/AimHeaderRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.36, 0.90, 1.0, 1.0)
+theme_override_font_sizes/font_size = 13
+text = "AIM HEADING: 000 DEG"
+
+[node name="AimHintLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/AimHeaderRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.66, 0.78, 0.90, 0.90)
+theme_override_font_sizes/font_size = 11
+text = "CLICK MAP OR ARROWS"
+
+[node name="RotRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="RotFastLeftBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/RotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "<<"
+
+[node name="RotLeftBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/RotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "<"
+
+[node name="RotRightBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/RotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = ">"
+
+[node name="RotFastRightBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/RotRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = ">>"
+
+[node name="PowerHeader" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+layout_mode = 2
+
+[node name="PowerTitle" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/PowerHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.92, 0.96, 1.0, 1.0)
+theme_override_font_sizes/font_size = 14
+text = "LAUNCH POWER METER"
+
+[node name="PowerPctLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/PowerHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.68, 0.82, 0.96, 0.95)
+theme_override_font_sizes/font_size = 14
+text = "0%"
+
+[node name="PowerBarBg" type="Panel" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_energy_bg")
+
+[node name="PowerBarFill" type="ColorRect" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/PowerBarBg"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = -1
+anchor_right = 0.0
+anchor_bottom = 1.0
+offset_left = 3.0
+offset_top = 3.0
+offset_right = -3.0
+offset_bottom = -3.0
+color = Color(0.22, 0.92, 0.56, 0.98)
+
+[node name="PowerTicks" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/PowerBarBg"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="CrossingWarnLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.78, 0.24, 1.0)
+theme_override_font_sizes/font_size = 11
+text = "CAUTION: CONDUIT AHEAD ON PATH"
+horizontal_alignment = 1
+
+[node name="HoldLaunchWrap" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+clip_contents = true
+custom_minimum_size = Vector2(0, 84)
+layout_mode = 2
+
+[node name="HoldLaunchBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/HoldLaunchWrap"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.96, 1.0, 0.98, 1.0)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+text = "HOLD TO LAUNCH
+HOLD BUTTON OR [SPACE], RELEASE TO FIRE"
+autowrap_mode = 2
+clip_text = true
+
+[node name="LaunchChargeFill" type="ColorRect" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/HoldLaunchWrap"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = -1
+anchor_right = 0.0
+anchor_bottom = 1.0
+offset_left = 6.0
+offset_top = 6.0
+offset_right = -6.0
+offset_bottom = -6.0
+mouse_filter = 2
+color = Color(1.0, 0.62, 0.14, 0.42)
+
+[node name="CancelLaunchBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.92, 0.92, 1.0)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cancel")
+text = "CANCEL LAUNCH [ESC]"
+
+[node name="ToastPanel" type="PanelContainer" parent="RootControl"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -370.0
+offset_top = 84.0
+offset_right = 10.0
+offset_bottom = 126.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_toast")
+
+[node name="ToastLabel" type="Label" parent="RootControl/ToastPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.95, 0.95, 1.0)
+theme_override_font_sizes/font_size = 16
+text = "NOTICE"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PauseOverlay" type="PanelContainer" parent="RootControl"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -210.0
+offset_top = -160.0
+offset_right = 210.0
+offset_bottom = 160.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_modal")
+
+[node name="PauseVBox" type="VBoxContainer" parent="RootControl/PauseOverlay"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="PauseTitle" type="Label" parent="RootControl/PauseOverlay/PauseVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "OPERATION PAUSED"
+horizontal_alignment = 1
+
+[node name="ResumeBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+text = "RESUME OPERATION"
+
+[node name="PauseRematchBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "RESTART MATCH"
+
+[node name="PauseMenuBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cancel")
+text = "ABORT TO BRIDGE"
+
+[node name="SummaryOverlay" type="Control" parent="RootControl"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="SummaryBackdrop" type="ColorRect" parent="RootControl/SummaryOverlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.015, 0.025, 0.055, 0.95)
+
+[node name="SummaryCard" type="PanelContainer" parent="RootControl/SummaryOverlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 90.0
+offset_top = 110.0
+offset_right = -90.0
+offset_bottom = -110.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_modal")
+
+[node name="SummaryVBox" type="VBoxContainer" parent="RootControl/SummaryOverlay/SummaryCard"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="SummaryHeaderLabel" type="Label" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.80, 0.28, 1.0)
+theme_override_font_sizes/font_size = 34
+text = "SECTOR DEBRIEF // OPERATION CONCLUDED"
+horizontal_alignment = 1
+
+[node name="SummaryMetaLabel" type="Label" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.68, 0.80, 0.92, 0.95)
+theme_override_font_sizes/font_size = 14
+text = "SECTOR: LUNA  |  ROUNDS: 1  |  GRID SIZE: 144u"
+horizontal_alignment = 1
+
+[node name="SummaryCardsHBox" type="HBoxContainer" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 20
+
+[node name="SummaryFooter" type="HBoxContainer" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
+layout_mode = 2
+
+[node name="SummaryRematchBtn" type="Button" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox/SummaryFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 58)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "REMATCH"
+
+[node name="SummaryFooterSpacer" type="Control" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox/SummaryFooter"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="SummaryMenuBtn" type="Button" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox/SummaryFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 58)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
+text = "RETURN TO BRIDGE"

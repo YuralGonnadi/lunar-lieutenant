@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_j78pr"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cluster.tres" id="2_3k03y"]
+
+[node name="Cluster" type="Node3D"]
+script = ExtResource("1_j78pr")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+mesh = ExtResource("2_3k03y")

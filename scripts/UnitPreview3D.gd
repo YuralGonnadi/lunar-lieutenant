@@ -1,0 +1,167 @@
+class_name UnitPreview3D
+extends SubViewportContainer
+
+## Lightweight live 3D rotating turntable widget matching C++ Renderer3D::renderUnitPreview
+## & renderTitleBackdrop (Moon + Citadel for Title, Citadel for Setup, Unit for HUD console).
+
+const CORE_PATHS := [
+	"res://scenes/units/CoreIronworks.tscn",
+	"res://scenes/units/CoreBiosphere.tscn",
+	"res://scenes/units/CoreAetherium.tscn",
+	"res://scenes/units/CoreRustbelt.tscn",
+]
+
+const UNIT_PATHS := {
+	1: "res://scenes/units/Bomb.tscn",
+	2: "res://scenes/units/Repair.tscn",
+	3: "res://scenes/units/Bridge.tscn",
+	4: "res://scenes/units/Spike.tscn",
+	5: "res://scenes/units/Reclaim.tscn",
+	6: "res://scenes/units/Mine.tscn",
+	7: "res://scenes/units/Cluster.tscn",
+	8: "res://scenes/units/AntiAir.tscn",
+	9: "res://scenes/units/Tower.tscn",
+	10: "res://scenes/units/Emp.tscn",
+	11: "res://scenes/units/Balloon.tscn",
+	12: "res://scenes/units/Crawler.tscn",
+	13: "res://scenes/units/Missile.tscn",
+	14: "res://scenes/units/Virus.tscn",
+	15: "res://scenes/units/Collector.tscn",
+	16: "res://scenes/units/Shield.tscn",
+	17: "res://scenes/units/Offense.tscn",
+	18: "res://scenes/units/Hub.tscn",
+	19: "res://scenes/units/Flare.tscn",
+	20: "res://scenes/units/Thumper.tscn",
+	21: "res://scenes/units/Pylon.tscn",
+	22: "res://scenes/units/Capacitor.tscn",
+	23: "res://scenes/units/DroneBay.tscn",
+	24: "res://scenes/units/Tsar.tscn",
+	25: "res://scenes/units/Leech.tscn",
+	26: "res://scenes/units/Mortar.tscn",
+}
+
+const MOON_MESH_PATH := "res://assets/meshes/moon_title_sphere.tres"
+
+@export var show_moon_backdrop: bool = false
+@export var spin_speed: float = 0.55
+@export var cam_distance: float = 5.4
+@export var cam_height: float = 2.6
+
+var _viewport: SubViewport = null
+var _world_root: Node3D = null
+var _pivot: Node3D = null
+var _moon_pivot: Node3D = null
+var _cam: Camera3D = null
+var _current_model: Node3D = null
+var _current_key: String = ""
+var _current_color: Color = Color(0.08, 0.20, 0.48)
+var _scene_cache: Dictionary = {}
+var _angle: float = 0.4
+
+
+func _ready() -> void:
+	stretch = true
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_viewport = SubViewport.new()
+	_viewport.own_world_3d = true
+	_viewport.transparent_bg = not show_moon_backdrop
+	_viewport.msaa_3d = Viewport.MSAA_2X if not show_moon_backdrop else Viewport.MSAA_DISABLED
+	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	add_child(_viewport)
+
+	_world_root = Node3D.new()
+	_viewport.add_child(_world_root)
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR if show_moon_backdrop else Environment.BG_CLEAR_COLOR
+	env.background_color = Color(0.012, 0.018, 0.032, 1.0) if show_moon_backdrop else Color(0.0, 0.0, 0.0, 0.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.32, 0.40, 0.56, 1.0)
+	env.ambient_light_energy = 0.65
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var we := WorldEnvironment.new()
+	we.environment = env
+	_world_root.add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-42.0, 38.0, 0.0)
+	sun.light_energy = 2.2
+	sun.light_color = Color(0.96, 0.97, 1.0)
+	sun.shadow_enabled = false
+	_world_root.add_child(sun)
+
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-24.0, -138.0, 0.0)
+	rim.light_energy = 0.9
+	rim.light_color = Color(0.45, 0.72, 1.0)
+	rim.shadow_enabled = false
+	_world_root.add_child(rim)
+
+	_cam = Camera3D.new()
+	_cam.fov = 38.0 if show_moon_backdrop else 36.0
+	_cam.near = 0.1
+	_cam.far = 120.0
+	_world_root.add_child(_cam)
+
+	if show_moon_backdrop:
+		_cam.position = Vector3(-1.35, 1.65, 8.2)
+		_cam.look_at(Vector3(-0.95, 0.25, 0.0), Vector3.UP)
+
+		_pivot = Node3D.new()
+		_pivot.position = Vector3(0.42, 0.15, 1.4)
+		_pivot.rotation_degrees = Vector3(22.0, -14.6, 0.0)
+		_world_root.add_child(_pivot)
+	else:
+		_cam.position = Vector3(0.0, cam_height, cam_distance)
+		_cam.look_at(Vector3(0.0, 0.55, 0.0), Vector3.UP)
+		_pivot = Node3D.new()
+		_world_root.add_child(_pivot)
+
+
+func set_preview_unit(unit_type: int, faction_id: int, team_color: Color) -> void:
+	if _pivot == null:
+		return
+	var path: String = CORE_PATHS[posmod(faction_id, CORE_PATHS.size())] if unit_type == 0 else str(UNIT_PATHS.get(unit_type, UNIT_PATHS[1]))
+	var key: String = "%s|%d" % [path, unit_type]
+	if key != _current_key:
+		_current_key = key
+		if _current_model != null and is_instance_valid(_current_model):
+			_current_model.queue_free()
+			_current_model = null
+		var packed: PackedScene = _scene_cache.get(path) as PackedScene
+		if packed == null and ResourceLoader.exists(path):
+			packed = load(path) as PackedScene
+			_scene_cache[path] = packed
+		if packed != null:
+			_current_model = packed.instantiate() as Node3D
+			_pivot.add_child(_current_model)
+			_strip_heavy_shadows(_current_model)
+			var sc: float = 1.0 if show_moon_backdrop else (0.95 if unit_type == 0 else (1.35 if unit_type in [1, 2, 4, 5, 6, 7, 10, 13, 14, 19, 20, 24, 25] else 1.05))
+			_current_model.scale = Vector3.ONE * sc
+	if _current_model != null and is_instance_valid(_current_model):
+		if not _current_color.is_equal_approx(team_color) or _current_model.get_meta("tinted", false) == false:
+			_current_color = team_color
+			if _current_model.has_method("apply_team_color"):
+				_current_model.apply_team_color(team_color)
+			_current_model.set_meta("tinted", true)
+
+
+func _strip_heavy_shadows(node: Node) -> void:
+	for c in node.get_children():
+		if c is Light3D:
+			(c as Light3D).shadow_enabled = false
+		if c is MeshInstance3D and c.name == "ShieldDome":
+			c.scale = Vector3(1.6, 1.2, 1.6)
+		_strip_heavy_shadows(c)
+
+
+func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	_angle += delta * spin_speed
+	if show_moon_backdrop:
+		if _current_model != null and is_instance_valid(_current_model):
+			_current_model.rotation.y = _angle
+	elif _pivot != null:
+		_pivot.rotation.y = _angle
