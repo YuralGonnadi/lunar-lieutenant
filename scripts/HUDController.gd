@@ -33,14 +33,7 @@ const PREFERRED_UNIT_ORDER := [
 
 const TIER_COSTS := [1, 3, 7]
 
-const LIVERY_COLORS := [
-	{"primary": Color(0.05, 0.34, 0.11), "emissive": Color(0.18, 0.78, 0.32)},
-	{"primary": Color(0.42, 0.07, 0.08), "emissive": Color(0.88, 0.26, 0.22)},
-	{"primary": Color(0.08, 0.20, 0.48), "emissive": Color(0.28, 0.58, 0.98)},
-	{"primary": Color(0.46, 0.24, 0.05), "emissive": Color(0.95, 0.62, 0.20)},
-	{"primary": Color(0.28, 0.09, 0.44), "emissive": Color(0.70, 0.34, 0.96)},
-	{"primary": Color(0.26, 0.29, 0.34), "emissive": Color(0.64, 0.70, 0.80)},
-]
+const LIVERY_COLORS := GameConstants.LIVERIES
 
 const BIOME_NAMES := ["LUNA", "MARS", "EUROPA", "TITAN", "TRITON", "MIRANDA"]
 const FACTION_CODES := ["IRONWORKS", "BIOSPHERE", "AETHERIUM", "RUSTBELT"]
@@ -143,7 +136,7 @@ var _hub_bar_sb: StyleBoxFlat = null
 @onready var _summary_overlay: Control = %SummaryOverlay
 @onready var _summary_header: Label = %SummaryHeaderLabel
 @onready var _summary_meta: Label = %SummaryMetaLabel
-@onready var _summary_cards_hbox: HBoxContainer = %SummaryCardsHBox
+@onready var _summary_cards_hbox: GridContainer = %SummaryCardsHBox
 @onready var _summary_rematch_btn: Button = %SummaryRematchBtn
 @onready var _summary_menu_btn: Button = %SummaryMenuBtn
 
@@ -901,6 +894,9 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 	for child in _summary_cards_hbox.get_children():
 		child.queue_free()
 
+	var compact: bool = players.size() > 4
+	_summary_cards_hbox.columns = clampi(players.size(), 1, 4)
+
 	for i in range(players.size()):
 		if not (players[i] is Dictionary):
 			continue
@@ -917,20 +913,20 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 		sb.border_color = emis if is_victor else Color(emis.r, emis.g, emis.b, 0.70)
 		sb.set_border_width_all(3 if is_victor else 2)
 		sb.set_corner_radius_all(10)
-		sb.content_margin_left = 20
-		sb.content_margin_right = 20
-		sb.content_margin_top = 18
-		sb.content_margin_bottom = 18
+		sb.content_margin_left = 14 if compact else 20
+		sb.content_margin_right = 14 if compact else 20
+		sb.content_margin_top = 10 if compact else 18
+		sb.content_margin_bottom = 10 if compact else 18
 		card.add_theme_stylebox_override("panel", sb)
 
 		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 12)
+		vb.add_theme_constant_override("separation", 6 if compact else 12)
 		card.add_child(vb)
 
 		var title := Label.new()
 		title.text = String(p.get("name", "P%d" % (i + 1)))
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size", 24)
+		title.add_theme_font_size_override("font_size", 18 if compact else 24)
 		if _font_display != null:
 			title.add_theme_font_override("font", _font_display)
 		title.add_theme_color_override("font_color", emis)

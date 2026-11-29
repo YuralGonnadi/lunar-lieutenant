@@ -928,11 +928,13 @@ theme_override_font_sizes/font_size = 14
 text = "SECTOR: LUNA  |  ROUNDS: 1  |  GRID SIZE: 144u"
 horizontal_alignment = 1
 
-[node name="SummaryCardsHBox" type="HBoxContainer" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
+[node name="SummaryCardsHBox" type="GridContainer" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
-theme_override_constants/separation = 20
+theme_override_constants/h_separation = 14
+theme_override_constants/v_separation = 14
+columns = 4
 
 [node name="SummaryFooter" type="HBoxContainer" parent="RootControl/SummaryOverlay/SummaryCard/SummaryVBox"]
 layout_mode = 2
