@@ -202,15 +202,15 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         }
     }
 
-    // Generate 4 truly randomized toroidal spawn positions with fair minimum spacing (>= 0.34 * worldSize)
+    // Generate 8 truly randomized toroidal spawn positions with fair minimum spacing
     spawnPoints.clear();
-    float minSpawnSpacing = worldSize * 0.34f;
-    for (int s = 0; s < 4; ++s) {
+    float minSpawnSpacing = worldSize * 0.25f;
+    for (int s = 0; s < 8; ++s) {
         Vec2 chosen{rng.range(0.0f, worldSize), rng.range(0.0f, worldSize)};
         bool found = false;
-        for (int attempt = 0; attempt < 320; ++attempt) {
+        for (int attempt = 0; attempt < 360; ++attempt) {
             Vec2 cand{rng.range(0.0f, worldSize), rng.range(0.0f, worldSize)};
-            float reqSpacing = (attempt < 200) ? minSpawnSpacing : (worldSize * 0.26f);
+            float reqSpacing = (attempt < 200) ? minSpawnSpacing : (worldSize * 0.16f);
             if (attempt < 140 && heightAt(cand.x, cand.y) < WATER_LEVEL - 0.30f) continue;
             bool ok = true;
             for (const auto& prev : spawnPoints) {

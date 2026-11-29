@@ -37,7 +37,7 @@ void GameState::startMatch(const MatchConfig& cfg) {
     replay.config = cfg;
     replay.commands.clear();
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (cfg.players[i].kind == PlayerKind::Off) continue;
         PlayerState ps;
         ps.id = static_cast<int>(players.size());
@@ -1046,7 +1046,7 @@ void GameState::stepProjectiles(float dt) {
                         p.alive = false;
                         if (p.createsStructure && GameData::instance().unit(p.type).requiresTether) {
                             if (const Entity* par = findEntity(p.launcherId)) {
-                                Vec3 pcol = GameData::instance().colors()[players[p.ownerId].cfg.colorId % 6].emissive;
+                                Vec3 pcol = GameData::instance().colors()[players[p.ownerId].cfg.colorId % 8].emissive;
                                 burningTethers.push_back({par->pos, p2, pcol, 0.0f, 0.72f, true, 1.0f});
                             }
                         }
@@ -1296,7 +1296,7 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
         if (placed > 0) {
             players[p.ownerId].stats.structuresBuilt += 1;
             pendingAudio.push_back({"ui_deploy", "", p.ownerId});
-            spawnParticles(hitPos, GameData::instance().colors()[players[p.ownerId].cfg.colorId % 6].emissive, 16, 5.0f);
+            spawnParticles(hitPos, GameData::instance().colors()[players[p.ownerId].cfg.colorId % 8].emissive, 16, 5.0f);
             checkProximityMines();
         } else {
             explosions.push_back({hitPos, 2.4f, 0.0f, 0.5f, {0.35f, 0.55f, 1.0f}});
@@ -1315,7 +1315,7 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
         auto emitReverseBurn = [&]() {
             if (!def.requiresTether) return;
             if (const Entity* par = findEntity(p.launcherId)) {
-                Vec3 pcol = GameData::instance().colors()[players[p.ownerId].cfg.colorId % 6].emissive;
+                Vec3 pcol = GameData::instance().colors()[players[p.ownerId].cfg.colorId % 8].emissive;
                 burningTethers.push_back({par->pos, h2, pcol, 0.0f, 0.72f, true, 1.0f});
             }
         };
@@ -1426,7 +1426,7 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
             pendingAudio.push_back({"tether_lock", "", p.ownerId});
             pendingAudio.push_back({"ui_deploy", "", p.ownerId});
             Vec3 fxPos{h2.x, ne.y + 0.4f, h2.y};
-            spawnParticles(fxPos, GameData::instance().colors()[players[p.ownerId].cfg.colorId % 6].emissive, 14, 4.5f);
+            spawnParticles(fxPos, GameData::instance().colors()[players[p.ownerId].cfg.colorId % 8].emissive, 14, 4.5f);
             if (p.type != UnitType::Scout) checkProximityMines();
             return;
         } else {
@@ -1682,7 +1682,7 @@ void GameState::triggerCoreCollapse(int coreEntityId, int attackerId) {
 }
 
 void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
-    Vec3 ownerCol = GameData::instance().colors()[players[ownerId].cfg.colorId % 6].emissive;
+    Vec3 ownerCol = GameData::instance().colors()[players[ownerId].cfg.colorId % 8].emissive;
     auto findAnyById = [&](int id) -> const Entity* {
         for (const auto& ent : entities) if (ent.id == id) return &ent;
         return nullptr;

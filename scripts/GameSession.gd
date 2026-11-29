@@ -20,7 +20,7 @@ const FACTION_NAMES: Array[String] = [
 ]
 
 const LIVERY_NAMES: Array[String] = [
-	"EMERALD", "CRIMSON", "COBALT", "AMBER", "VIOLET", "STEEL"
+	"EMERALD", "CRIMSON", "COBALT", "AMBER", "VIOLET", "CYAN", "MAGENTA", "SILVER"
 ]
 
 const LIVERY_COLORS: Array[Color] = [
@@ -29,7 +29,9 @@ const LIVERY_COLORS: Array[Color] = [
 	Color(0.14, 0.38, 0.78), # 2: COBALT
 	Color(0.76, 0.48, 0.08), # 3: AMBER
 	Color(0.46, 0.18, 0.72), # 4: VIOLET
-	Color(0.42, 0.48, 0.56), # 5: STEEL
+	Color(0.10, 0.56, 0.68), # 5: CYAN
+	Color(0.72, 0.16, 0.50), # 6: MAGENTA
+	Color(0.56, 0.62, 0.70), # 7: SILVER
 ]
 
 const LIVERY_EMISSIVES: Array[Color] = [
@@ -38,7 +40,9 @@ const LIVERY_EMISSIVES: Array[Color] = [
 	Color(0.32, 0.68, 1.00), # 2: COBALT
 	Color(1.00, 0.74, 0.20), # 3: AMBER
 	Color(0.78, 0.42, 1.00), # 4: VIOLET
-	Color(0.76, 0.84, 0.94), # 5: STEEL
+	Color(0.22, 0.88, 0.98), # 5: CYAN
+	Color(0.96, 0.32, 0.72), # 6: MAGENTA
+	Color(0.84, 0.90, 0.98), # 7: SILVER
 ]
 
 const AI_SKILL_NAMES: Array[String] = [

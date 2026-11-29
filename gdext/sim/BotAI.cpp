@@ -61,16 +61,17 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
                       ^ static_cast<uint64_t>(gs.nextCmdSeq * 2654435761ULL);
     XorShift64 rng(turnSeed);
 
-    float noiseStd = 0.65f;
-    if (bot.cfg.botSkill == BotSkill::Cadet) noiseStd = 1.75f;
-    else if (bot.cfg.botSkill == BotSkill::Captain) noiseStd = 0.65f;
-    else if (bot.cfg.botSkill == BotSkill::Admiral) noiseStd = 0.14f;
-    else if (bot.cfg.botSkill == BotSkill::Phantom) noiseStd = 0.12f;
+    // 10-tier Bot difficulty scale (0 = greenest/easiest -> 9 = reddest/hardest)
+    int tier = clampi(static_cast<int>(bot.cfg.botSkill), 0, 9);
+    static const float kNoiseByTier[10] = {
+        2.15f, 1.75f, 1.35f, 0.98f, 0.68f, 0.44f, 0.28f, 0.18f, 0.12f, 0.07f
+    };
+    float noiseStd = kNoiseByTier[tier];
 
     // Match-persistent randomized strategy archetype:
-    // 0 = Fortress/Turtle, 1 = Aggressive Rusher, 2 = Hydro-Artillery, 3 = Sneaky Saboteur (always for Phantom!)
+    // 0 = Fortress/Turtle, 1 = Aggressive Rusher, 2 = Hydro-Artillery, 3 = Sneaky Saboteur (tiers 8-9!)
     uint32_t stratHash = gs.config.seed ^ static_cast<uint32_t>((botPlayerId + 1) * 7919u);
-    int archetype = (bot.cfg.botSkill == BotSkill::Phantom) ? 3 : static_cast<int>(stratHash % 4u);
+    int archetype = (tier >= 8) ? 3 : static_cast<int>(stratHash % 4u);
 
     const Entity* core = gs.findEntity(bot.coreEntityId);
     int botTeam = bot.cfg.team;

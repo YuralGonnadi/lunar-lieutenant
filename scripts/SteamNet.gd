@@ -173,10 +173,10 @@ func create_lobby(lobby_name: String, max_players: int, is_public: bool, setting
 	leave_lobby()
 	_pending_create = settings.duplicate(true)
 	_pending_create["lobby_name"] = lobby_name.strip_edges() if not lobby_name.strip_edges().is_empty() else ("%s's Sector" % local_steam_name)
-	_pending_create["max_players"] = clampi(max_players, 2, 4)
+	_pending_create["max_players"] = clampi(max_players, 2, 8)
 	_pending_create["is_public"] = is_public
 	var ltype: int = LOBBY_TYPE_PUBLIC if is_public else LOBBY_TYPE_FRIENDS_ONLY
-	_steam.createLobby(ltype, clampi(max_players, 2, 4))
+	_steam.createLobby(ltype, clampi(max_players, 2, 8))
 
 
 func refresh_public_lobbies() -> void:
@@ -203,7 +203,7 @@ func join_lobby(lobby_id: int) -> void:
 func host_lan_lobby(lobby_name: String, max_players: int, settings: Dictionary, port: int = LAN_DEFAULT_PORT) -> void:
 	leave_lobby()
 	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_server(port, clampi(max_players, 2, 4))
+	var err: Error = peer.create_server(port, clampi(max_players, 2, 8))
 	if err != OK:
 		lobby_error.emit("Failed to host LAN server on port %d (err=%d)" % [port, err])
 		return
@@ -216,7 +216,7 @@ func host_lan_lobby(lobby_name: String, max_players: int, settings: Dictionary, 
 	var host_label: String = local_steam_name if (steam_available and not local_steam_name.is_empty()) else "HOST"
 	lobby_settings = {
 		"lobby_name": lobby_name.strip_edges() if not lobby_name.strip_edges().is_empty() else ("%s's LAN Sector" % host_label),
-		"max_players": clampi(max_players, 2, 4),
+		"max_players": clampi(max_players, 2, 8),
 		"is_public": false,
 		"biome_id": int(settings.get("biome_id", 0)),
 		"map_type": int(settings.get("map_type", 0)),
@@ -226,18 +226,20 @@ func host_lan_lobby(lobby_name: String, max_players: int, settings: Dictionary, 
 		"bot_skill": int(settings.get("bot_skill", 1)),
 	}
 	lobby_roster.clear()
-	for i in range(4):
+	for i in range(8):
 		if i == 0:
 			lobby_roster.append({
 				"slot": 0, "kind": 0, "steam_id": 1,
-				"name": "%s (HOST)" % host_label, "faction_id": 0, "color_id": 0, "team": 0, "ready": true
+				"name": "%s (HOST)" % host_label, "faction_id": 0, "color_id": 0, "team": 0, "bot_skill": 1, "ready": true
 			})
 		else:
 			var max_p: int = int(lobby_settings["max_players"])
+			var b_tier: int = clampi(i * 2, 0, 9)
+			var b_name: String = String(GameConstants.BOT_ROSTER[b_tier]["name"])
 			lobby_roster.append({
 				"slot": i, "kind": (1 if i == 1 else (2 if i >= max_p else 1)), "steam_id": 0,
-				"name": ("BOT %d" % (i + 1)) if i < max_p else "CLOSED",
-				"faction_id": i % 4, "color_id": i % 6, "team": i, "ready": true
+				"name": b_name if i < max_p else "CLOSED",
+				"faction_id": i % 4, "color_id": i % 8, "team": i % 8, "bot_skill": b_tier, "ready": true
 			})
 	lobby_joined_ok.emit(port, true)
 	lobby_state_updated.emit(lobby_settings, lobby_roster)
@@ -296,14 +298,33 @@ func update_host_settings(settings: Dictionary) -> void:
 	lobby_state_updated.emit(lobby_settings, lobby_roster)
 
 
+func is_color_taken(color_id: int, exclude_slot: int) -> bool:
+	for i in range(lobby_roster.size()):
+		if i == exclude_slot:
+			continue
+		var r: Dictionary = lobby_roster[i]
+		var active: bool = int(r.get("steam_id", 0)) != 0 or int(r.get("kind", 2)) != 2
+		if active and int(r.get("color_id", 0)) == color_id:
+			return true
+	return false
+
+
+func first_free_color(exclude_slot: int) -> int:
+	for ci in range(8):
+		if not is_color_taken(ci, exclude_slot):
+			return ci
+	return exclude_slot % 8
+
+
 func set_slot_config(slot_idx: int, faction_id: int, color_id: int, team: int, ready: bool) -> void:
 	if current_lobby_id == 0:
 		return
 	if is_host:
 		if slot_idx >= 0 and slot_idx < lobby_roster.size():
-			lobby_roster[slot_idx]["faction_id"] = faction_id
-			lobby_roster[slot_idx]["color_id"] = color_id
-			lobby_roster[slot_idx]["team"] = team
+			lobby_roster[slot_idx]["faction_id"] = faction_id % 4
+			if not is_color_taken(color_id % 8, slot_idx):
+				lobby_roster[slot_idx]["color_id"] = color_id % 8
+			lobby_roster[slot_idx]["team"] = team % 8
 			lobby_roster[slot_idx]["ready"] = ready
 			_broadcast_lobby_state()
 			lobby_state_updated.emit(lobby_settings, lobby_roster)
@@ -312,11 +333,28 @@ func set_slot_config(slot_idx: int, faction_id: int, color_id: int, team: int, r
 		if host_sid != 0:
 			_send_p2p(host_sid, {
 				"t": "slot_cfg",
-				"faction_id": faction_id,
-				"color_id": color_id,
-				"team": team,
+				"faction_id": faction_id % 4,
+				"color_id": color_id % 8,
+				"team": team % 8,
 				"ready": ready,
 			})
+
+
+func set_slot_bot(slot_idx: int, tier: int, bot_name: String) -> void:
+	if not is_host or current_lobby_id == 0:
+		return
+	if slot_idx <= 0 or slot_idx >= lobby_roster.size():
+		return
+	var row: Dictionary = lobby_roster[slot_idx]
+	if int(row.get("steam_id", 0)) != 0:
+		return
+	row["kind"] = 1
+	row["bot_skill"] = clampi(tier, 0, 9)
+	row["name"] = bot_name
+	if is_color_taken(int(row.get("color_id", slot_idx)), slot_idx):
+		row["color_id"] = first_free_color(slot_idx)
+	_broadcast_lobby_state()
+	lobby_state_updated.emit(lobby_settings, lobby_roster)
 
 
 func toggle_slot_bot(slot_idx: int) -> void:
@@ -329,7 +367,13 @@ func toggle_slot_bot(slot_idx: int) -> void:
 		return # Occupied by a connected human
 	var cur_kind: int = int(row.get("kind", 1))
 	row["kind"] = 2 if cur_kind == 1 else 1 # Toggle Bot <-> Off
-	row["name"] = ("BOT %d" % (slot_idx + 1)) if int(row["kind"]) == 1 else ("OPEN SLOT %d" % (slot_idx + 1))
+	if int(row["kind"]) == 1:
+		var b_tier: int = clampi(int(row.get("bot_skill", 1)), 0, 9)
+		row["name"] = String(GameConstants.BOT_ROSTER[b_tier]["name"])
+		if is_color_taken(int(row.get("color_id", slot_idx)), slot_idx):
+			row["color_id"] = first_free_color(slot_idx)
+	else:
+		row["name"] = "OPEN SLOT %d" % (slot_idx + 1)
 	_broadcast_lobby_state()
 	lobby_state_updated.emit(lobby_settings, lobby_roster)
 
@@ -348,9 +392,9 @@ func launch_online_match() -> void:
 			"name": str(r.get("name", "COMMANDER %d" % (i + 1))),
 			"kind": k,
 			"faction_id": int(r.get("faction_id", i % 4)),
-			"color_id": int(r.get("color_id", i % 6)),
-			"team": int(r.get("team", i)),
-			"bot_skill": int(lobby_settings.get("bot_skill", 1)),
+			"color_id": int(r.get("color_id", i % 8)),
+			"team": int(r.get("team", i % 8)),
+			"bot_skill": int(r.get("bot_skill", lobby_settings.get("bot_skill", 1))),
 			"steam_id": sid,
 		})
 
@@ -416,18 +460,20 @@ func _on_lobby_created(connect_status: int, lobby_id: int) -> void:
 		"bot_skill": int(_pending_create.get("bot_skill", 1)),
 	}
 	lobby_roster.clear()
-	for i in range(4):
+	for i in range(8):
 		if i == 0:
 			lobby_roster.append({
 				"slot": 0, "kind": 0, "steam_id": local_steam_id,
-				"name": local_steam_name, "faction_id": 0, "color_id": 0, "team": 0, "ready": true
+				"name": local_steam_name, "faction_id": 0, "color_id": 0, "team": 0, "bot_skill": 1, "ready": true
 			})
 		else:
 			var max_p: int = int(lobby_settings["max_players"])
+			var b_tier: int = clampi(i * 2, 0, 9)
+			var b_name: String = String(GameConstants.BOT_ROSTER[b_tier]["name"])
 			lobby_roster.append({
 				"slot": i, "kind": (1 if i == 1 else (2 if i >= max_p else 1)), "steam_id": 0,
-				"name": ("BOT %d" % (i + 1)) if i < max_p else "CLOSED",
-				"faction_id": i % 4, "color_id": i % 6, "team": i, "ready": true
+				"name": b_name if i < max_p else "CLOSED",
+				"faction_id": i % 4, "color_id": i % 8, "team": i % 8, "bot_skill": b_tier, "ready": true
 			})
 	_sync_lobby_metadata()
 	lobby_joined_ok.emit(lobby_id, true)
@@ -622,12 +668,14 @@ func _handle_packet(sender: int, msg: Dictionary) -> void:
 				assigned = true
 				break
 		if not assigned:
-			var max_p: int = int(lobby_settings.get("max_players", 4))
+			var max_p: int = int(lobby_settings.get("max_players", 8))
 			for i in range(1, mini(max_p, lobby_roster.size())):
 				if int(lobby_roster[i].get("steam_id", 0)) == 0:
 					lobby_roster[i]["steam_id"] = sender
 					lobby_roster[i]["kind"] = 0
 					lobby_roster[i]["name"] = pname
+					if is_color_taken(int(lobby_roster[i].get("color_id", i)), i):
+						lobby_roster[i]["color_id"] = first_free_color(i)
 					lobby_roster[i]["ready"] = true
 					assigned = true
 					break
@@ -643,11 +691,14 @@ func _handle_packet(sender: int, msg: Dictionary) -> void:
 		lobby_error.emit(reason)
 
 	elif ptype == "slot_cfg" and is_host:
-		for r in lobby_roster:
+		for i in range(lobby_roster.size()):
+			var r: Dictionary = lobby_roster[i]
 			if int(r.get("steam_id", 0)) == sender:
-				r["faction_id"] = int(msg.get("faction_id", r["faction_id"]))
-				r["color_id"] = int(msg.get("color_id", r["color_id"]))
-				r["team"] = int(msg.get("team", r["team"]))
+				r["faction_id"] = int(msg.get("faction_id", r["faction_id"])) % 4
+				var req_col: int = int(msg.get("color_id", r["color_id"])) % 8
+				if not is_color_taken(req_col, i):
+					r["color_id"] = req_col
+				r["team"] = int(msg.get("team", r["team"])) % 8
 				r["ready"] = bool(msg.get("ready", true))
 				break
 		_broadcast_lobby_state()

@@ -865,6 +865,10 @@ func _on_gfx_toggle_pressed() -> void:
 	graphics_quality_toggled.emit(_ultra_sdfgi)
 
 
+func set_paused(p: bool) -> void:
+	_set_paused(p)
+
+
 func _toggle_pause() -> void:
 	_set_paused(not _paused)
 
@@ -995,6 +999,9 @@ func _draw_armor_bars() -> void:
 		var brd_col: Color = Color(fcol.r * 0.55 + 0.24, fcol.g * 0.55 + 0.24, fcol.b * 0.55 + 0.24, 0.88) if sel else Color(fcol.r * 0.35 + 0.14, fcol.g * 0.35 + 0.14, fcol.b * 0.35 + 0.14, 0.72)
 		_armor_bars_canvas.draw_rect(frame, Color(0.02, 0.03, 0.06, 0.94), true)
 		_armor_bars_canvas.draw_rect(frame, brd_col, false, 1.8 if sel else 1.1)
+
+		var team_id: int = int(b.get("team", 0))
+		GameConstants.draw_team_shape(_armor_bars_canvas, Vector2(frame.position.x - 9.5, center.y), 6.2, team_id, fcol, Color(0.04, 0.06, 0.10, 0.95))
 
 		var lit_col := Color.from_hsv(fcol.h, clampf(maxf(fcol.s, 0.75) * 1.15, 0.0, 1.0), clampf(fcol.v * 0.58, 0.18, 0.48), 0.96)
 		for i in range(pips):

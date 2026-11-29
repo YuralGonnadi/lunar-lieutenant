@@ -20,7 +20,10 @@ const MAP_SIZES := [108.0, 144.0, 192.0]
 const WIND_NAMES := ["CALM", "LIGHT", "GALE"]
 const CLOCK_VALS := [0, 30, 60]
 const TREATY_VALS := [0, 3, 5, 10]
-const BOT_SKILLS := ["CADET", "CAPTAIN", "ADMIRAL", "PHANTOM"]
+const BOT_SKILLS := [
+	"ROOKIE SPARK", "CADET ORBIT", "ENSIGN CRATER", "SCOUT VANCE", "CAPTAIN ARIS",
+	"MAJOR BASALT", "COMMANDER NYX", "COLONEL KRAG", "ADMIRAL VEX", "PHANTOM OVERLORD"
+]
 
 const FACTIONS := [
 	{"code": "IRONWORKS", "name": "Vulcan Ironworks", "commander": "Commander Vance", "tagline": "Cog-wheel foundry citadel with diagonal hazard deck", "accent": Color(0.98, 0.72, 0.16)},
@@ -29,14 +32,7 @@ const FACTIONS := [
 	{"code": "RUSTBELT", "name": "Cinder Salvage Guild", "commander": "Foreman Krag", "tagline": "Reinforced ring-barge hull & quad radial sponsons", "accent": Color(0.96, 0.36, 0.24)},
 ]
 
-const LIVERIES := [
-	{"name": "EMERALD", "primary": Color(0.05, 0.34, 0.11), "emissive": Color(0.16, 0.72, 0.28)},
-	{"name": "CRIMSON", "primary": Color(0.42, 0.07, 0.08), "emissive": Color(0.84, 0.22, 0.20)},
-	{"name": "COBALT",  "primary": Color(0.08, 0.20, 0.48), "emissive": Color(0.24, 0.52, 0.96)},
-	{"name": "AMBER",   "primary": Color(0.46, 0.24, 0.05), "emissive": Color(0.92, 0.56, 0.16)},
-	{"name": "VIOLET",  "primary": Color(0.28, 0.09, 0.44), "emissive": Color(0.64, 0.28, 0.92)},
-	{"name": "STEEL",   "primary": Color(0.26, 0.29, 0.34), "emissive": Color(0.58, 0.64, 0.74)},
-]
+const LIVERIES := GameConstants.LIVERIES
 
 var _config: Dictionary = {}
 var _slot_controls: Array[Dictionary] = []
@@ -49,6 +45,9 @@ var _treaty_buttons: Array[Button] = []
 var _citadel_color_buttons: Array[Button] = []
 var _citadel_faction_buttons: Array[Button] = []
 var _selected_slot_idx: int = 0
+var _is_hotseat: bool = false
+var _bot_modal: BotRosterModal = null
+var _bot_modal_slot: int = 1
 
 var _font_display: Font = null
 var _font_bold: Font = null
@@ -94,6 +93,9 @@ func _ready() -> void:
 	_build_citadel_selectors()
 	_build_biome_grid()
 	_build_option_rows()
+	_bot_modal = BotRosterModal.new()
+	add_child(_bot_modal)
+	_bot_modal.bot_selected.connect(_on_bot_roster_selected)
 	_apply_fonts_recursive(self)
 
 	_randomize_seed_btn.pressed.connect(_on_randomize_seed)
@@ -137,10 +139,25 @@ func _apply_fonts_recursive(node: Node) -> void:
 func _init_default_config() -> void:
 	var ultra: bool = GameSession.ultra_sdfgi
 	var hotseat: bool = bool(get_tree().root.get_meta("setup_preset_hotseat", false))
+	_is_hotseat = hotseat
 	var feat_fac: int = int(get_tree().root.get_meta("featured_faction", 0)) % 4
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	var init_seed: int = rng.randi_range(100000, 999999)
+
+	var plist: Array = []
+	for i in range(GameConstants.MAX_PLAYERS):
+		var k: int = 0 if i == 0 else (0 if (hotseat and i == 1) else (1 if i == 1 else 2))
+		var b_tier: int = clampi(i * 2, 0, 9)
+		var pname: String = "LIEUTENANT" if i == 0 else ("COMMANDER 2" if (hotseat and i == 1) else String(GameConstants.BOT_ROSTER[b_tier]["name"]))
+		plist.append({
+			"name": pname,
+			"kind": k,
+			"faction_id": (feat_fac + i) % 4,
+			"color_id": i % LIVERIES.size(),
+			"team": i % GameConstants.TEAM_SHAPES.size(),
+			"bot_skill": b_tier,
+		})
 
 	_config = {
 		"seed": init_seed,
@@ -152,12 +169,7 @@ func _init_default_config() -> void:
 		"fog_enabled": true,
 		"treaty_rounds": 0,
 		"ultra_sdfgi": ultra,
-		"players": [
-			{"name": "LIEUTENANT", "kind": 0, "faction_id": feat_fac, "color_id": 0, "team": 0, "bot_skill": 1},
-			{"name": "COMMANDER 2" if hotseat else "BOT ARIS", "kind": 0 if hotseat else 1, "faction_id": (feat_fac + 1) % 4, "color_id": 1, "team": 1, "bot_skill": 1},
-			{"name": "BOT NYX", "kind": 2, "faction_id": (feat_fac + 2) % 4, "color_id": 2, "team": 2, "bot_skill": 2},
-			{"name": "BOT KRAG", "kind": 2, "faction_id": (feat_fac + 3) % 4, "color_id": 3, "team": 3, "bot_skill": 3},
-		],
+		"players": plist,
 	}
 
 
@@ -189,7 +201,7 @@ func _build_player_slot_rows() -> void:
 		child.queue_free()
 	_slot_controls.clear()
 
-	for i in range(4):
+	for i in range(GameConstants.MAX_PLAYERS):
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.custom_minimum_size = Vector2(0, 72)
@@ -221,14 +233,18 @@ func _build_player_slot_rows() -> void:
 		col_btn.add_theme_font_size_override("font_size", 12)
 		row.add_child(col_btn)
 
+		var team_icon := TeamShapeIcon.new()
+		team_icon.custom_minimum_size = Vector2(24, 24)
+		row.add_child(team_icon)
+
 		var team_btn := Button.new()
 		team_btn.custom_minimum_size = Vector2(106, 36)
-		team_btn.add_theme_font_size_override("font_size", 14)
+		team_btn.add_theme_font_size_override("font_size", 13)
 		row.add_child(team_btn)
 
 		var skill_btn := Button.new()
-		skill_btn.custom_minimum_size = Vector2(124, 36)
-		skill_btn.add_theme_font_size_override("font_size", 14)
+		skill_btn.custom_minimum_size = Vector2(154, 36)
+		skill_btn.add_theme_font_size_override("font_size", 12)
 		row.add_child(skill_btn)
 
 		var off_hint := Label.new()
@@ -266,7 +282,7 @@ func _build_player_slot_rows() -> void:
 		_slots_vbox.add_child(card)
 		_slot_controls.append({
 			"card": card, "hdr": hdr, "kind_btn": kind_btn, "fac_btn": fac_btn,
-			"col_btn": col_btn, "team_btn": team_btn, "skill_btn": skill_btn, "off_hint": off_hint,
+			"col_btn": col_btn, "team_icon": team_icon, "team_btn": team_btn, "skill_btn": skill_btn, "off_hint": off_hint,
 		})
 
 
@@ -280,8 +296,9 @@ func _build_citadel_selectors() -> void:
 		btn.tooltip_text = String(LIVERIES[ci]["name"])
 		var c_idx := ci
 		btn.pressed.connect(func():
-			_config["players"][_selected_slot_idx]["color_id"] = c_idx
-			_refresh_slots()
+			if not _is_color_taken(c_idx, _selected_slot_idx):
+				_config["players"][_selected_slot_idx]["color_id"] = c_idx
+				_refresh_slots()
 		)
 		_citadel_color_grid.add_child(btn)
 		_citadel_color_buttons.append(btn)
@@ -371,19 +388,64 @@ func _active_player_count() -> int:
 	return c
 
 
+func _is_color_taken(color_idx: int, exclude_slot: int) -> bool:
+	var players: Array = _config["players"]
+	for i in range(players.size()):
+		if i == exclude_slot:
+			continue
+		if int(players[i]["kind"]) != 2 and int(players[i]["color_id"]) == color_idx:
+			return true
+	return false
+
+
+func _first_free_color(exclude_slot: int) -> int:
+	for ci in range(LIVERIES.size()):
+		if not _is_color_taken(ci, exclude_slot):
+			return ci
+	return exclude_slot % LIVERIES.size()
+
+
 func _cycle_player_kind(idx: int) -> void:
 	var p: Dictionary = _config["players"][idx]
 	var cur: int = int(p["kind"])
-	var nxt: int = 2 if cur == 1 else (0 if cur == 2 else 1)
-	if nxt == 2 and _active_player_count() <= 2:
-		nxt = 0
+	var nxt: int = 1
+	if _is_hotseat:
+		nxt = 2 if cur == 1 else (0 if cur == 2 else 1)
+		if nxt == 2 and _active_player_count() <= 2:
+			nxt = 0
+	else:
+		nxt = 2 if cur == 1 else 1
+		if nxt == 2 and _active_player_count() <= 2:
+			nxt = 1
 	p["kind"] = nxt
+	if nxt != 2 and _is_color_taken(int(p["color_id"]), idx):
+		p["color_id"] = _first_free_color(idx)
 	if nxt == 0:
 		p["name"] = "COMMANDER %d" % (idx + 1)
 	elif nxt == 1:
-		var bot_names := ["BOT VANCE", "BOT ARIS", "BOT NYX", "BOT KRAG"]
-		p["name"] = bot_names[idx % bot_names.size()]
+		var tier: int = clampi(int(p.get("bot_skill", 1)), 0, GameConstants.BOT_ROSTER.size() - 1)
+		p["name"] = String(GameConstants.BOT_ROSTER[tier]["name"])
+		_refresh_slots()
+		_open_bot_roster_for_slot(idx)
+		return
 	_refresh_slots()
+
+
+func _open_bot_roster_for_slot(idx: int) -> void:
+	_bot_modal_slot = idx
+	if _bot_modal != null:
+		_bot_modal.open_for_slot(idx)
+
+
+func _on_bot_roster_selected(tier: int, bot_name: String) -> void:
+	if _bot_modal_slot >= 0 and _bot_modal_slot < _config["players"].size():
+		_config["players"][_bot_modal_slot]["kind"] = 1
+		_config["players"][_bot_modal_slot]["bot_skill"] = tier
+		_config["players"][_bot_modal_slot]["name"] = bot_name
+		if _is_color_taken(int(_config["players"][_bot_modal_slot]["color_id"]), _bot_modal_slot):
+			_config["players"][_bot_modal_slot]["color_id"] = _first_free_color(_bot_modal_slot)
+		_selected_slot_idx = _bot_modal_slot
+		_refresh_slots()
 
 
 func _cycle_player_faction(idx: int) -> void:
@@ -392,18 +454,22 @@ func _cycle_player_faction(idx: int) -> void:
 
 
 func _cycle_player_color(idx: int) -> void:
-	_config["players"][idx]["color_id"] = (int(_config["players"][idx]["color_id"]) + 1) % LIVERIES.size()
+	var cur: int = int(_config["players"][idx]["color_id"])
+	for step in range(1, LIVERIES.size() + 1):
+		var cand: int = (cur + step) % LIVERIES.size()
+		if not _is_color_taken(cand, idx):
+			_config["players"][idx]["color_id"] = cand
+			break
 	_refresh_slots()
 
 
 func _cycle_player_team(idx: int) -> void:
-	_config["players"][idx]["team"] = (int(_config["players"][idx]["team"]) + 1) % 4
+	_config["players"][idx]["team"] = (int(_config["players"][idx]["team"]) + 1) % GameConstants.TEAM_SHAPES.size()
 	_refresh_slots()
 
 
 func _cycle_player_skill(idx: int) -> void:
-	_config["players"][idx]["bot_skill"] = (int(_config["players"][idx]["bot_skill"]) + 1) % BOT_SKILLS.size()
-	_refresh_slots()
+	_open_bot_roster_for_slot(idx)
 
 
 func _on_randomize_seed() -> void:
@@ -430,7 +496,7 @@ func _refresh_all() -> void:
 
 func _refresh_slots() -> void:
 	var players: Array = _config["players"]
-	for i in range(4):
+	for i in range(GameConstants.MAX_PLAYERS):
 		var p: Dictionary = players[i]
 		var ui: Dictionary = _slot_controls[i]
 		var kind: int = int(p["kind"])
@@ -452,6 +518,7 @@ func _refresh_slots() -> void:
 		var active: bool = (kind != 2)
 		ui["fac_btn"].visible = active
 		ui["col_btn"].visible = false
+		ui["team_icon"].visible = active
 		ui["team_btn"].visible = active
 		ui["skill_btn"].visible = (kind == 1)
 		ui["off_hint"].visible = not active
@@ -461,10 +528,15 @@ func _refresh_slots() -> void:
 			_style_button(ui["fac_btn"], false, fac["accent"])
 			ui["col_btn"].text = ""
 			_style_button(ui["col_btn"], true, liv["emissive"], liv["primary"] * 0.85)
-			ui["team_btn"].text = "TEAM %d" % (int(p["team"]) + 1)
+			var t_id: int = posmod(int(p["team"]), GameConstants.TEAM_SHAPES.size())
+			ui["team_icon"].shape_id = t_id
+			ui["team_icon"].fill_color = liv["emissive"]
+			ui["team_btn"].text = String(GameConstants.TEAM_SHAPES[t_id]["name"])
 			_style_button(ui["team_btn"], false)
-			ui["skill_btn"].text = BOT_SKILLS[int(p["bot_skill"]) % BOT_SKILLS.size()]
-			_style_button(ui["skill_btn"], false, Color(1.0, 0.78, 0.28))
+			var b_tier: int = clampi(int(p["bot_skill"]), 0, GameConstants.BOT_ROSTER.size() - 1)
+			var b_entry: Dictionary = GameConstants.BOT_ROSTER[b_tier]
+			ui["skill_btn"].text = "BOT: %s" % String(b_entry["name"])
+			_style_button(ui["skill_btn"], false, b_entry["color"])
 
 	# Update Active Citadel card + live 3D rotating Core preview for the selected active slot
 	if int(players[_selected_slot_idx]["kind"]) == 2:
@@ -481,7 +553,10 @@ func _refresh_slots() -> void:
 	_citadel_info_sub.text = String(f0["tagline"])
 	for ci in range(_citadel_color_buttons.size()):
 		var liv_c: Dictionary = LIVERIES[ci]
-		_style_button(_citadel_color_buttons[ci], ci == c0_id, liv_c["emissive"], liv_c["primary"] * 0.85)
+		var taken: bool = _is_color_taken(ci, _selected_slot_idx)
+		_citadel_color_buttons[ci].disabled = taken
+		_citadel_color_buttons[ci].tooltip_text = ("%s (IN USE)" % String(liv_c["name"])) if taken else String(liv_c["name"])
+		_style_button(_citadel_color_buttons[ci], ci == c0_id, Color(0.25, 0.28, 0.34) if taken else liv_c["emissive"], (liv_c["primary"] * 0.35) if taken else (liv_c["primary"] * 0.85))
 	for fi in range(_citadel_faction_buttons.size()):
 		var fac_f: Dictionary = FACTIONS[fi]
 		_style_button(_citadel_faction_buttons[fi], fi == f0_id, fac_f["accent"])

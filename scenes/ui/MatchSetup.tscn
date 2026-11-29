@@ -239,9 +239,14 @@ theme_override_colors/font_color = Color(0.42, 0.84, 1.0, 1.0)
 theme_override_font_sizes/font_size = 19
 text = "COMMANDER SLOTS (CLICK TO CONFIGURE)"
 
-[node name="SlotsVBox" type="VBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel/RosterVBox"]
+[node name="SlotsScroll" type="ScrollContainer" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel/RosterVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="SlotsVBox" type="VBoxContainer" parent="RootMargin/RootVBox/TopRowHBox/RosterPanel/RosterVBox/SlotsScroll"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_constants/separation = 8
 

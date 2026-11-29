@@ -9,19 +9,12 @@ const MAP_ARCHETYPES := ["CONTINENTS", "ARCHIPELAGO", "CRATER RING", "RIFT VALLE
 const MAP_SIZES := [108.0, 144.0, 192.0]
 const TREATY_VALS := [0, 3, 5, 10]
 const FACTION_NAMES := ["IRONWORKS", "BIOSPHERE", "AETHERIUM", "RUSTBELT"]
-const LIVERY_NAMES := ["EMERALD", "CRIMSON", "COBALT", "AMBER", "VIOLET", "STEEL"]
-const LIVERY_COLORS := [
-	Color(0.16, 0.72, 0.28),
-	Color(0.84, 0.22, 0.20),
-	Color(0.24, 0.52, 0.96),
-	Color(0.92, 0.56, 0.16),
-	Color(0.64, 0.28, 0.92),
-	Color(0.58, 0.64, 0.74),
-]
 
 var _font_display: Font = null
 var _font_bold: Font = null
 var _font_semi: Font = null
+var _bot_modal: BotRosterModal = null
+var _bot_modal_slot: int = 1
 
 var _host_public: bool = true
 var _host_max_players: int = 4
@@ -72,6 +65,13 @@ func _sn() -> Node:
 
 func _ready() -> void:
 	_load_fonts()
+	_bot_modal = BotRosterModal.new()
+	add_child(_bot_modal)
+	_bot_modal.bot_selected.connect(func(tier: int, bname: String) -> void:
+		var sn_cb := _sn()
+		if sn_cb != null:
+			sn_cb.set_slot_bot(_bot_modal_slot, tier, bname)
+	)
 	_apply_fonts_recursive(self)
 
 	_back_btn.pressed.connect(_on_back_pressed)
@@ -199,7 +199,7 @@ func _on_toggle_visibility() -> void:
 
 
 func _on_cycle_max_players() -> void:
-	_host_max_players = 2 if _host_max_players >= 4 else (_host_max_players + 1)
+	_host_max_players = 2 if _host_max_players >= 8 else (_host_max_players + 1)
 	_refresh_host_form_labels()
 
 
@@ -374,8 +374,12 @@ func _render_room_state() -> void:
 		var kind: int = int(r.get("kind", 2))
 		var pname: String = str(r.get("name", "OPEN"))
 		var fac_idx: int = clampi(int(r.get("faction_id", i % 4)), 0, FACTION_NAMES.size() - 1)
-		var col_idx: int = clampi(int(r.get("color_id", i % 6)), 0, LIVERY_NAMES.size() - 1)
-		var team: int = int(r.get("team", i))
+		var col_idx: int = posmod(int(r.get("color_id", i % 8)), GameConstants.LIVERIES.size())
+		var col_dict: Dictionary = GameConstants.LIVERIES[col_idx]
+		var col_name: String = String(col_dict["name"])
+		var col_em: Color = col_dict["emissive"]
+		var team: int = posmod(int(r.get("team", i)), GameConstants.TEAM_SHAPES.size())
+		var team_name: String = String(GameConstants.TEAM_SHAPES[team]["name"])
 		var is_local: bool = (sid != 0 and sid == sn.local_steam_id)
 
 		var row := HBoxContainer.new()
@@ -383,51 +387,79 @@ func _render_room_state() -> void:
 
 		var swatch := ColorRect.new()
 		swatch.custom_minimum_size = Vector2(14, 34)
-		swatch.color = LIVERY_COLORS[col_idx] if kind != 2 else Color(0.2, 0.24, 0.30)
+		swatch.color = col_em if kind != 2 else Color(0.2, 0.24, 0.30)
 		row.add_child(swatch)
+
+		var t_icon := TeamShapeIcon.new()
+		t_icon.custom_minimum_size = Vector2(24, 24)
+		t_icon.shape_id = team
+		t_icon.fill_color = col_em if kind != 2 else Color(0.3, 0.34, 0.40)
+		row.add_child(t_icon)
 
 		var role_tag: String = "HOST" if (i == 0 and sid != 0) else ("HUMAN" if sid != 0 else ("BOT" if kind == 1 else "CLOSED"))
 		var name_lbl := Label.new()
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text = "SLOT %d [%s]: %s" % [i + 1, role_tag, pname]
-		name_lbl.add_theme_font_size_override("font_size", 16)
+		name_lbl.add_theme_font_size_override("font_size", 15)
 		row.add_child(name_lbl)
 
 		if is_local:
 			var fac_btn := Button.new()
 			fac_btn.text = FACTION_NAMES[fac_idx]
-			fac_btn.custom_minimum_size = Vector2(128, 34)
+			fac_btn.custom_minimum_size = Vector2(124, 34)
 			fac_btn.pressed.connect(func():
 				sn.set_slot_config(i, (fac_idx + 1) % FACTION_NAMES.size(), col_idx, team, true)
 			)
 			row.add_child(fac_btn)
 
 			var col_btn := Button.new()
-			col_btn.text = LIVERY_NAMES[col_idx]
-			col_btn.custom_minimum_size = Vector2(106, 34)
+			col_btn.text = col_name
+			col_btn.custom_minimum_size = Vector2(102, 34)
 			col_btn.pressed.connect(func():
-				sn.set_slot_config(i, fac_idx, (col_idx + 1) % LIVERY_NAMES.size(), team, true)
+				var next_col: int = col_idx
+				for step in range(1, GameConstants.LIVERIES.size() + 1):
+					var cand: int = (col_idx + step) % GameConstants.LIVERIES.size()
+					if not sn.is_color_taken(cand, i):
+						next_col = cand
+						break
+				sn.set_slot_config(i, fac_idx, next_col, team, true)
 			)
 			row.add_child(col_btn)
 
 			var team_btn := Button.new()
-			team_btn.text = "TEAM %d" % (team + 1)
-			team_btn.custom_minimum_size = Vector2(92, 34)
+			team_btn.text = team_name
+			team_btn.custom_minimum_size = Vector2(106, 34)
 			team_btn.pressed.connect(func():
-				sn.set_slot_config(i, fac_idx, col_idx, (team + 1) % 4, true)
+				sn.set_slot_config(i, fac_idx, col_idx, (team + 1) % GameConstants.TEAM_SHAPES.size(), true)
 			)
 			row.add_child(team_btn)
 		else:
 			var info_lbl := Label.new()
-			info_lbl.text = "%s / %s / T%d" % [FACTION_NAMES[fac_idx], LIVERY_NAMES[col_idx], team + 1] if kind != 2 else "EMPTY"
+			info_lbl.text = "%s / %s / %s" % [FACTION_NAMES[fac_idx], col_name, team_name] if kind != 2 else "EMPTY"
 			info_lbl.add_theme_color_override("font_color", Color(0.72, 0.80, 0.90))
 			row.add_child(info_lbl)
 
 			if sn.is_host and i > 0 and sid == 0:
+				if kind == 1:
+					var pick_bot_btn := Button.new()
+					pick_bot_btn.text = "PICK BOT"
+					pick_bot_btn.custom_minimum_size = Vector2(96, 34)
+					pick_bot_btn.pressed.connect(func():
+						_bot_modal_slot = i
+						_bot_modal.open_for_slot(i)
+					)
+					row.add_child(pick_bot_btn)
+
 				var bot_btn := Button.new()
-				bot_btn.text = "SET OPEN" if kind == 1 else "SET BOT"
-				bot_btn.custom_minimum_size = Vector2(106, 34)
-				bot_btn.pressed.connect(func(): sn.toggle_slot_bot(i))
+				bot_btn.text = "SET OPEN" if kind == 1 else "ADD BOT"
+				bot_btn.custom_minimum_size = Vector2(98, 34)
+				bot_btn.pressed.connect(func():
+					if kind != 1:
+						_bot_modal_slot = i
+						_bot_modal.open_for_slot(i)
+					else:
+						sn.toggle_slot_bot(i)
+				)
 				row.add_child(bot_btn)
 
 		_roster_vbox.add_child(row)

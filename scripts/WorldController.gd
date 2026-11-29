@@ -336,9 +336,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif _launch_mode:
 					_on_launch_cancelled()
 				else:
-					_paused = not _paused
-					if hud != null and hud.has_signal("pause_toggled"):
-						hud.pause_toggled.emit(_paused)
+					if hud != null and hud.has_method("set_paused"):
+						hud.set_paused(not _paused)
+					else:
+						_paused = not _paused
 				return
 			if _paused:
 				return
@@ -1167,11 +1168,13 @@ func _sync_hud(
 		if scr.x > 36.0 and scr.x < vp_rect.size.x - 360.0 and scr.y > 76.0 and scr.y < vp_rect.size.y - 18.0:
 			var col_id: int = int(players[owner_id].get("color_id", owner_id)) if (owner_id >= 0 and owner_id < players.size()) else owner_id
 			var emis_col: Color = players[owner_id].get("emissive_color", GameSession.get_livery_emissive(col_id)) if (owner_id >= 0 and owner_id < players.size()) else GameSession.get_livery_emissive(col_id)
+			var team_id: int = int(players[owner_id].get("team", owner_id)) if (owner_id >= 0 and owner_id < players.size()) else owner_id
 			armor_bars.append({
 				"screen_pos": scr,
 				"hp": int(e.get("hp", 1)),
 				"max_hp": int(e.get("max_hp", 1)),
 				"color": emis_col,
+				"team": team_id,
 				"selected": int(e.get("id", -1)) == _selected_launcher_id,
 				"emp_turns": int(e.get("emp_turns", 0)),
 				"virus_turns": int(e.get("virus_turns", 0)),

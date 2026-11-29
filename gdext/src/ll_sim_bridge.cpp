@@ -75,17 +75,18 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
     cfg.fogEnabled = cfgDict.get_bool("fog_enabled", true);
     cfg.customMapPath = cfgDict.get_string("custom_map_path", "");
 
-    // Defaults if players array is not supplied: 1 Human + 1 Bot (Captain)
+    // Defaults if players array is not supplied: 1 Human + 1 Bot
     cfg.players[0] = {"LIEUTENANT", ll::PlayerKind::Human, 0, 0, 0, ll::BotSkill::Captain};
-    cfg.players[1] = {"ADMIRAL AI", ll::PlayerKind::Bot, 1, 1, 1, ll::BotSkill::Captain};
-    cfg.players[2] = {"SLOT 3", ll::PlayerKind::Off, 2, 2, 2, ll::BotSkill::Captain};
-    cfg.players[3] = {"SLOT 4", ll::PlayerKind::Off, 3, 3, 3, ll::BotSkill::Captain};
+    cfg.players[1] = {"BOT ARIS", ll::PlayerKind::Bot, 1, 1, 1, ll::BotSkill::Captain};
+    for (int i = 2; i < 8; ++i) {
+        cfg.players[i] = {"SLOT " + std::to_string(i + 1), ll::PlayerKind::Off, i % 4, i % 8, i, ll::BotSkill::Captain};
+    }
 
     if (auto* pPlayers = cfgDict.get_ptr("players")) {
         gdmini::Array arr;
         if (gdmini::Array::from_variant(pPlayers, arr)) {
             int64_t n = arr.size();
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 if (i >= n) {
                     cfg.players[i].kind = ll::PlayerKind::Off;
                     continue;
@@ -98,9 +99,9 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
                     else if (kindVal == 1) cfg.players[i].kind = ll::PlayerKind::Bot;
                     else cfg.players[i].kind = ll::PlayerKind::Off;
                     cfg.players[i].factionId = static_cast<int>(pd.get_int("faction_id", i % 4));
-                    cfg.players[i].colorId = static_cast<int>(pd.get_int("color_id", i % 6));
+                    cfg.players[i].colorId = static_cast<int>(pd.get_int("color_id", i % 8));
                     cfg.players[i].team = static_cast<int>(pd.get_int("team", i));
-                    cfg.players[i].botSkill = static_cast<ll::BotSkill>(pd.get_int("bot_skill", 1));
+                    cfg.players[i].botSkill = static_cast<ll::BotSkill>(ll::clampi(static_cast<int>(pd.get_int("bot_skill", 1)), 0, 9));
                 }
             }
         }

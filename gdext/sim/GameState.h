@@ -33,7 +33,7 @@ struct MatchConfig {
     int treatyRounds = 0;  // 0=Off, or N initial generations with no building/unit damage
     bool fogEnabled = true;
     std::string customMapPath;
-    std::array<PlayerConfig, 4> players;
+    std::array<PlayerConfig, 8> players;
 };
 
 struct PlayerStats {
