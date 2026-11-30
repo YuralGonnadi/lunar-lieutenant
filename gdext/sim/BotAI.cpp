@@ -88,6 +88,11 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
     auto tryLaunch = [&](const Entity& l, UnitType unitType, Vec2 dest, float aimNoise) -> bool {
         if (!gs.canLaunchUnit(botPlayerId, l.id, unitType)) return false;
         const UnitDef& uDef = GameData::instance().unit(unitType);
+        if (!uDef.isWeapon && unitType != UnitType::Scout && unitType != UnitType::Bridge &&
+            unitType != UnitType::Crawler && gs.terrain.nearestVent(dest, 4.5f) < 0 &&
+            !gs.terrain.isFlatEnough(dest.x, dest.y, 0.56f)) {
+            return false;
+        }
         if (uDef.requiresTether && gs.wouldCordCross(l.id, dest)) return false;
         float ang = 0.0f, pw = 0.5f;
         solveWindCompensatedShot(gs, l, dest, aimNoise, rng, ang, pw, unitType);
@@ -142,6 +147,25 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         spottedEnemies.push_back(&e);
     }
 
+    // 2.5 Protect CommandCore if damaged or directly threatened (tiers 3+)
+    if (core && tier >= 3 && !bLaunchers.empty()) {
+        bool coreThreatened = (core->hp < core->maxHp);
+        for (const Entity* e : spottedEnemies) {
+            if (wrapDist2D(core->pos, e->pos, ws) < 28.0f) { coreThreatened = true; break; }
+        }
+        if (coreThreatened) {
+            if (core->hp < core->maxHp && bot.energy >= 1 && rng.nextFloat() < 0.70f) {
+                if (tryLaunch(*core, UnitType::Repair, core->pos, 0.12f)) return cmd;
+            }
+            if (bot.energy >= 7 && countOwn(UnitType::Shield) == 0 && tier >= 5) {
+                float ang = rng.range(0.0f, TAU);
+                Vec2 sspot{wrapCoord(core->pos.x + std::cos(ang) * 5.2f, ws),
+                           wrapCoord(core->pos.y + std::sin(ang) * 5.2f, ws)};
+                if (!gs.terrain.isUnderwater(sspot.x, sspot.y) && tryLaunch(*core, UnitType::Shield, sspot, 0.15f)) return cmd;
+            }
+        }
+    }
+
     // 3. Attack visible hostile targets (never waste attacks during Treaty!)
     if (!treatyOn && !spottedEnemies.empty()) {
         const Entity* bestTarget = nullptr;
@@ -155,10 +179,10 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
                 float d = wrapDist2D(l->pos, e->pos, ws);
                 if (d <= range * 0.98f && d >= 3.4f) {
                     float val = 45.0f;
-                    if (e->type == UnitType::CommandCore) val = 130.0f;
+                    if (e->type == UnitType::CommandCore) val = 135.0f + static_cast<float>(tier) * 8.0f;
                     else if (e->type == UnitType::Collector) val = (archetype == 3) ? 105.0f : 85.0f;
                     else if (e->type == UnitType::Shield) val = 78.0f;
-                    else if (e->type == UnitType::Hub || e->type == UnitType::Cannon || e->type == UnitType::MortarHub) val = 72.0f;
+                    else if (e->type == UnitType::Hub || e->type == UnitType::Cannon || e->type == UnitType::MortarHub) val = 74.0f + static_cast<float>(tier) * 3.0f;
                     else if (e->type == UnitType::Scout) val = (bot.energy >= 3) ? 55.0f : 12.0f;
                     float sc = val - d * 0.85f;
                     if (sc > bestScore) { bestScore = sc; bestTarget = e; bestLauncher = l; }

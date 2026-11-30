@@ -4,18 +4,18 @@ extends Control
 ## Left anodized Orbital Command Deck + live 3D rotating Moon & Featured Citadel on right 58%.
 
 const FONT_DISPLAY_PATH := "res://assets/fonts/RussoOne-Regular.ttf"
-const FONT_BOLD_PATH := "res://assets/fonts/ChakraPetch-Bold.ttf"
-const FONT_SEMI_PATH := "res://assets/fonts/ChakraPetch-SemiBold.ttf"
+const FONT_BOLD_PATH := "res://assets/fonts/RussoOne-Regular.ttf"
+const FONT_SEMI_PATH := "res://assets/fonts/ChakraPetch-Bold.ttf"
 
 const FACTIONS := [
-	{"code": "IRONWORKS", "commander": "Commander Vance", "tagline": "Cog-wheel foundry citadel with diagonal hazard deck", "color": Color(0.08, 0.20, 0.48), "accent": Color(0.98, 0.72, 0.16)},
-	{"code": "BIOSPHERE", "commander": "Chief Botanist Aris", "tagline": "Tri-lobe sculpted orbital pod & recessed iris cockpit", "color": Color(0.05, 0.34, 0.11), "accent": Color(0.28, 0.94, 0.56)},
-	{"code": "AETHERIUM", "commander": "Director Nyx", "tagline": "Swept delta-fin stabilizer wings & cryo core", "color": Color(0.08, 0.20, 0.48), "accent": Color(0.30, 0.84, 1.00)},
-	{"code": "RUSTBELT", "commander": "Foreman Krag", "tagline": "Reinforced ring-barge hull & quad radial sponsons", "color": Color(0.42, 0.07, 0.08), "accent": Color(0.96, 0.36, 0.24)},
+	{"code": "IRONWORKS", "commander": "Commander Vance", "tagline": "Cog-wheel foundry citadel with diagonal hazard deck", "color": Color(0.10, 0.86, 0.20), "accent": Color(0.98, 0.86, 0.14)},
+	{"code": "BIOSPHERE", "commander": "Chief Botanist Aris", "tagline": "Tri-lobe sculpted orbital pod & recessed iris cockpit", "color": Color(0.08, 0.88, 0.28), "accent": Color(0.28, 0.94, 0.56)},
+	{"code": "AETHERIUM", "commander": "Director Nyx", "tagline": "Swept delta-fin stabilizer wings & cryo core", "color": Color(0.16, 0.58, 1.0), "accent": Color(0.30, 0.84, 1.00)},
+	{"code": "RUSTBELT", "commander": "Foreman Krag", "tagline": "Reinforced ring-barge hull & quad radial sponsons", "color": Color(0.90, 0.20, 0.16), "accent": Color(0.96, 0.36, 0.24)},
 ]
 
 var _ultra_sdfgi: bool = false
-var _featured_faction: int = 0
+var _featured_faction: int = 1
 var _star_time: float = 0.0
 var _fullscreen: bool = true
 var _transitioning: bool = false
@@ -26,8 +26,8 @@ var _font_bold: Font = null
 var _font_semi: Font = null
 
 @onready var _preview_3d: UnitPreview3D = %TitlePreview3D
-@onready var _command_deck: PanelContainer = $CommandDeckPanel
-@onready var _featured_badge: PanelContainer = $FeaturedBadge
+@onready var _command_deck: Control = $CommandDeckPanel
+@onready var _featured_badge: Control = $FeaturedBadge
 @onready var _online_btn: Button = %OnlineLobbyButton
 @onready var _skirmish_btn: Button = %SkirmishButton
 @onready var _hotseat_btn: Button = %HotseatButton
@@ -78,6 +78,27 @@ func _ready() -> void:
 	_fade_overlay.color = Color(0.008, 0.012, 0.024, 1.0)
 	var fade_in := create_tween()
 	fade_in.tween_property(_fade_overlay, "color:a", 0.0, 0.28)
+	_apply_moonbase_console_theme()
+	UIThemeFX.install_backdrop(self, "main_menu")
+	UIThemeFX.apply_to(self, Color(0.68, 0.80, 0.96, 0.96))
+
+
+func _apply_moonbase_console_theme() -> void:
+	# Moon-themed Y2K Aerospace Candy Pills on brushed regolith backdrop
+	UIThemeFX.apply_candy_pill_button(_online_btn, Color(0.86, 0.18, 0.16), Color(1, 1, 1), true)      # Mars Oxide Red
+	UIThemeFX.apply_candy_pill_button(_skirmish_btn, Color(0.18, 0.76, 0.36), Color(1, 1, 1), true)    # Helium Emerald
+	UIThemeFX.apply_candy_pill_button(_hotseat_btn, Color(0.32, 0.54, 0.84), Color(1, 1, 1), true)     # Orbital Ion Blue
+	UIThemeFX.apply_candy_pill_button(_map_editor_btn, Color(0.88, 0.50, 0.14), Color(1, 1, 1), true)  # Solar Flare Bronze
+	UIThemeFX.apply_candy_pill_button(_settings_btn, Color(0.92, 0.72, 0.18), Color(1, 1, 1), true)    # Lunar Beacon Gold
+	UIThemeFX.apply_candy_pill_button(_replay_btn, Color(0.38, 0.46, 0.62), Color(1, 1, 1), true)      # Polished Moon Titanium
+	UIThemeFX.apply_candy_pill_button(_quit_btn, Color(0.32, 0.40, 0.56))                              # Basalt Titanium QUIT pill
+	UIThemeFX.apply_candy_pill_button(_hull_cycle_btn, Color(0.34, 0.44, 0.62))
+	UIThemeFX.apply_candy_pill_button(_gfx_toggle_btn, Color(0.28, 0.52, 0.80))
+	UIThemeFX.apply_candy_pill_button(_display_toggle_btn, Color(0.86, 0.58, 0.16))
+	UIThemeFX.apply_candy_pill_button(_settings_close_btn, Color(0.18, 0.74, 0.38))
+	UIThemeFX.apply_candy_pill_button(_feature_close_btn, Color(0.18, 0.74, 0.38))
+	_settings_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
+	_feature_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
 	_refresh_settings_buttons()
 	_refresh_featured_citadel()
 
@@ -123,9 +144,7 @@ func _refresh_settings_buttons() -> void:
 
 func _refresh_featured_citadel() -> void:
 	var fac: Dictionary = FACTIONS[_featured_faction % FACTIONS.size()]
-	_citadel_title.text = "FEATURED CITADEL // " + String(fac["code"])
-	_citadel_title.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
-	_citadel_desc.text = "%s - %s" % [fac["commander"], fac["tagline"]]
+	_hull_cycle_btn.text = "HULL: " + String(fac["code"])
 	if _preview_3d != null:
 		_preview_3d.set_preview_unit(0, _featured_faction, fac["color"])
 

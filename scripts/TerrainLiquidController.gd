@@ -12,94 +12,7 @@ const GRID_STEP: float = 2.0
 const GRID_SPAN: float = float(GRID_CELLS) * GRID_STEP # 312.0u (GRID_STEP=2.0 divides 108, 144, 192 evenly)
 const NOISE_SIZE: int = 256
 
-# 6 Authentic Solar System Biomes (0=LUNA, 1=MARS, 2=EUROPA, 3=TITAN, 4=TRITON, 5=MIRANDA)
-# Zero sickly green/purple planetary casts.
-const BIOME_PALETTES: Array[Dictionary] = [
-	{
-		"id": 0,
-		"name": "LUNA",
-		"ground_low": Vector3(0.052, 0.055, 0.060),
-		"ground_high": Vector3(0.145, 0.146, 0.150),
-		"crater_tint": Vector3(0.020, 0.022, 0.026),
-		"vent_color": Vector3(0.38, 0.16, 0.62),
-		"sky_top": Vector3(0.005, 0.007, 0.014),
-		"sky_horizon": Vector3(0.016, 0.020, 0.034),
-		"sun_color": Color(0.96, 0.96, 1.0, 1.0),
-		"sun_energy": 2.05,
-		"rim_color": Color(0.55, 0.62, 0.80, 1.0),
-		"ambient_color": Color(0.12, 0.14, 0.20, 1.0),
-	},
-	{
-		"id": 1,
-		"name": "MARS",
-		"ground_low": Vector3(0.082, 0.038, 0.026),
-		"ground_high": Vector3(0.172, 0.088, 0.054),
-		"crater_tint": Vector3(0.032, 0.016, 0.012),
-		"vent_color": Vector3(0.42, 0.18, 0.60),
-		"sky_top": Vector3(0.009, 0.006, 0.010),
-		"sky_horizon": Vector3(0.032, 0.018, 0.018),
-		"sun_color": Color(1.0, 0.92, 0.84, 1.0),
-		"sun_energy": 2.15,
-		"rim_color": Color(0.74, 0.56, 0.50, 1.0),
-		"ambient_color": Color(0.18, 0.12, 0.10, 1.0),
-	},
-	{
-		"id": 2,
-		"name": "EUROPA",
-		"ground_low": Vector3(0.052, 0.082, 0.122),
-		"ground_high": Vector3(0.152, 0.194, 0.232),
-		"crater_tint": Vector3(0.048, 0.032, 0.030),
-		"vent_color": Vector3(0.36, 0.16, 0.64),
-		"sky_top": Vector3(0.005, 0.009, 0.018),
-		"sky_horizon": Vector3(0.016, 0.028, 0.048),
-		"sun_color": Color(0.92, 0.96, 1.0, 1.0),
-		"sun_energy": 1.95,
-		"rim_color": Color(0.50, 0.68, 0.92, 1.0),
-		"ambient_color": Color(0.11, 0.16, 0.24, 1.0),
-	},
-	{
-		"id": 3,
-		"name": "TITAN",
-		"ground_low": Vector3(0.062, 0.046, 0.034),
-		"ground_high": Vector3(0.138, 0.106, 0.074),
-		"crater_tint": Vector3(0.022, 0.018, 0.014),
-		"vent_color": Vector3(0.40, 0.16, 0.62),
-		"sky_top": Vector3(0.008, 0.007, 0.010),
-		"sky_horizon": Vector3(0.028, 0.022, 0.018),
-		"sun_color": Color(1.0, 0.92, 0.80, 1.0),
-		"sun_energy": 2.05,
-		"rim_color": Color(0.70, 0.58, 0.48, 1.0),
-		"ambient_color": Color(0.16, 0.13, 0.10, 1.0),
-	},
-	{
-		"id": 4,
-		"name": "TRITON",
-		"ground_low": Vector3(0.042, 0.056, 0.092),
-		"ground_high": Vector3(0.126, 0.148, 0.186),
-		"crater_tint": Vector3(0.018, 0.024, 0.042),
-		"vent_color": Vector3(0.36, 0.16, 0.64),
-		"sky_top": Vector3(0.005, 0.008, 0.018),
-		"sky_horizon": Vector3(0.016, 0.024, 0.046),
-		"sun_color": Color(0.90, 0.94, 1.0, 1.0),
-		"sun_energy": 1.95,
-		"rim_color": Color(0.50, 0.62, 0.88, 1.0),
-		"ambient_color": Color(0.11, 0.14, 0.22, 1.0),
-	},
-	{
-		"id": 5,
-		"name": "MIRANDA",
-		"ground_low": Vector3(0.044, 0.052, 0.064),
-		"ground_high": Vector3(0.134, 0.150, 0.166),
-		"crater_tint": Vector3(0.016, 0.020, 0.026),
-		"vent_color": Vector3(0.36, 0.16, 0.62),
-		"sky_top": Vector3(0.005, 0.007, 0.014),
-		"sky_horizon": Vector3(0.016, 0.022, 0.034),
-		"sun_color": Color(0.94, 0.96, 1.0, 1.0),
-		"sun_energy": 2.0,
-		"rim_color": Color(0.54, 0.64, 0.82, 1.0),
-		"ambient_color": Color(0.12, 0.14, 0.20, 1.0),
-	},
-]
+# Palettes centralized in GameConstants.PLANETS (0..14)
 
 @onready var world_environment: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $SunLight
@@ -226,15 +139,15 @@ func set_world_size(world_size: float) -> void:
 
 
 func set_biome(biome_id: int) -> void:
-	_biome_id = clampi(biome_id, 0, BIOME_PALETTES.size() - 1)
-	var pal: Dictionary = BIOME_PALETTES[_biome_id]
+	_biome_id = clampi(biome_id, 0, GameConstants.PLANETS.size() - 1)
+	var pal: Dictionary = GameConstants.PLANETS[_biome_id]
 
 	if _terrain_mat != null:
 		_terrain_mat.set_shader_parameter("u_biome_id", _biome_id)
-		_terrain_mat.set_shader_parameter("u_ground_low", pal["ground_low"])
-		_terrain_mat.set_shader_parameter("u_ground_high", pal["ground_high"])
-		_terrain_mat.set_shader_parameter("u_crater_tint", pal["crater_tint"])
-		_terrain_mat.set_shader_parameter("u_vent_color", pal["vent_color"])
+		_terrain_mat.set_shader_parameter("u_ground_low", pal["low"])
+		_terrain_mat.set_shader_parameter("u_ground_high", pal["high"])
+		_terrain_mat.set_shader_parameter("u_crater_tint", pal["crater"])
+		_terrain_mat.set_shader_parameter("u_vent_color", pal["vent_vec"])
 
 	if sun_light != null:
 		sun_light.light_color = pal["sun_color"]
@@ -255,7 +168,7 @@ func set_fog_enabled(enabled: bool) -> void:
 		_terrain_mat.set_shader_parameter("u_fog_enabled", fval)
 	if _liquid_mat != null:
 		_liquid_mat.set_shader_parameter("u_fog_enabled", fval)
-	_update_sky_params(BIOME_PALETTES[_biome_id])
+	_update_sky_params(GameConstants.PLANETS[clampi(_biome_id, 0, GameConstants.PLANETS.size() - 1)])
 
 
 func set_graphics_quality(ultra_sdfgi: bool) -> void:

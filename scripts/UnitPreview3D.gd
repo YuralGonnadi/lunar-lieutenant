@@ -65,24 +65,29 @@ func _ready() -> void:
 
 	_viewport = SubViewport.new()
 	_viewport.own_world_3d = true
-	_viewport.transparent_bg = not show_moon_backdrop
-	_viewport.msaa_3d = Viewport.MSAA_2X if not show_moon_backdrop else Viewport.MSAA_DISABLED
+	_viewport.transparent_bg = true
+	_viewport.msaa_3d = Viewport.MSAA_2X
 	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	add_child(_viewport)
+
+	# Ensure D3D12 Forward+ 3D SubViewport composites with true background transparency onto UI
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec4 c = texture(TEXTURE, UV);\n\tfloat lum = max(c.r, max(c.g, c.b));\n\tfloat mask = smoothstep(0.003, 0.015, lum);\n\tCOLOR = vec4(c.rgb, c.a * mask);\n}\n"
+	var smat := ShaderMaterial.new()
+	smat.shader = sh
+	material = smat
 
 	_world_root = Node3D.new()
 	_viewport.add_child(_world_root)
 
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR if show_moon_backdrop else Environment.BG_CLEAR_COLOR
-	env.background_color = Color(0.012, 0.018, 0.032, 1.0) if show_moon_backdrop else Color(0.0, 0.0, 0.0, 0.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.32, 0.40, 0.56, 1.0)
-	env.ambient_light_energy = 0.65
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	var we := WorldEnvironment.new()
-	we.environment = env
-	_world_root.add_child(we)
+	# Keep SubViewport free of WorldEnvironment background pass so transparent_bg alpha=0 works on D3D12 Forward+.
+	# Use a gentle sky-fill DirectionalLight3D from above to replace ambient bounce cleanly.
+	var fill_up := DirectionalLight3D.new()
+	fill_up.rotation_degrees = Vector3(-75.0, -35.0, 0.0)
+	fill_up.light_energy = 0.65
+	fill_up.light_color = Color(0.45, 0.62, 0.96)
+	fill_up.shadow_enabled = false
+	_world_root.add_child(fill_up)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, 38.0, 0.0)

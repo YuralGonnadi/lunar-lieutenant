@@ -181,7 +181,7 @@ func _init_prototype_pipe_multimeshes() -> void:
 		_tube_mm.use_colors = true
 		_tube_mm.use_custom_data = true
 		_tube_mm.mesh = tube_mesh
-		_tube_mm.instance_count = 2048
+		_tube_mm.instance_count = 6144
 		_tube_mm.visible_instance_count = 0
 
 		_tube_mm_inst = MultiMeshInstance3D.new()
@@ -395,7 +395,14 @@ func _collect_bridges(sim: Node, entities: Array) -> Array:
 
 
 func _tether_surface_y(sim: Node, wx: float, wz: float, bridges: Array, world_size: float, base_offset: float) -> float:
-	var wy: float = sim.get_liquid_surface(wx, wz) + base_offset
+	# Sample center + small cross-slope halo so tubes never clip into side-hills or 2u terrain grid chords
+	var h0: float = sim.get_liquid_surface(wx, wz)
+	var r_pad: float = 0.42
+	var h1: float = sim.get_liquid_surface(wx + r_pad, wz)
+	var h2: float = sim.get_liquid_surface(wx - r_pad, wz)
+	var h3: float = sim.get_liquid_surface(wx, wz + r_pad)
+	var h4: float = sim.get_liquid_surface(wx, wz - r_pad)
+	var wy: float = maxf(h0, maxf(maxf(h1, h2), maxf(h3, h4)) - 0.08) + base_offset
 	if bridges.is_empty():
 		return wy
 	var pt := Vector2(wx, wz)
@@ -456,14 +463,14 @@ func _render_tether_conduits(
 			   sim.get_visibility_at(viewer_id, mid_xz.x, mid_xz.y) < 0.28:
 				continue
 
-		var segs: int = clampi(int(ceil(cable_len * 1.1)), 12, 28)
+		var segs: int = clampi(int(ceil(cable_len * 2.2)), 18, 60)
 		var pts: Array[Vector3] = []
 		pts.resize(segs + 1)
 		for i in range(segs + 1):
 			var t: float = float(i) / float(segs)
 			var wx: float = p_pos.x + delta_pe.x * t
 			var wz: float = p_pos.y + delta_pe.y * t
-			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.11)
+			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.22)
 			pts[i] = Vector3(cam_focus_xz.x + rel_p.x + delta_pe.x * t, wy, cam_focus_xz.y + rel_p.y + delta_pe.y * t)
 
 		var cols := _get_player_colors(players, owner_id)
@@ -565,14 +572,14 @@ func _render_burning_tethers(
 		var rev: bool = bool(bt.get("reverse_to_hub", false))
 		var break_t: float = float(bt.get("break_t", 0.5))
 
-		var segs: int = clampi(int(ceil(seg_len_total * 1.1)), 10, 24)
+		var segs: int = clampi(int(ceil(seg_len_total * 2.2)), 16, 52)
 		var pts: Array[Vector3] = []
 		pts.resize(segs + 1)
 		for i in range(segs + 1):
 			var t: float = float(i) / float(segs)
 			var wx: float = a_xz.x + delta_ab.x * t
 			var wz: float = a_xz.y + delta_ab.y * t
-			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.13)
+			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.24)
 			pts[i] = Vector3(cam_focus_xz.x + rel_a.x + delta_ab.x * t, wy, cam_focus_xz.y + rel_a.y + delta_ab.y * t)
 
 		for i in range(segs):

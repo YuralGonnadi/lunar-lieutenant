@@ -110,7 +110,7 @@ void fragment() {
 		vec3 g_high = u_ground_high * 1.55;
 		vec3 c_tint = u_crater_tint * 1.45;
 
-		float elev = smoothstep(-2.2, 2.8, v_world_pos.y + (macro_mare - 0.5) * 0.85);
+		float elev = smoothstep(-2.4, 6.4, v_world_pos.y + (macro_mare - 0.5) * 0.90);
 		vec3 highland_dust = g_high * vec3(1.03, 1.02, 1.01);
 		vec3 albedo = mix(g_low, highland_dust, elev);
 		float roughness = 0.88;
@@ -197,7 +197,7 @@ void fragment() {
 			roughness = mix(0.42, 0.82, streak_noise);
 			metallic = 0.05;
 			spec_val = mix(0.60, 0.30, streak_noise);
-		} else {
+		} else if (u_biome_id == 5) {
 			// 5 = MIRANDA: Bold chevron & concentric grooved tectonic fault-scarps + stark graphite/silver-ice cliff bands
 			float chev_coord = abs(dot(wrapped_xz, vec2(0.707, 0.707))) + abs(dot(wrapped_xz, vec2(-0.707, 0.707))) * 0.65;
 			float groove_arg = chev_coord * 2.3 + macro_mare * 3.6 + med_grain * 0.8;
@@ -213,6 +213,42 @@ void fragment() {
 			roughness = mix(0.62, 0.32, groove * (1.0 - fault_line));
 			metallic = 0.08 * (1.0 - fault_line);
 			spec_val = mix(0.45, 0.68, groove * (1.0 - fault_line));
+		} else if (u_biome_id == 6 || u_biome_id == 9) {
+			// 6 = IO (sulfur volcanic) & 9 = VENUS (copper massif): vibrant sulfur/copper strata & dark basalt cliffs
+			vec3 low_basalt = g_low * vec3(0.74, 0.64, 0.56);
+			vec3 hi_sulfur = g_high * vec3(1.10, 1.04, 0.82);
+			albedo = mix(low_basalt, hi_sulfur, clamp(elev * 0.85 + med_grain * 0.25, 0.0, 1.0));
+			vec3 obsidian_cliff = g_low * vec3(0.48, 0.42, 0.38) * (0.76 + 0.36 * strata_band) * (1.0 - rock_crack * 0.42);
+			albedo = mix(albedo, obsidian_cliff, cliff_mask * 0.84);
+			albedo *= (0.76 + 0.22 * macro_mare + 0.14 * med_grain + 0.14 * fine_grit);
+			roughness = mix(0.74, 0.48, cliff_mask);
+			metallic = 0.08;
+			spec_val = mix(0.40, 0.58, cliff_mask);
+		} else if (u_biome_id == 7 || u_biome_id == 12) {
+			// 7 = ENCELADUS (tiger-stripe sapphire glacier) & 12 = PLUTO (tholin peaks + bright nitrogen glacier flats)
+			vec3 dark_rock = g_low * vec3(0.84, 0.86, 0.96);
+			vec3 bright_glacier = g_high * vec3(1.06, 1.08, 1.12);
+			albedo = mix(dark_rock, bright_glacier, smoothstep(0.18, 0.85, elev + (macro_mare - 0.5) * 0.22));
+			float fissure = 1.0 - smoothstep(0.02, 0.12, n_macro.b);
+			albedo = mix(albedo, c_tint * 1.35, fissure * 0.72);
+			albedo = mix(albedo, g_low * vec3(0.72, 0.78, 0.92) * (0.80 + 0.32 * strata_band), cliff_mask * 0.76);
+			albedo *= (0.80 + 0.16 * macro_mare + 0.12 * med_grain + 0.10 * fine_grit);
+			roughness = mix(0.30, 0.72, cliff_mask);
+			metallic = 0.05;
+			spec_val = mix(0.68, 0.34, cliff_mask);
+		} else {
+			// 8 = MERCURY, 10 = CALLISTO, 11 = PHOBOS, 13 = CERES, 14 = OBERON: high-contrast cratered regolith + steep strata cliffs
+			vec3 reg_low = g_low * vec3(0.86, 0.88, 0.92);
+			vec3 reg_hi = g_high * vec3(1.06, 1.06, 1.08);
+			albedo = mix(reg_low, reg_hi, elev);
+			float frost_vein = (1.0 - smoothstep(0.03, 0.14, n_med.b)) * (1.0 - cliff_mask);
+			albedo = mix(albedo, reg_hi * 1.15, frost_vein * 0.42);
+			vec3 scarp_rock = g_low * vec3(0.54, 0.56, 0.62) * (0.76 + 0.34 * strata_band) * (1.0 - rock_crack * 0.42);
+			albedo = mix(albedo, scarp_rock, cliff_mask * 0.84);
+			albedo *= (0.75 + 0.22 * macro_mare + 0.14 * med_grain + 0.16 * fine_grit);
+			roughness = mix(0.84, 0.66, cliff_mask);
+			metallic = 0.06;
+			spec_val = mix(0.36, 0.50, cliff_mask);
 		}
 
 		// Crater blast ejecta streaks & scorched vitrified glass sheen inside fresh craters

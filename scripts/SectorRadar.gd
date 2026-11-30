@@ -5,15 +5,6 @@ signal radar_jump_requested(world_x: float, world_z: float)
 
 const RADAR_SHADER_PATH := "res://shaders/sector_radar.gdshader"
 
-const BIOME_PALETTES := [
-	{"low": Vector3(0.052, 0.055, 0.060), "high": Vector3(0.145, 0.146, 0.150), "crater": Vector3(0.020, 0.022, 0.026)},
-	{"low": Vector3(0.082, 0.038, 0.026), "high": Vector3(0.172, 0.088, 0.054), "crater": Vector3(0.032, 0.016, 0.012)},
-	{"low": Vector3(0.052, 0.082, 0.122), "high": Vector3(0.152, 0.194, 0.232), "crater": Vector3(0.048, 0.032, 0.030)},
-	{"low": Vector3(0.062, 0.046, 0.034), "high": Vector3(0.138, 0.106, 0.074), "crater": Vector3(0.022, 0.018, 0.014)},
-	{"low": Vector3(0.042, 0.056, 0.092), "high": Vector3(0.126, 0.148, 0.186), "crater": Vector3(0.018, 0.024, 0.042)},
-	{"low": Vector3(0.044, 0.052, 0.064), "high": Vector3(0.134, 0.150, 0.166), "crater": Vector3(0.016, 0.020, 0.026)},
-]
-
 var _bg_rect: ColorRect = null
 var _radar_mat: ShaderMaterial = null
 var _hf_tex: ImageTexture = null
@@ -34,6 +25,7 @@ var _cam_distance: float = 36.0
 var _fog_enabled: bool = true
 var _preview_only: bool = false
 var _dragging: bool = false
+@export var show_grid_lines: bool = false
 var _tex_initialized: bool = false
 
 
@@ -79,7 +71,7 @@ func set_static_preview_images(hf_img: Image, liq_img: Image, vents: Array, worl
 	_flare_zones = []
 	_players = []
 	_world_size = maxf(1.0, world_size)
-	_biome_id = clampi(biome_id, 0, BIOME_PALETTES.size() - 1)
+	_biome_id = clampi(biome_id, 0, GameConstants.PLANETS.size() - 1)
 	_cam_yaw_rad = 0.0
 	_fog_enabled = false
 	_ensure_gpu_textures(hf_img, liq_img)
@@ -111,7 +103,7 @@ func update_radar_data(
 	_players = players
 	_viewer_id = viewer_id
 	_world_size = maxf(1.0, world_size)
-	_biome_id = clampi(biome_id, 0, BIOME_PALETTES.size() - 1)
+	_biome_id = clampi(biome_id, 0, GameConstants.PLANETS.size() - 1)
 	_cam_focus_xz = cam_focus_xz
 	_cam_yaw_rad = cam_yaw_rad
 	_cam_distance = cam_distance
@@ -127,7 +119,7 @@ func update_radar_data(
 func _sync_shader_uniforms() -> void:
 	if _radar_mat == null:
 		return
-	var pal: Dictionary = BIOME_PALETTES[_biome_id]
+	var pal: Dictionary = GameConstants.PLANETS[clampi(_biome_id, 0, GameConstants.PLANETS.size() - 1)]
 	_radar_mat.set_shader_parameter("u_ground_low", pal["low"])
 	_radar_mat.set_shader_parameter("u_ground_high", pal["high"])
 	_radar_mat.set_shader_parameter("u_crater_tint", pal["crater"])
@@ -263,7 +255,13 @@ func _draw() -> void:
 				draw_circle(mp, 2.6, Color(0.66, 0.24, 1.00, 0.96))
 
 	if _preview_only:
-		draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2(1.0, 1.0)), Color(0.45, 0.32, 0.72, 0.85), false, 1.5)
+		if show_grid_lines:
+			var g_col := Color(0.85, 0.94, 1.0, 0.22)
+			for gi in range(1, 4):
+				var t: float = float(gi) * 0.25
+				draw_line(Vector2(size.x * t, 0.0), Vector2(size.x * t, size.y), g_col, 1.0)
+				draw_line(Vector2(0.0, size.y * t), Vector2(size.x, size.y * t), g_col, 1.0)
+		draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2(1.0, 1.0)), Color(0.45, 0.36, 0.96, 0.92), false, 2.0)
 		return
 
 	# 2. Active shared FlareZones (warm ember glow)

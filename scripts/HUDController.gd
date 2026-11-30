@@ -35,7 +35,6 @@ const TIER_COSTS := [1, 3, 7]
 
 const LIVERY_COLORS := GameConstants.LIVERIES
 
-const BIOME_NAMES := ["LUNA", "MARS", "EUROPA", "TITAN", "TRITON", "MIRANDA"]
 const FACTION_CODES := ["IRONWORKS", "BIOSPHERE", "AETHERIUM", "RUSTBELT"]
 
 var _unit_defs_by_type: Dictionary = {}
@@ -147,11 +146,11 @@ func _ready() -> void:
 	_ultra_sdfgi = GameSession.ultra_sdfgi
 	set_graphics_quality_display(_ultra_sdfgi)
 
-	_top_bar_sb = _top_bar_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	_top_bar_sb = UIThemeFX.make_chamfer_panel(Color(0.08, 0.11, 0.20, 0.92), Color(0.68, 0.80, 0.96, 0.96), 8, 12.0, 6.0)
 	_top_bar_panel.add_theme_stylebox_override("panel", _top_bar_sb)
-	_console_sb = _console_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	_console_sb = UIThemeFX.make_chamfer_panel(Color(0.08, 0.11, 0.20, 0.94), Color(0.68, 0.80, 0.96, 0.96), 10, 14.0, 12.0)
 	_console_panel.add_theme_stylebox_override("panel", _console_sb)
-	_hub_bar_sb = _hub_info_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	_hub_bar_sb = UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.95), Color(0.56, 0.68, 0.88, 0.94), 6, 8.0, 5.0)
 	_hub_info_panel.add_theme_stylebox_override("panel", _hub_bar_sb)
 
 	_menu_btn.pressed.connect(_toggle_pause)
@@ -213,6 +212,21 @@ func _ready() -> void:
 
 	_apply_fonts_recursive(self)
 	_rebuild_payload_grid()
+	UIThemeFX.apply_to(self, Color(0.68, 0.80, 0.96, 0.96))
+	UIThemeFX.apply_candy_pill_button(_menu_btn, Color(0.32, 0.42, 0.60))
+	UIThemeFX.apply_candy_pill_button(_next_hub_top_btn, Color(0.36, 0.54, 0.82))
+	UIThemeFX.apply_candy_pill_button(_gfx_btn, Color(0.32, 0.42, 0.60))
+	UIThemeFX.apply_candy_pill_button(_end_turn_btn, Color(0.86, 0.40, 0.14))
+	UIThemeFX.apply_candy_pill_button(_home_btn, Color(0.30, 0.54, 0.82))
+	UIThemeFX.apply_candy_pill_button(_hub_prev_btn, Color(0.32, 0.44, 0.64))
+	UIThemeFX.apply_candy_pill_button(_hub_next_btn, Color(0.32, 0.44, 0.64))
+	UIThemeFX.apply_candy_pill_button(_hold_launch_btn, Color(0.18, 0.76, 0.38))
+	UIThemeFX.apply_candy_pill_button(_cancel_launch_btn, Color(0.82, 0.20, 0.24))
+	UIThemeFX.apply_candy_pill_button(_resume_btn, Color(0.18, 0.76, 0.38))
+	UIThemeFX.apply_candy_pill_button(_pause_rematch_btn, Color(0.30, 0.54, 0.82))
+	UIThemeFX.apply_candy_pill_button(_pause_menu_btn, Color(0.82, 0.20, 0.24))
+	UIThemeFX.apply_candy_pill_button(_summary_rematch_btn, Color(0.18, 0.76, 0.38))
+	UIThemeFX.apply_candy_pill_button(_summary_menu_btn, Color(0.32, 0.44, 0.64))
 
 
 func _load_prototype_fonts() -> void:
@@ -621,14 +635,12 @@ func _select_tier(tier: int) -> void:
 
 
 func _style_tier_tab(btn: Button, active: bool) -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.14, 0.34, 0.48, 0.98) if active else Color(0.07, 0.10, 0.16, 0.92)
-	sb.border_color = Color(1.0, 0.82, 0.28, 1.0) if active else Color(0.28, 0.48, 0.72, 0.75)
-	sb.set_border_width_all(2 if active else 1)
-	sb.set_corner_radius_all(6)
-	btn.add_theme_stylebox_override("normal", sb)
-	btn.add_theme_stylebox_override("hover", sb)
-	btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86) if active else Color(0.78, 0.86, 0.96))
+	btn.add_theme_stylebox_override("normal", UIThemeFX.make_rocker_segment(active, false))
+	btn.add_theme_stylebox_override("hover", UIThemeFX.make_rocker_segment(active, true))
+	btn.add_theme_stylebox_override("pressed", UIThemeFX.make_rocker_segment(true, true))
+	btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if active else Color(0.68, 0.82, 1.0))
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.20, 0.96))
+	btn.add_theme_constant_override("outline_size", 3)
 
 
 func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, local_energy: int = 11, team_accent: Color = Color(0.36, 0.88, 1.0)) -> void:
@@ -684,14 +696,9 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 			String(u["name"]), cost, int(u["max_hp"]), int(u["damage"]), float(u["weight"]), String(u["description"])
 		]
 
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.14, 0.34, 0.48, 0.98) if sel else Color(0.07, 0.10, 0.16, 0.92)
-		sb.border_color = Color(1.0, 0.82, 0.28, 1.0) if sel else (Color(0.34, 0.62, 0.86, 0.72) if afford else Color(0.42, 0.22, 0.22, 0.65))
-		sb.set_border_width_all(2 if sel else 1)
-		sb.set_corner_radius_all(6)
-		var sb_hov := sb.duplicate()
-		sb_hov.bg_color = Color(0.11, 0.17, 0.27, 0.96) if not sel else sb.bg_color.lightened(0.06)
-		sb_hov.border_color = Color(0.56, 0.88, 1.0, 0.95)
+		var frame_col: Color = Color(1.0, 0.86, 0.24) if sel else (team_accent if afford else Color(0.60, 0.24, 0.28))
+		var sb := UIThemeFX.make_tile_frame(frame_col, sel, false)
+		var sb_hov := UIThemeFX.make_tile_frame(frame_col, sel, true)
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", sb_hov)
 		btn.add_theme_stylebox_override("pressed", sb_hov)
@@ -882,93 +889,149 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 	var players: Array = state.get("players", [])
 	var winner_id: int = int(state.get("winner_id", -1))
 	var round_num: int = int(state.get("round_number", 1))
-	var biome_id: int = clampi(int(state.get("biome_id", 0)), 0, BIOME_NAMES.size() - 1)
+	var biome_id: int = clampi(int(state.get("biome_id", 0)), 0, GameConstants.PLANETS.size() - 1)
 	var ws: int = int(round(float(state.get("world_size", 144.0))))
 
 	var winner_name: String = "OPERATION CONCLUDED"
 	if winner_id >= 0 and winner_id < players.size() and players[winner_id] is Dictionary:
 		winner_name = "%s VICTORIOUS" % String(players[winner_id].get("name", "COMMANDER"))
 	_summary_header.text = "SECTOR DEBRIEF // " + winner_name
-	_summary_meta.text = "SECTOR: %s  |  ROUNDS: %d  |  GRID SIZE: %du" % [BIOME_NAMES[biome_id], round_num, ws]
+	_summary_meta.text = "SECTOR: %s  |  ROUNDS: %d  |  GRID SIZE: %du" % [String(GameConstants.PLANETS[biome_id]["name"]), round_num, ws]
 
 	for child in _summary_cards_hbox.get_children():
 		child.queue_free()
 
-	var compact: bool = players.size() > 4
-	_summary_cards_hbox.columns = clampi(players.size(), 1, 4)
+	_summary_cards_hbox.columns = 1
 
+	var entries: Array[Dictionary] = []
 	for i in range(players.size()):
-		if not (players[i] is Dictionary):
-			continue
-		var p: Dictionary = players[i]
-		var cid: int = int(p.get("color_id", p.get("colorId", i))) % LIVERY_COLORS.size()
-		var fid: int = int(p.get("faction_id", p.get("factionId", i))) % FACTION_CODES.size()
-		var emis: Color = LIVERY_COLORS[cid]["emissive"]
-		var is_victor: bool = (i == winner_id)
+		if players[i] is Dictionary:
+			var p_copy: Dictionary = (players[i] as Dictionary).duplicate()
+			p_copy["_orig_idx"] = i
+			entries.append(p_copy)
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_win: bool = (int(a.get("_orig_idx", -1)) == winner_id)
+		var b_win: bool = (int(b.get("_orig_idx", -1)) == winner_id)
+		if a_win != b_win:
+			return a_win
+		return int(a.get("total_score", 0)) > int(b.get("total_score", 0))
+	)
 
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.09, 0.15, 0.96)
-		sb.border_color = emis if is_victor else Color(emis.r, emis.g, emis.b, 0.70)
-		sb.set_border_width_all(3 if is_victor else 2)
-		sb.set_corner_radius_all(10)
-		sb.content_margin_left = 14 if compact else 20
-		sb.content_margin_right = 14 if compact else 20
-		sb.content_margin_top = 10 if compact else 18
-		sb.content_margin_bottom = 10 if compact else 18
-		card.add_theme_stylebox_override("panel", sb)
+	var col_specs := [
+		["#", 48, HORIZONTAL_ALIGNMENT_CENTER],
+		["COMMANDER", 240, HORIZONTAL_ALIGNMENT_LEFT],
+		["FACTION", 130, HORIZONTAL_ALIGNMENT_LEFT],
+		["BUILT", 86, HORIZONTAL_ALIGNMENT_RIGHT],
+		["ENERGY", 98, HORIZONTAL_ALIGNMENT_RIGHT],
+		["SHOTS / HITS", 128, HORIZONTAL_ALIGNMENT_RIGHT],
+		["WRECKED", 98, HORIZONTAL_ALIGNMENT_RIGHT],
+		["ACC", 80, HORIZONTAL_ALIGNMENT_RIGHT],
+		["RATING", 104, HORIZONTAL_ALIGNMENT_RIGHT],
+	]
 
-		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 6 if compact else 12)
-		card.add_child(vb)
-
-		var title := Label.new()
-		title.text = String(p.get("name", "P%d" % (i + 1)))
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size", 18 if compact else 24)
-		if _font_display != null:
-			title.add_theme_font_override("font", _font_display)
-		title.add_theme_color_override("font_color", emis)
-		vb.add_child(title)
-
-		var sub := Label.new()
-		sub.text = FACTION_CODES[fid] + ("  [SECTOR VICTOR]" if is_victor else "")
-		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sub.add_theme_font_size_override("font_size", 15)
+	var hdr_panel := PanelContainer.new()
+	hdr_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hdr_sb := StyleBoxFlat.new()
+	hdr_sb.bg_color = Color(0.08, 0.12, 0.20, 0.92)
+	hdr_sb.border_color = Color(0.32, 0.72, 0.98, 0.65)
+	hdr_sb.border_width_bottom = 2
+	hdr_sb.content_margin_left = 14
+	hdr_sb.content_margin_right = 14
+	hdr_sb.content_margin_top = 8
+	hdr_sb.content_margin_bottom = 8
+	hdr_panel.add_theme_stylebox_override("panel", hdr_sb)
+	var hdr_hb := HBoxContainer.new()
+	hdr_hb.add_theme_constant_override("separation", 10)
+	hdr_panel.add_child(hdr_hb)
+	for cs in col_specs:
+		var hl := Label.new()
+		hl.text = String(cs[0])
+		hl.custom_minimum_size = Vector2(float(cs[1]), 0)
+		hl.horizontal_alignment = int(cs[2])
+		if String(cs[0]) == "COMMANDER":
+			hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hl.add_theme_font_size_override("font_size", 14)
 		if _font_bold != null:
-			sub.add_theme_font_override("font", _font_bold)
-		sub.add_theme_color_override("font_color", Color(1.0, 0.84, 0.30) if is_victor else Color(0.78, 0.86, 0.94))
-		vb.add_child(sub)
+			hl.add_theme_font_override("font", _font_bold)
+		hl.add_theme_color_override("font_color", Color(0.56, 0.84, 1.0))
+		hdr_hb.add_child(hl)
+	_summary_cards_hbox.add_child(hdr_panel)
 
-		var rows := [
-			["STRUCTURES DEPLOYED", str(int(p.get("structures_built", 0)))],
-			["ENERGY HARVESTED", "%d E" % int(p.get("energy_harvested", 0))],
-			["SHOTS / HITS", "%d / %d" % [int(p.get("shots_fired", 0)), int(p.get("direct_hits", 0))]],
-			["TARGETS WRECKED", str(int(p.get("targets_wrecked", 0)))],
-			["ACCURACY", "%d%%" % int(p.get("accuracy_pct", 0))],
-			["TOTAL RATING", str(int(p.get("total_score", 0)))],
+	for rank_idx in range(entries.size()):
+		var p: Dictionary = entries[rank_idx]
+		var orig_i: int = int(p.get("_orig_idx", rank_idx))
+		var cid: int = int(p.get("color_id", p.get("colorId", orig_i))) % LIVERY_COLORS.size()
+		var fid: int = int(p.get("faction_id", p.get("factionId", orig_i))) % FACTION_CODES.size()
+		var team_id: int = int(p.get("team", orig_i))
+		var emis: Color = LIVERY_COLORS[cid]["emissive"]
+		var is_victor: bool = (orig_i == winner_id)
+
+		var row_panel := PanelContainer.new()
+		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.09, 0.15, 0.96) if not is_victor else Color(0.09, 0.13, 0.21, 0.98)
+		sb.border_color = emis
+		sb.border_width_left = 6
+		sb.border_width_top = 2 if is_victor else 1
+		sb.border_width_right = 2 if is_victor else 1
+		sb.border_width_bottom = 2 if is_victor else 1
+		sb.set_corner_radius_all(6)
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 8
+		sb.content_margin_bottom = 8
+		row_panel.add_theme_stylebox_override("panel", sb)
+
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		row_panel.add_child(hb)
+
+		var rank_wrap := HBoxContainer.new()
+		rank_wrap.custom_minimum_size = Vector2(float(col_specs[0][1]), 0)
+		rank_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+		rank_wrap.add_theme_constant_override("separation", 6)
+		var t_icon := TeamShapeIcon.new()
+		t_icon.custom_minimum_size = Vector2(18, 18)
+		t_icon.shape_id = team_id
+		t_icon.fill_color = emis
+		rank_wrap.add_child(t_icon)
+		var r_lbl := Label.new()
+		r_lbl.text = "%d" % (rank_idx + 1)
+		r_lbl.add_theme_font_size_override("font_size", 16)
+		if _font_bold != null:
+			r_lbl.add_theme_font_override("font", _font_bold)
+		r_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.32) if is_victor else Color(0.86, 0.92, 0.98))
+		rank_wrap.add_child(r_lbl)
+		hb.add_child(rank_wrap)
+
+		var name_str: String = String(p.get("name", "P%d" % (orig_i + 1)))
+		if is_victor:
+			name_str += "  [VICTOR]"
+		var vals := [
+			[name_str, col_specs[1][1], HORIZONTAL_ALIGNMENT_LEFT, emis, true, 18],
+			[FACTION_CODES[fid], col_specs[2][1], HORIZONTAL_ALIGNMENT_LEFT, Color(0.78, 0.86, 0.94), false, 15],
+			[str(int(p.get("structures_built", 0))), col_specs[3][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(0.92, 0.96, 1.0), false, 17],
+			["%d E" % int(p.get("energy_harvested", 0)), col_specs[4][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(0.92, 0.96, 1.0), false, 17],
+			["%d / %d" % [int(p.get("shots_fired", 0)), int(p.get("direct_hits", 0))], col_specs[5][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(0.92, 0.96, 1.0), false, 17],
+			[str(int(p.get("targets_wrecked", 0))), col_specs[6][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(0.92, 0.96, 1.0), false, 17],
+			["%d%%" % int(p.get("accuracy_pct", 0)), col_specs[7][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(0.92, 0.96, 1.0), false, 17],
+			[str(int(p.get("total_score", 0))), col_specs[8][1], HORIZONTAL_ALIGNMENT_RIGHT, Color(1.0, 0.86, 0.34) if is_victor else Color(0.96, 0.98, 1.0), false, 18],
 		]
-		for r in rows:
-			var hb := HBoxContainer.new()
-			var kl := Label.new()
-			kl.text = r[0]
-			kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			kl.add_theme_font_size_override("font_size", 15)
-			if _font_semi != null:
-				kl.add_theme_font_override("font", _font_semi)
-			kl.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
+		for v in vals:
 			var vl := Label.new()
-			vl.text = r[1]
-			vl.add_theme_font_size_override("font_size", 20)
-			if _font_display != null:
-				vl.add_theme_font_override("font", _font_display)
-			vl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
-			hb.add_child(kl)
+			vl.text = String(v[0])
+			vl.custom_minimum_size = Vector2(float(v[1]), 0)
+			vl.horizontal_alignment = int(v[2])
+			if bool(v[4]):
+				vl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vl.add_theme_font_size_override("font_size", int(v[5]))
+			var f_use: Font = _font_display if (int(v[5]) >= 18 and _font_display != null) else (_font_bold if _font_bold != null else _font_semi)
+			if f_use != null:
+				vl.add_theme_font_override("font", f_use)
+			vl.add_theme_color_override("font_color", v[3])
 			hb.add_child(vl)
-			vb.add_child(hb)
 
-		_summary_cards_hbox.add_child(card)
+		_summary_cards_hbox.add_child(row_panel)
 
 
 func _draw_armor_bars() -> void:

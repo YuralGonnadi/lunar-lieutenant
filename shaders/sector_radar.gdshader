@@ -33,7 +33,7 @@ void fragment() {
 	} else if (wd > 0.06) {
 		col = mix(vec3(0.14, 0.42, 0.82), vec3(0.05, 0.18, 0.52), clamp(wd * 0.65, 0.0, 1.0));
 	} else {
-		float t = clamp((h + 2.5) / 5.0, 0.0, 1.0);
+		float t = clamp((h + 2.5) / 9.2, 0.0, 1.0);
 		col = mix(u_ground_low, u_ground_high, t);
 		col = mix(col, u_crater_tint, clamp(sc * 0.75, 0.0, 1.0));
 	}

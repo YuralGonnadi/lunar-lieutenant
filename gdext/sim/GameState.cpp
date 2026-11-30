@@ -1357,7 +1357,10 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
             return;
         }
 
-        bool canPlace = (p.type == UnitType::Scout || p.type == UnitType::Bridge || nearVent >= 0 || onBridge) ? true : terrain.isFlatEnough(h2.x, h2.y, 1.2f);
+        bool canPlace = (p.type == UnitType::Scout || p.type == UnitType::Bridge || nearVent >= 0 || onBridge) ? true : terrain.isFlatEnough(h2.x, h2.y, 0.56f);
+        if (!canPlace && lastEventNotice.empty()) {
+            lastEventNotice = "TERRAIN TOO STEEP - DEPLOYMENT FAILED";
+        }
         std::string crossReason;
         bool crawlerHitEntity = false;
         for (const auto& existing : entities) {

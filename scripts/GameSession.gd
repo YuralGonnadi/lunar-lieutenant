@@ -5,7 +5,9 @@ extends RefCounted
 ## MainMenu, MatchSetup, MainScene, and HUD (no project.godot autoload required).
 
 const BIOME_NAMES: Array[String] = [
-	"LUNA", "MARS", "EUROPA", "TITAN", "TRITON", "MIRANDA"
+	"LUNA", "MARS", "EUROPA", "TITAN", "TRITON", "MIRANDA",
+	"IO", "ENCELADUS", "MERCURY", "VENUS", "CALLISTO",
+	"PHOBOS", "PLUTO", "CERES", "OBERON"
 ]
 
 const MAP_ARCHETYPES: Array[String] = [

@@ -135,7 +135,7 @@ func _check_sim_and_biomes() -> void:
 	else:
 		_pass("Deck tier counts verified (1E=9, 3E=7, 5E=0, 7E=9)")
 
-	for biome_id in range(6):
+	for biome_id in range(15):
 		var cfg: Dictionary = _make_match_config(40812 + biome_id * 101, biome_id, 144.0)
 		bridge.start_match(cfg)
 
@@ -150,6 +150,13 @@ func _check_sim_and_biomes() -> void:
 		var hf: Image = bridge.get_height_fog_image()
 		if hf == null or hf.get_width() != 128 or hf.get_height() != 128 or hf.get_format() != Image.FORMAT_RGBAF:
 			_fail("Biome %d: invalid height_fog_image" % biome_id)
+		else:
+			var max_h: float = -99.0
+			for gy in range(0, 128, 2):
+				for gx in range(0, 128, 2):
+					max_h = maxf(max_h, hf.get_pixel(gx, gy).r)
+			if max_h < 4.2:
+				_fail("Biome %d: expected tall mountain peak >= 4.2u, got %.2f" % [biome_id, max_h])
 
 		var liq: Image = bridge.get_liquid_image()
 		if liq == null or liq.get_width() != 128 or liq.get_height() != 128 or liq.get_format() != Image.FORMAT_RGF:
@@ -183,7 +190,7 @@ func _check_sim_and_biomes() -> void:
 		if turns_run < 1 or h == 0:
 			_fail("Biome %d: simulation failed to advance (turns=%d, hash=%d)" % [biome_id, turns_run, h])
 
-	_pass("All 6 biomes (0..5) simulated cleanly with valid height/fog/liquid images")
+	_pass("All 15 planets (0..14) simulated cleanly with tall mountains (>= 4.2u) & valid height/fog/liquid images")
 	bridge.free()
 
 
@@ -414,7 +421,7 @@ func _launch_and_find_new_entity(bridge: Node, pid: int, launcher_id: int, unit_
 func _setup_close_skirmish(bridge: Node) -> Dictionary:
 	# 2-player zero-wind flat-ish skirmish; walk P0 and P1 hubs closer so they are well within weapon range
 	var cfg := {
-		"seed": 40812,
+		"seed": int(OS.get_environment("LL_SKIRMISH_SEED")) if OS.has_environment("LL_SKIRMISH_SEED") else 40818,
 		"biome_id": 0,
 		"map_type": 0,
 		"world_size": 144.0,
@@ -437,7 +444,7 @@ func _setup_close_skirmish(bridge: Node) -> Dictionary:
 	var p1_id: int = int(ps[1].get("core_entity_id", -1))
 
 	# Step P0 hub chain toward P1 until distance is ~24..30u
-	for _hop in range(4):
+	for _hop in range(8):
 		var e0: Dictionary = _find_entity_by_id(bridge, p0_id)
 		var e1: Dictionary = _find_entity_by_id(bridge, p1_id)
 		var dvec: Vector2 = _wrap_delta_2d(e0.get("pos_xz", Vector2.ZERO), e1.get("pos_xz", Vector2.ZERO), ws)
@@ -445,8 +452,9 @@ func _setup_close_skirmish(bridge: Node) -> Dictionary:
 			break
 		var ang: float = atan2(dvec.y, dvec.x)
 		var deployed: Dictionary = {}
-		for a_off in [0.0, 0.25, -0.25, 0.5, -0.5]:
-			for pw in [0.88, 0.72, 0.58]:
+		for a_off in [0.0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0]:
+			for pw in [0.88, 0.80, 0.72, 0.65, 0.58, 0.50]:
+				_stockpile_energy(bridge, 40)
 				var blk: Dictionary = bridge.check_aim_block(p0_id, 18, ang + a_off, pw)
 				if bool(blk.get("blocked", false)):
 					continue
@@ -708,11 +716,86 @@ func _check_aa_interceptor_rules() -> void:
 	bridge.free()
 
 
+func _check_steep_slope_rejection() -> void:
+	var bridge: Node = _create_bridge()
+	if bridge == null:
+		return
+	var cfg: Dictionary = _make_match_config(71000, 0, 144.0)
+	cfg["wind_mode"] = 0
+	cfg["turn_time_sec"] = 0
+	cfg["treaty_rounds"] = 0
+	bridge.start_match(cfg)
+
+	var ws: float = 144.0
+	_stockpile_energy(bridge, 40)
+	var core_id: int = int((bridge.get_players()[0] as Dictionary).get("core_entity_id", -1))
+	if core_id < 0:
+		_fail("Steep slope test: P0 core not found")
+		bridge.free()
+		return
+
+	var best_steep := {"ok": false, "ang": 0.0, "pow": 0.5, "relief": 0.0}
+	for ai in range(0, 72):
+		var ang: float = float(ai) * (TAU / 72.0)
+		for pi in range(20, 101, 5):
+			var pw: float = float(pi) / 100.0
+			var blk: Dictionary = bridge.check_aim_block(core_id, 18, ang, pw)
+			if bool(blk.get("blocked", false)):
+				continue
+			var arc: Array = bridge.preview_arc(core_id, 18, ang, pw, 48)
+			if arc.size() < 2:
+				continue
+			var end3: Vector3 = arc[arc.size() - 1]
+			var hc: float = float(bridge.get_terrain_height(end3.x, end3.z))
+			if float(bridge.get_liquid_surface(end3.x, end3.z)) > hc + 0.05:
+				continue
+			var h_min: float = hc
+			var h_max: float = hc
+			for sx in [-1.05, 1.05]:
+				for sz in [-1.05, 1.05]:
+					var hn: float = float(bridge.get_terrain_height(end3.x + sx, end3.z + sz))
+					h_min = minf(h_min, hn)
+					h_max = maxf(h_max, hn)
+			var relief: float = h_max - h_min
+			if relief > 1.85 and relief > float(best_steep["relief"]):
+				best_steep = {"ok": true, "ang": ang, "pow": pw, "relief": relief}
+
+	if not bool(best_steep["ok"]):
+		_fail("Steep slope test: could not find dry cliff target with relief > 1.85u")
+		bridge.free()
+		return
+
+	var before_count: int = bridge.get_entities().size()
+	if not _wait_for_player_turn(bridge, 0):
+		_fail("Steep slope test: P0 turn timeout")
+		bridge.free()
+		return
+	var launched: bool = bridge.execute_command({
+		"player_id": 0, "kind": 0, "launcher_id": core_id, "unit_type": 18,
+		"angle_rad": float(best_steep["ang"]), "power01": float(best_steep["pow"]),
+	})
+	if not launched:
+		_fail("Steep slope test: launch rejected unexpectedly before flight")
+		bridge.free()
+		return
+	var obs: Dictionary = _step_until_aim(bridge, 260, 0.025)
+	var after_count: int = bridge.get_entities().size()
+	var notices: Array = obs.get("notices", [])
+	if after_count > before_count:
+		_fail("Steep slope bug: structure placed on cliff relief=%.2fu (entities %d->%d)" % [float(best_steep["relief"]), before_count, after_count])
+	elif not notices.has("TERRAIN TOO STEEP - DEPLOYMENT FAILED"):
+		_fail("Steep slope test: expected TERRAIN TOO STEEP notice, got %s" % str(notices))
+	else:
+		_pass("Steep slope rejection verified (relief=%.2fu blocked cleanly)" % float(best_steep["relief"]))
+	bridge.free()
+
+
 func _init() -> void:
 	print("=== Lunar Lieutenant Headless SmokeTest ===")
 	_check_sim_and_biomes()
 	_check_emp_and_shield_rules()
 	_check_aa_interceptor_rules()
+	_check_steep_slope_rejection()
 	_check_determinism()
 	_check_scenes()
 
