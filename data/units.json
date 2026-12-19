@@ -162,23 +162,23 @@
     },
     {
       "id": "spike",
-      "name": "Anchor Spike",
+      "name": "Solar Spike",
       "shortName": "SPIKE",
       "category": "ORDNANCE",
       "cost": 3,
-      "maxHp": 2,
+      "maxHp": 1,
       "launchRange": 0.0,
-      "blastRadius": 1.2,
-      "damage": 1,
+      "blastRadius": 2.2,
+      "damage": 3,
       "energyIncome": 0,
-      "visionRadius": 10.0,
+      "visionRadius": 0.0,
       "effectRadius": 0.0,
       "weight": 1.0,
       "isLauncher": false,
       "canBuildStructures": false,
       "isWeapon": true,
-      "requiresTether": true,
-      "description": "Puncture stake dealing 1 damage on contact while anchoring a forward power tether."
+      "requiresTether": false,
+      "description": "Blinding 2x-LoS light orb: deals 3 dmg on hit + 2 dmg to 1-hop tethered units, or 3 dmg to both ends of a struck power line."
     },
     {
       "id": "mine",
@@ -326,7 +326,7 @@
       "shortName": "SHIELD",
       "category": "DEFENSE",
       "cost": 7,
-      "maxHp": 3,
+      "maxHp": 4,
       "launchRange": 0.0,
       "blastRadius": 1.5,
       "damage": 1,
@@ -338,7 +338,7 @@
       "canBuildStructures": false,
       "isWeapon": false,
       "requiresTether": true,
-      "description": "Projects a plasma deflector dome frying incoming enemy weapons and thrown buildings on contact."
+      "description": "4-Armor deflector dome frying incoming enemy weapons and thrown buildings on contact."
     },
     {
       "id": "crawler",
@@ -466,7 +466,7 @@
       "shortName": "DRONE BAY",
       "category": "INFRA",
       "cost": 3,
-      "maxHp": 1,
+      "maxHp": 2,
       "launchRange": 0.0,
       "blastRadius": 1.25,
       "damage": 0,
@@ -478,7 +478,7 @@
       "canBuildStructures": false,
       "isWeapon": false,
       "requiresTether": true,
-      "description": "Fragile 1-Armor automated bay restoring +1 Armor to a damaged friendly structure within 10u each generation."
+      "description": "2-Armor automated bay restoring +1 Armor to a damaged friendly structure within 10u each generation."
     },
     {
       "id": "bunker_buster",
@@ -489,7 +489,7 @@
       "maxHp": 1,
       "launchRange": 0.0,
       "blastRadius": 1.6,
-      "damage": 5,
+      "damage": 3,
       "energyIncome": 0,
       "visionRadius": 0.0,
       "effectRadius": 0.0,
@@ -498,7 +498,7 @@
       "canBuildStructures": false,
       "isWeapon": true,
       "requiresTether": false,
-      "description": "Launches underground on an inverse arc beneath defenses, then erupts upward for 5 damage in 1.6u."
+      "description": "Launches underground on an inverse arc beneath defenses, then erupts upward for 3 damage in 1.6u."
     },
     {
       "id": "leech",

@@ -1,14 +1,15 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_7wqge"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon.tres" id="2_03w8b"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_03w8b"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon.tres" id="2_pdmpb"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon_turret.tres" id="3_pro7b"]
 
 [node name="Offense" type="Node3D"]
-script = ExtResource("1_7wqge")
+script = ExtResource("1_03w8b")
 unit_role = "offense"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_03w8b")
+mesh = ExtResource("2_pdmpb")
 
 [node name="WorkGlow" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0.15)
@@ -16,3 +17,7 @@ light_energy = 1.2
 light_volumetric_fog_energy = 0.55
 omni_range = 4.2
 omni_attenuation = 1.5
+
+[node name="AnimTurret" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.48, 0)
+mesh = ExtResource("3_pro7b")

@@ -27,6 +27,7 @@ const UNIT_PATHS := {
 	24: "res://scenes/units/Tsar.tscn",
 	25: "res://scenes/units/Leech.tscn",
 	26: "res://scenes/units/Mortar.tscn",
+	"collector_geo": "res://scenes/units/CollectorGeothermal.tscn",
 }
 
 var _vp: SubViewport
@@ -42,7 +43,7 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/icons/units"))
 	RenderingServer.set_default_clear_color(Color(0.0, 0.0, 0.0, 0.0))
 	_keys = UNIT_PATHS.keys()
-	_keys.sort()
+	_keys.sort_custom(func(a, b): return str(a) < str(b))
 
 	_vp = SubViewport.new()
 	_vp.size = Vector2i(256, 256)
@@ -81,7 +82,7 @@ func _initialize() -> void:
 	cam.near = 0.1
 	cam.far = 80.0
 	_vp.add_child(cam)
-	cam.look_at_from_position(Vector3(0.0, 2.05, 4.35), Vector3(0.0, 0.42, 0.0), Vector3.UP)
+	cam.look_at_from_position(Vector3(0.0, 2.45, 5.25), Vector3(0.0, 0.56, 0.0), Vector3.UP)
 
 	_pivot = Node3D.new()
 	_pivot.rotation.y = 0.55
@@ -94,12 +95,13 @@ func _process(_delta: float) -> bool:
 		quit(0)
 		return true
 
-	var ut: int = int(_keys[_idx])
+	var key = _keys[_idx]
+	var ut: int = int(key) if typeof(key) == TYPE_INT else -1
 	if _step == 0:
 		for c in _pivot.get_children():
 			_pivot.remove_child(c)
 			c.queue_free()
-		var packed: PackedScene = load(UNIT_PATHS[ut]) as PackedScene
+		var packed: PackedScene = load(UNIT_PATHS[key]) as PackedScene
 		var inst := packed.instantiate() as Node3D
 		_pivot.add_child(inst)
 		_strip_lights(inst)
@@ -107,6 +109,9 @@ func _process(_delta: float) -> bool:
 		inst.scale = Vector3.ONE * sc
 		if inst.has_method("apply_team_color"):
 			inst.apply_team_color(Color(0.20, 0.72, 0.48, 1.0))
+		inst.set_process(false)
+		_strip_lights(inst)
+		_tame_icon_emissives(inst)
 		_env.background_color = Color(0.0, 0.0, 0.0, 1.0)
 		_step = 1
 		return false
@@ -128,9 +133,10 @@ func _process(_delta: float) -> bool:
 	var img_white: Image = _vp.get_texture().get_image()
 	var img: Image = _extract_alpha_diff(_img_black, img_white)
 	var cropped: Image = _tight_crop_and_fit(img, 128)
-	var out_path: String = ProjectSettings.globalize_path("res://assets/icons/units/unit_%d.png" % ut)
+	var fname: String = ("unit_%d.png" % ut) if ut >= 0 else ("unit_%s.png" % str(key))
+	var out_path: String = ProjectSettings.globalize_path("res://assets/icons/units/%s" % fname)
 	cropped.save_png(out_path)
-	print("[ICON_GEN] Saved unit_%d.png (top-left alpha=%.2f)" % [ut, cropped.get_pixel(0, 0).a])
+	print("[ICON_GEN] Saved %s (top-left alpha=%.2f)" % [fname, cropped.get_pixel(0, 0).a])
 	_idx += 1
 	_step = 0
 	return false
@@ -193,6 +199,19 @@ func _strip_lights(node: Node) -> void:
 	for c in node.get_children():
 		if c is Light3D:
 			c.visible = false
-		if c is MeshInstance3D and c.name == "ShieldDome":
-			c.visible = false
+		if c is MeshInstance3D:
+			if not (c.name in ["Mesh", "AnimSpinner", "AnimTurret", "AnimPiston"]):
+				c.visible = false
 		_strip_lights(c)
+
+
+func _tame_icon_emissives(node: Node) -> void:
+	for c in node.get_children():
+		if c is MeshInstance3D and c.mesh != null:
+			var mi := c as MeshInstance3D
+			for i in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(i)
+				if mat is StandardMaterial3D and (mat as StandardMaterial3D).emission_enabled:
+					var sm := mat as StandardMaterial3D
+					sm.emission_energy_multiplier = minf(sm.emission_energy_multiplier, 1.45)
+		_tame_icon_emissives(c)

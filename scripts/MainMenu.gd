@@ -41,6 +41,10 @@ var _font_semi: Font = null
 @onready var _settings_overlay: PanelContainer = %SettingsOverlay
 @onready var _gfx_toggle_btn: Button = %SettingsGfxBtn
 @onready var _display_toggle_btn: Button = %SettingsDisplayBtn
+@onready var _hud_layout_toggle_btn: Button = %SettingsHudLayoutBtn
+@onready var _voice_mode_toggle_btn: Button = %SettingsVoiceModeBtn
+@onready var _geothermal_toggle_btn: Button = %SettingsGeothermalBtn
+@onready var _units_5e_toggle_btn: Button = %Settings5eUnitsBtn
 @onready var _settings_close_btn: Button = %SettingsCloseBtn
 @onready var _feature_overlay: PanelContainer = %FeatureOverlay
 @onready var _feature_title: Label = %FeatureTitle
@@ -51,6 +55,7 @@ var _font_semi: Font = null
 
 
 func _ready() -> void:
+	GameSession.load_settings()
 	GameSession.apply_native_display_resolution()
 	_load_prototype_fonts()
 	_ultra_sdfgi = GameSession.ultra_sdfgi
@@ -69,15 +74,23 @@ func _ready() -> void:
 	_hull_cycle_btn.pressed.connect(_on_hull_cycle_pressed)
 	_gfx_toggle_btn.pressed.connect(_on_graphics_toggled)
 	_display_toggle_btn.pressed.connect(_on_display_toggled)
+	_hud_layout_toggle_btn.pressed.connect(_on_hud_layout_toggled)
+	_voice_mode_toggle_btn.pressed.connect(_on_voice_mode_toggled)
+	_geothermal_toggle_btn.pressed.connect(_on_geothermal_toggled)
+	_units_5e_toggle_btn.pressed.connect(_on_5e_units_toggled)
 	_settings_close_btn.pressed.connect(func(): _close_overlay(_settings_overlay))
 	_feature_close_btn.pressed.connect(func(): _close_overlay(_feature_overlay))
 
 	_settings_overlay.visible = false
 	_feature_overlay.visible = false
 	_setup_futuristic_voice_bus()
-	_fade_overlay.color = Color(0.008, 0.012, 0.024, 1.0)
-	var fade_in := create_tween()
-	fade_in.tween_property(_fade_overlay, "color:a", 0.0, 0.28)
+	if GameSession.is_transitioning(get_tree()):
+		_fade_overlay.color = Color(0.0, 0.0, 0.0, 0.0)
+		_fade_overlay.visible = false
+	else:
+		_fade_overlay.color = Color(0.008, 0.012, 0.024, 1.0)
+		var fade_in := create_tween()
+		fade_in.tween_property(_fade_overlay, "color:a", 0.0, 0.28)
 	_apply_moonbase_console_theme()
 	UIThemeFX.install_backdrop(self, "main_menu")
 	UIThemeFX.apply_to(self, Color(0.68, 0.80, 0.96, 0.96))
@@ -95,6 +108,10 @@ func _apply_moonbase_console_theme() -> void:
 	UIThemeFX.apply_candy_pill_button(_hull_cycle_btn, Color(0.34, 0.44, 0.62))
 	UIThemeFX.apply_candy_pill_button(_gfx_toggle_btn, Color(0.28, 0.52, 0.80))
 	UIThemeFX.apply_candy_pill_button(_display_toggle_btn, Color(0.86, 0.58, 0.16))
+	UIThemeFX.apply_candy_pill_button(_hud_layout_toggle_btn, Color(0.22, 0.62, 0.86))
+	UIThemeFX.apply_candy_pill_button(_voice_mode_toggle_btn, Color(0.54, 0.36, 0.84))
+	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.50, 0.28, 0.78))
+	UIThemeFX.apply_candy_pill_button(_units_5e_toggle_btn, Color(0.32, 0.42, 0.60))
 	UIThemeFX.apply_candy_pill_button(_settings_close_btn, Color(0.18, 0.74, 0.38))
 	UIThemeFX.apply_candy_pill_button(_feature_close_btn, Color(0.18, 0.74, 0.38))
 	_settings_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
@@ -138,8 +155,14 @@ func _apply_fonts_recursive(node: Node) -> void:
 
 
 func _refresh_settings_buttons() -> void:
-	_gfx_toggle_btn.text = "GRAPHICS: ULTRA 4K (SDFGI)" if _ultra_sdfgi else "GRAPHICS: HIGH 4K (DIRECTX 12)"
+	_gfx_toggle_btn.text = "GRAPHICS: ULTRA RTX 4K (GI)" if _ultra_sdfgi else "GRAPHICS: HIGH 4K (DIRECTX 12)"
 	_display_toggle_btn.text = "DISPLAY: FULLSCREEN" if _fullscreen else "DISPLAY: WINDOWED"
+	_hud_layout_toggle_btn.text = "HUD LAYOUT: %s" % GameSession.get_hud_layout_name()
+	_voice_mode_toggle_btn.text = "ANNOUNCER AUDIO: %s" % GameSession.get_voice_mode_name()
+	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % GameSession.get_energy_source_name()
+	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if GameSession.geothermal_vents else Color(0.50, 0.28, 0.78))
+	_units_5e_toggle_btn.text = "5E PLAYTEST UNITS: %s" % GameSession.get_5e_units_label()
+	UIThemeFX.apply_candy_pill_button(_units_5e_toggle_btn, Color(0.18, 0.72, 0.56) if GameSession.enable_5e_units else Color(0.32, 0.42, 0.60))
 
 
 func _refresh_featured_citadel() -> void:
@@ -149,34 +172,56 @@ func _refresh_featured_citadel() -> void:
 		_preview_3d.set_preview_unit(0, _featured_faction, fac["color"])
 
 
+func _resolve_voice_path(path: String) -> String:
+	if ResourceLoader.exists(path):
+		return path
+	if path.ends_with(".mp3"):
+		var wav_path := path.substr(0, path.length() - 4) + ".wav"
+		if ResourceLoader.exists(wav_path):
+			return wav_path
+	elif path.ends_with(".wav"):
+		var mp3_path := path.substr(0, path.length() - 4) + ".mp3"
+		if ResourceLoader.exists(mp3_path):
+			return mp3_path
+	return path
+
+
+func _get_voice_clip_length(voice_path: String) -> float:
+	if GameSession.voice_mode != GameSession.VOICE_MODE_COMMS:
+		return 0.0
+	if _voice_cache.has(voice_path):
+		return float(_voice_cache[voice_path])
+	var dur: float = 0.0
+	if ResourceLoader.exists(voice_path):
+		var st := load(voice_path) as AudioStream
+		if st != null:
+			dur = maxf(0.0, st.get_length())
+	_voice_cache[voice_path] = dur
+	return dur
+
+
 func _activate_menu_button(btn: Button, voice_path: String, on_complete: Callable, fade_full_screen: bool) -> void:
 	if _transitioning:
 		return
 	_transitioning = true
-	if _voice_player != null and ResourceLoader.exists(voice_path):
-		var stream: AudioStream = _voice_cache.get(voice_path) as AudioStream
-		if stream == null:
-			stream = load(voice_path) as AudioStream
-			_voice_cache[voice_path] = stream
-		if stream != null:
-			_voice_player.stream = stream
-			_voice_player.play()
+	var resolved_voice: String = _resolve_voice_path(voice_path)
+	AudioController.play_global_voice_cue(get_tree(), resolved_voice, "menu_confirm", 0.90)
 
 	var tw := create_tween()
-	for _k in range(3):
-		tw.tween_property(btn, "modulate", Color(1.85, 1.85, 1.85, 1.0), 0.13)
-		tw.tween_property(btn, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.13)
-	if fade_full_screen:
-		tw.tween_property(_fade_overlay, "color:a", 1.0, 0.36)
-	else:
-		tw.parallel().tween_property(_command_deck, "modulate:a", 0.0, 0.36)
-		tw.parallel().tween_property(_featured_badge, "modulate:a", 0.0, 0.36)
+	var pulse_count: int = 2 if fade_full_screen else 3
+	for _k in range(pulse_count):
+		tw.tween_property(btn, "modulate", Color(1.85, 1.85, 1.85, 1.0), 0.11)
+		tw.tween_property(btn, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.11)
+	if not fade_full_screen:
+		tw.parallel().tween_property(_command_deck, "modulate:a", 0.0, 0.32)
+		tw.parallel().tween_property(_featured_badge, "modulate:a", 0.0, 0.32)
 	await tw.finished
-	if fade_full_screen and _voice_player != null and _voice_player.playing:
-		var wait_t := 0.0
-		while _voice_player.playing and wait_t < 1.2:
-			await get_tree().process_frame
-			wait_t += get_process_delta_time()
+	if fade_full_screen and DisplayServer.get_name() != "headless":
+		# Let opening menu voice finish cleanly before synchronous scene load stalls audio
+		var clip_len: float = _get_voice_clip_length(resolved_voice)
+		var extra_wait: float = clampf(clip_len - 0.68, 0.0, 2.20)
+		if extra_wait > 0.04:
+			await get_tree().create_timer(extra_wait).timeout
 	_transitioning = false
 	on_complete.call()
 
@@ -212,22 +257,23 @@ func _close_overlay(overlay: PanelContainer) -> void:
 func _on_skirmish_pressed() -> void:
 	get_tree().root.set_meta("setup_preset_hotseat", false)
 	get_tree().root.set_meta("featured_faction", _featured_faction)
-	get_tree().change_scene_to_file("res://scenes/ui/MatchSetup.tscn")
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MatchSetup.tscn", 0.28, 0.26)
 
 
 func _on_online_lobby_pressed() -> void:
-	get_tree().change_scene_to_file("res://scenes/ui/OnlineLobby.tscn")
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/OnlineLobby.tscn", 0.28, 0.26)
 
 
 func _on_hotseat_pressed() -> void:
 	get_tree().root.set_meta("setup_preset_hotseat", true)
 	get_tree().root.set_meta("featured_faction", _featured_faction)
-	get_tree().change_scene_to_file("res://scenes/ui/MatchSetup.tscn")
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MatchSetup.tscn", 0.28, 0.26)
 
 
 func _on_graphics_toggled() -> void:
 	_ultra_sdfgi = not _ultra_sdfgi
 	GameSession.ultra_sdfgi = _ultra_sdfgi
+	GameSession.save_settings()
 	get_tree().root.set_meta("ultra_sdfgi", _ultra_sdfgi)
 	_refresh_settings_buttons()
 
@@ -239,6 +285,26 @@ func _on_display_toggled() -> void:
 	else:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_size(Vector2i(1600, 900))
+	_refresh_settings_buttons()
+
+
+func _on_hud_layout_toggled() -> void:
+	GameSession.cycle_hud_layout_mode()
+	_refresh_settings_buttons()
+
+
+func _on_voice_mode_toggled() -> void:
+	GameSession.cycle_voice_mode()
+	_refresh_settings_buttons()
+
+
+func _on_geothermal_toggled() -> void:
+	GameSession.toggle_geothermal_vents()
+	_refresh_settings_buttons()
+
+
+func _on_5e_units_toggled() -> void:
+	GameSession.toggle_enable_5e_units()
 	_refresh_settings_buttons()
 
 

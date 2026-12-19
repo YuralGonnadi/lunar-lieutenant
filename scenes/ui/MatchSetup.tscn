@@ -67,6 +67,14 @@ theme_override_constants/outline_size = 3
 theme_override_font_sizes/font_size = 12
 text = "CLICK COMMANDER SLOT OR WHEEL TO CONFIGURE // 15 PLANETARY SECTORS"
 
+[node name="GeothermalToggleBtn" type="Button" parent="RootMargin/RootVBox/HeaderBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(224, 36)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 12
+text = "ENERGY SOURCE: POOLS"
+
 [node name="GraphicsToggleBtn" type="Button" parent="RootMargin/RootVBox/HeaderBar"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 36)

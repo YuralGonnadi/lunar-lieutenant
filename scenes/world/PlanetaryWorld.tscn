@@ -29,21 +29,31 @@ script = ExtResource("1_ctrl")
 environment = ExtResource("2_env")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.57735, -0.49101, 0.65252, 0.0, 0.79901, 0.60132, -0.81650, -0.34717, 0.46131, 0, 24, 0)
-light_color = Color(0.95, 0.96, 1, 1)
-light_energy = 2.0
-light_volumetric_fog_energy = 0.25
+transform = Transform3D(0.57735, -0.37068, 0.72751, 0.0, 0.89101, 0.45399, -0.81650, -0.26211, 0.51442, 0, 28, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+light_energy = 1.88
+light_volumetric_fog_energy = 0.4
 shadow_enabled = true
-shadow_bias = 0.06
-shadow_normal_bias = 1.2
-directional_shadow_mode = 0
-directional_shadow_max_distance = 115.0
+shadow_bias = 0.14
+shadow_normal_bias = 2.0
+shadow_blur = 1.8
+directional_shadow_mode = 1
+directional_shadow_split_1 = 0.25
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 105.0
 
 [node name="RimLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.57735, -0.35112, -0.73706, 0.0, 0.90259, -0.43051, 0.81650, -0.24826, -0.52110, 0, 16, 0)
-light_color = Color(0.55, 0.68, 0.9, 1)
-light_energy = 0.11
-light_volumetric_fog_energy = 0.0
+light_color = Color(0.28, 0.62, 1, 1)
+light_energy = 0.54
+light_volumetric_fog_energy = 0.14
+shadow_enabled = false
+
+[node name="SpaceFillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.81650, 0.47140, -0.33333, 0.0, 0.57735, 0.81650, 0.57735, -0.66667, 0.47140, 0, 22, 0)
+light_color = Color(0.22, 0.38, 0.86, 1)
+light_energy = 0.14
+light_volumetric_fog_energy = 0.04
 shadow_enabled = false
 
 [node name="TerrainMesh" type="MeshInstance3D" parent="."]

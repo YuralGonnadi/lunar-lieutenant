@@ -193,10 +193,12 @@ func _clear_error() -> void:
 
 
 func _on_back_pressed() -> void:
+	if GameSession.is_transitioning(get_tree()):
+		return
 	var sn := _sn()
 	if sn != null:
 		sn.leave_lobby()
-	get_tree().change_scene_to_file("res://scenes/ui/MainMenu.tscn")
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MainMenu.tscn", 0.24, 0.24)
 
 
 func _on_refresh_pressed() -> void:
@@ -529,5 +531,6 @@ func _on_launch_match_pressed() -> void:
 
 
 func _on_match_starting(match_config: Dictionary) -> void:
+	GameSession.set_match_config(match_config)
 	get_tree().root.set_meta("match_config", match_config.duplicate(true))
-	get_tree().change_scene_to_file("res://scenes/MainScene.tscn")
+	GameSession.transition_to_scene(get_tree(), "res://scenes/MainScene.tscn", 0.28, 0.28)

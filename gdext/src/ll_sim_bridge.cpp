@@ -73,6 +73,8 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
     cfg.turnTimeSec = static_cast<int>(cfgDict.get_int("turn_time_sec", 60));
     cfg.treatyRounds = static_cast<int>(cfgDict.get_int("treaty_rounds", 0));
     cfg.fogEnabled = cfgDict.get_bool("fog_enabled", true);
+    cfg.enable5eUnits = cfgDict.get_bool("enable_5e_units", false);
+    cfg.geothermalVents = cfgDict.get_bool("geothermal_vents", false);
     cfg.customMapPath = cfgDict.get_string("custom_map_path", "");
 
     // Defaults if players array is not supplied: 1 Human + 1 Bot
@@ -136,9 +138,10 @@ bool LLSimBridge::execute_command(gdmini::Dictionary& cmdDict) {
     cmd.aimAngleRad = static_cast<float>(cmdDict.get_float("angle_rad", 0.0));
     cmd.power01 = static_cast<float>(cmdDict.get_float("power01", 0.5));
 
-    // Hard constraint: Capacitor (cost=5) is stowed and not buildable
+    // Gate 5E playtest units (Capacitor) on match config enable_5e_units
     if (cmd.kind == ll::TurnCmd::Launch &&
-        cmd.unitTypeIdx == static_cast<int>(ll::UnitType::Capacitor)) {
+        cmd.unitTypeIdx == static_cast<int>(ll::UnitType::Capacitor) &&
+        !gs_.config.enable5eUnits) {
         return false;
     }
 
@@ -161,6 +164,10 @@ int64_t LLSimBridge::compute_state_hash() const {
     hash_val(h, gs_.nextCmdSeq);
     hash_float(h, gs_.solarWind.x);
     hash_float(h, gs_.solarWind.y);
+    hash_val(h, gs_.weather.active);
+    hash_val(h, gs_.weather.id);
+    hash_val(h, gs_.weather.generation);
+    hash_val(h, gs_.weather.nextWeatherGen);
 
     for (const auto& p : gs_.players) {
         hash_val(h, p.id);
@@ -345,6 +352,7 @@ gdmini::Array LLSimBridge::get_projectiles() const {
         d.set("balloon_gliding", p.balloonGliding);
         d.set("is_aa_interceptor", p.isAaInterceptor);
         d.set("target_proj_id", p.targetProjId);
+        d.set("vision_mult", p.visionMult);
         d.set("age", p.age);
         gdmini::Array trail;
         for (const auto& tp : p.trail) {
@@ -471,6 +479,8 @@ gdmini::Dictionary LLSimBridge::get_match_state() const {
     d.set("treaty_rounds", gs_.config.treatyRounds);
     d.set("treaty_active", gs_.isTreatyActive());
     d.set("fog_enabled", gs_.config.fogEnabled);
+    d.set("enable_5e_units", gs_.config.enable5eUnits);
+    d.set("geothermal_vents", gs_.config.geothermalVents);
     d.set("last_event_notice", gs_.lastEventNotice);
     d.set("viewer_player_id", resolve_viewer_id());
     d.set("water_level", ll::Terrain::WATER_LEVEL);
@@ -480,6 +490,23 @@ gdmini::Dictionary LLSimBridge::get_match_state() const {
         order.push_back(gdmini::Variant::from_int(pid));
     }
     d.set("turn_order", order);
+
+    gdmini::Dictionary w;
+    w.set("active", gs_.weather.active);
+    w.set("id", gs_.weather.id);
+    w.set("code", gs_.weather.code);
+    w.set("name", gs_.weather.name);
+    w.set("subtitle", gs_.weather.subtitle);
+    w.set("fx_kind", gs_.weather.fxKind);
+    w.set("generation", gs_.weather.generation);
+    w.set("next_weather_gen", gs_.weather.nextWeatherGen);
+    w.set("pool_size", 6);
+    gdmini::Array spArr;
+    for (const auto& sp : gs_.weather.strikePoints) {
+        spArr.push_back(gdmini::Variant::from_vec3(sp.x, sp.y, sp.z));
+    }
+    w.set("strike_points", spArr);
+    d.set("weather", w);
     return d;
 }
 
@@ -506,7 +533,9 @@ gdmini::Array LLSimBridge::get_unit_defs() const {
         d.set("can_build_structures", u.canBuildStructures);
         d.set("is_weapon", u.isWeapon);
         d.set("requires_tether", u.requiresTether);
-        d.set("buildable", u.type != ll::UnitType::CommandCore && u.type != ll::UnitType::Capacitor);
+        bool enabled = (u.type != ll::UnitType::CommandCore) && (u.cost != 5 || gs_.config.enable5eUnits);
+        d.set("buildable", enabled);
+        d.set("enabled", enabled);
         d.set("description", u.description);
         out.push_back(d.to_variant());
     }
@@ -575,6 +604,42 @@ gdmini::Array LLSimBridge::get_vents() const {
     return out;
 }
 
+gdmini::Array LLSimBridge::get_biome_weather_pool(int biomeId) const {
+    gdmini::Array out;
+    auto pool = ll::GameData::instance().weatherPoolForBiome(biomeId);
+    for (const auto& ev : pool) {
+        gdmini::Dictionary d;
+        d.set("id", ev.id);
+        d.set("code", ev.code);
+        d.set("name", ev.name);
+        d.set("subtitle", ev.subtitle);
+        d.set("fx_kind", ev.fxKind);
+        out.push_back(d.to_variant());
+    }
+    return out;
+}
+
+gdmini::Dictionary LLSimBridge::trigger_weather_event(int slotIdx) {
+    gs_.triggerWeatherEvent(slotIdx);
+    terrainDirty_ = true;
+    gdmini::Dictionary w;
+    w.set("active", gs_.weather.active);
+    w.set("id", gs_.weather.id);
+    w.set("code", gs_.weather.code);
+    w.set("name", gs_.weather.name);
+    w.set("subtitle", gs_.weather.subtitle);
+    w.set("fx_kind", gs_.weather.fxKind);
+    w.set("generation", gs_.weather.generation);
+    w.set("next_weather_gen", gs_.weather.nextWeatherGen);
+    w.set("pool_size", 6);
+    gdmini::Array spArr;
+    for (const auto& sp : gs_.weather.strikePoints) {
+        spArr.push_back(gdmini::Variant::from_vec3(sp.x, sp.y, sp.z));
+    }
+    w.set("strike_points", spArr);
+    return w;
+}
+
 gdmini::Array LLSimBridge::pop_audio_events() {
     gdmini::Array out;
     for (const auto& ev : gs_.pendingAudio) {
@@ -631,9 +696,9 @@ gdmini::Array LLSimBridge::get_valid_launchers(int playerId) const {
 
 gdmini::Dictionary LLSimBridge::can_launch_unit(int playerId, int launcherId, int unitType) const {
     gdmini::Dictionary d;
-    if (unitType == static_cast<int>(ll::UnitType::Capacitor)) {
+    if (unitType == static_cast<int>(ll::UnitType::Capacitor) && !gs_.config.enable5eUnits) {
         d.set("ok", false);
-        d.set("reason", "CAPACITOR STOWED");
+        d.set("reason", "5E PLAYTEST UNITS DISABLED");
         return d;
     }
     ll::UnitType ut = static_cast<ll::UnitType>(ll::clampi(unitType, 0, static_cast<int>(ll::UnitType::Count) - 1));
@@ -805,6 +870,16 @@ LL_METHOD(get_vents)
     self->get_vents().to_variant().write_to(r_ret);
 LL_END
 
+LL_METHOD(get_biome_weather_pool)
+    int bid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
+    self->get_biome_weather_pool(bid).to_variant().write_to(r_ret);
+LL_END
+
+LL_METHOD(trigger_weather_event)
+    int slot = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], -1)) : -1;
+    self->trigger_weather_event(slot).to_variant().write_to(r_ret);
+LL_END
+
 LL_METHOD(pop_audio_events)
     self->pop_audio_events().to_variant().write_to(r_ret);
 LL_END
@@ -931,6 +1006,8 @@ void LLSimBridge::register_class() {
     bind_method("LLSimBridge", "get_biomes", cb_get_biomes, ARR, "", {});
     bind_method("LLSimBridge", "get_player_colors", cb_get_player_colors, ARR, "", {});
     bind_method("LLSimBridge", "get_vents", cb_get_vents, ARR, "", {});
+    bind_method("LLSimBridge", "get_biome_weather_pool", cb_get_biome_weather_pool, ARR, "", {{"biome_id", INT}});
+    bind_method("LLSimBridge", "trigger_weather_event", cb_trigger_weather_event, DICT, "", {{"slot_idx", INT}});
     bind_method("LLSimBridge", "pop_audio_events", cb_pop_audio_events, ARR, "", {});
 
     bind_method("LLSimBridge", "check_aim_block", cb_check_aim_block, DICT, "",

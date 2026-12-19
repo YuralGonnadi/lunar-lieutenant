@@ -37,7 +37,7 @@ static float periodicNoise(float u, float v, int period, uint32_t seed) {
     return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty);
 }
 
-void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::string& name, int mapArchetype) {
+void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::string& name, int mapArchetype, bool geothermalVents) {
     seed = newSeed;
     biomeId = clampi(biome, 0, 14);
     // Each of the 15 planets owns a fixed signature terrain archetype
@@ -71,7 +71,8 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     vents.clear();
     spawnPoints.clear();
 
-    // Multi-octave periodic relief tailored per planet & terrain archetype (higher contrast!)
+    // Multi-octave periodic relief tailored per planet & terrain archetype:
+    // broad playable basins/plateaus with intentional tactical ridges (cut choppy mid/high-freq bumps)
     for (int iz = 0; iz < GRID; ++iz) {
         float v = static_cast<float>(iz) / GRID;
         float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
@@ -83,136 +84,143 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
             float n3 = periodicNoise(u, v, 12, seed + 53) * 2.0f - 1.0f;
             float n4 = periodicNoise(u, v, 24, seed + 97) * 2.0f - 1.0f;
             float ridge = 1.0f - std::abs(periodicNoise(u, v, 4, seed + 131) * 2.0f - 1.0f);
-            float h = n1 * 2.65f + n2 * 1.38f + n3 * 0.52f + n4 * 0.16f + (ridge * ridge - 0.38f) * 2.65f - 0.12f;
+            float h = n1 * 1.65f + n2 * 0.62f + n3 * 0.18f + n4 * 0.05f + (ridge * ridge - 0.38f) * 1.35f - 0.10f;
 
             if (mapType == 1) {
-                // ARCHIPELAGO: deep basins with steep-shored high islands
+                // ARCHIPELAGO: broad flat islands rising cleanly from basins
                 float isl = periodicNoise(u, v, 4, seed + 211);
-                float islandLift = smoothstep(0.40f, 0.72f, isl) * 3.85f;
-                h = -1.70f + islandLift + n2 * 0.72f + n3 * 0.30f + n4 * 0.12f;
+                float islandLift = smoothstep(0.42f, 0.62f, isl) * 2.35f;
+                h = -1.58f + islandLift + n2 * 0.26f + n3 * 0.08f + n4 * 0.03f;
             } else if (mapType == 2) {
-                // CANYON: deep winding gorges slicing high fractured plateaus
+                // CANYON: broad playable plateaus sliced by clean winding gorges
                 float warp = n1 * 0.08f + n2 * 0.03f;
                 float c1 = std::abs(std::sin((u + warp) * TAU));
                 float c2 = std::abs(std::sin((v - warp * 0.8f) * PI));
                 float gorge = smoothstep(0.28f, 0.04f, std::min(c1, c2 + 0.18f));
-                h = 1.85f + n2 * 0.85f + n3 * 0.32f - gorge * 4.25f;
+                h = 1.15f + n2 * 0.38f + n3 * 0.12f - gorge * 2.75f;
             } else if (mapType == 3) {
-                // CALDERA: towering volcanic ring ridge enclosing a sunken lake basin
+                // CALDERA: clean volcanic ring ridge enclosing a broad sunken basin
                 float dx = wrapDelta(worldSize * 0.5f, wx, worldSize);
                 float dz = wrapDelta(worldSize * 0.5f, wz, worldSize);
                 float rNorm = std::sqrt(dx * dx + dz * dz) / (worldSize * 0.5f);
-                float ringPeak = std::exp(-((rNorm - 0.52f) * (rNorm - 0.52f)) / 0.018f) * 4.45f;
-                float innerPit = smoothstep(0.42f, 0.14f, rNorm) * -2.65f;
-                h = 0.20f + ringPeak + innerPit + n2 * 0.78f + n3 * 0.30f + n4 * 0.12f;
+                float ringPeak = std::exp(-((rNorm - 0.52f) * (rNorm - 0.52f)) / 0.018f) * 2.85f;
+                float innerPit = smoothstep(0.42f, 0.14f, rNorm) * -1.95f;
+                h = 0.12f + ringPeak + innerPit + n2 * 0.35f + n3 * 0.11f + n4 * 0.04f;
             } else if (mapType == 4) {
-                // MESAS: dramatic tall flat-topped stepped mesa terraces
-                float raw = n1 * 3.05f + n2 * 1.15f + n3 * 0.36f;
-                float mesa = std::round(raw * 0.92f) / 0.92f;
-                h = lerpf(raw, mesa, 0.80f) * 1.06f + n4 * 0.08f;
+                // MESAS: crisp flat-topped stepped mesa terraces
+                float raw = n1 * 1.85f + n2 * 0.52f + n3 * 0.14f;
+                float mesa = std::round(raw * 0.95f) / 0.95f;
+                h = lerpf(raw, mesa, 0.84f) + n4 * 0.03f;
             } else {
-                // BASINS: cratered mare basins contrasted with elevated ridge rimlands
-                float stepped = std::round(h * 1.15f) / 1.15f;
-                h = lerpf(h, stepped, 0.25f) * 0.96f;
+                // BASINS: broad mare plains contrasted with clean elevated rimlands
+                float stepped = std::round(h * 1.10f) / 1.10f;
+                h = lerpf(h, stepped, 0.28f) * 0.92f;
             }
-            // Authentic planetary geological sculpting per Solar-System body (0..14)
+            // Authentic planetary geological sculpting per Solar-System body (0..14), kept clean & buildable
             if (biomeId == 0) {
-                // 0: LUNA - Dark flat basalt mares vs steep silver highland ridges
-                if (h < -0.35f && h > WATER_LEVEL - 0.15f) {
-                    h = lerpf(h, -0.58f, 0.34f);
+                // 0: LUNA - Broad flat basalt mares vs clean silver highland ridges
+                if (h < 0.35f && h > WATER_LEVEL + 0.05f) {
+                    h = lerpf(h, -0.35f, 0.48f);
                 }
             } else if (biomeId == 1) {
-                // 1: MARS - Valles Marineris terraces, wind dunes & rilles
+                // 1: MARS - Valles Marineris terraces, gentle wind dunes & rilles
                 float strata = std::round(h * 1.25f) / 1.25f;
-                float dune = std::sin((u * 7.0f + v * 2.0f + n2 * 0.28f) * TAU) * 0.22f * smoothstep(1.2f, 0.15f, std::abs(h));
-                float rille = smoothstep(0.12f, 0.015f, std::abs(std::sin((u * 2.0f - v + n1 * 0.16f) * PI))) * -0.75f;
-                h = lerpf(h, strata, 0.45f) + dune + rille;
+                float dune = std::sin((u * 7.0f + v * 2.0f + n2 * 0.24f) * TAU) * 0.10f * smoothstep(1.2f, 0.15f, std::abs(h));
+                float rille = smoothstep(0.11f, 0.015f, std::abs(std::sin((u * 2.0f - v + n1 * 0.14f) * PI))) * -0.42f;
+                h = lerpf(h, strata, 0.52f) + dune + rille;
             } else if (biomeId == 2) {
-                // 2: EUROPA - Shattered ice plates + twin pressure-ridge lineae
-                float l1 = std::abs(std::sin((u * 2.0f + v * 1.0f + n1 * 0.08f) * PI));
-                float l2 = std::abs(std::sin((u * 1.0f - v * 2.0f + n2 * 0.06f) * PI));
+                // 2: EUROPA - Flat fractured ice sheets + subtle pressure-ridge lineae
+                float l1 = std::abs(std::sin((u * 2.0f + v * 1.0f + n1 * 0.07f) * PI));
+                float l2 = std::abs(std::sin((u * 1.0f - v * 2.0f + n2 * 0.05f) * PI));
                 auto doubleRidge = [](float dist) {
-                    float trough = smoothstep(0.055f, 0.0f, dist) * -0.52f;
-                    float twin = std::exp(-((dist - 0.075f) * (dist - 0.075f)) / 0.0014f) * 0.65f;
+                    float trough = smoothstep(0.055f, 0.0f, dist) * -0.18f;
+                    float twin = std::exp(-((dist - 0.075f) * (dist - 0.075f)) / 0.0014f) * 0.22f;
                     return trough + twin;
                 };
-                h += doubleRidge(l1) + doubleRidge(l2) * 0.85f;
+                h += doubleRidge(l1) + doubleRidge(l2) * 0.80f;
             } else if (biomeId == 3) {
-                // 3: TITAN - Sweeping hydrocarbon dune belts & flat flooded basins
-                float duneWave = std::sin((u * 6.0f - v * 2.0f + n1 * 0.32f) * TAU) * 0.38f;
-                h = h * 0.92f + duneWave * smoothstep(-1.4f, 0.5f, h);
+                // 3: TITAN - Gentle hydrocarbon dune belts & flat flooded basins
+                float duneWave = std::sin((u * 6.0f - v * 2.0f + n1 * 0.28f) * TAU) * 0.18f;
+                h = h * 0.90f + duneWave * smoothstep(-1.4f, 0.5f, h);
             } else if (biomeId == 4) {
-                // 4: TRITON - Dimpled cantaloupe ridges + frost rim plateaus
-                float cellX = std::abs(std::sin((u * 5.0f + n2 * 0.22f) * TAU));
-                float cellZ = std::abs(std::sin((v * 5.0f + n3 * 0.18f) * TAU));
-                float cantaloupe = (cellX * cellZ - 0.34f) * 0.92f;
+                // 4: TRITON - Subtle cantaloupe ridges + frost rim plateaus
+                float cellX = std::abs(std::sin((u * 5.0f + n2 * 0.20f) * TAU));
+                float cellZ = std::abs(std::sin((v * 5.0f + n3 * 0.15f) * TAU));
+                float cantaloupe = (cellX * cellZ - 0.34f) * 0.46f;
                 h += cantaloupe;
             } else if (biomeId == 5) {
-                // 5: MIRANDA - Massive chevron fault-scarps & grooved coronae steps
+                // 5: MIRANDA - Clean chevron fault-scarps & broad coronae terraces
                 float triV = std::abs(std::fmod(v * 2.0f + 0.5f, 2.0f) - 1.0f);
                 float chev = std::sin((u * 2.0f + triV * 1.5f) * TAU);
-                float scarp = std::round(chev * 2.0f) / 2.0f * 0.95f;
-                h = h * 0.90f + scarp;
+                float scarp = std::round(chev * 2.0f) / 2.0f * 0.52f;
+                h = h * 0.88f + scarp;
             } else if (biomeId == 6) {
-                // 6: IO - High jagged volcanic sulfur shield walls & central lava vents
-                float shield = (ridge * ridge) * 1.65f;
+                // 6: IO - Volcanic sulfur shield walls & broad lava flats
+                float shield = (ridge * ridge) * 0.95f;
                 h += shield;
             } else if (biomeId == 7) {
-                // 7: ENCELADUS - Deep parallel tiger-stripe geyser canyons with raised banks
-                float stripe = std::sin((u * 3.0f + v * 3.0f + n1 * 0.15f) * PI);
-                float trench = smoothstep(0.18f, 0.02f, std::abs(stripe)) * -1.45f;
-                float bank = std::exp(-((std::abs(stripe) - 0.24f) * (std::abs(stripe) - 0.24f)) / 0.010f) * 1.15f;
-                h = h * 0.85f + trench + bank;
+                // 7: ENCELADUS - Parallel tiger-stripe geyser canyons with raised banks
+                float stripe = std::sin((u * 3.0f + v * 3.0f + n1 * 0.13f) * PI);
+                float trench = smoothstep(0.16f, 0.02f, std::abs(stripe)) * -0.82f;
+                float bank = std::exp(-((std::abs(stripe) - 0.24f) * (std::abs(stripe) - 0.24f)) / 0.010f) * 0.62f;
+                h = h * 0.86f + trench + bank;
             } else if (biomeId == 8) {
-                // 8: MERCURY - Steep compressional lobate thrust-fault cliffs
-                float thrust = std::fmod(u * 3.0f + n1 * 0.25f + 2.0f, 1.0f);
-                float scarpCliff = smoothstep(0.12f, 0.02f, thrust) * -0.95f + smoothstep(0.12f, 0.35f, thrust) * 0.85f;
+                // 8: MERCURY - Compressional lobate thrust-fault scarps
+                float thrust = std::fmod(u * 3.0f + n1 * 0.22f + 2.0f, 1.0f);
+                float scarpCliff = smoothstep(0.12f, 0.02f, thrust) * -0.52f + smoothstep(0.12f, 0.35f, thrust) * 0.46f;
                 h += scarpCliff;
             } else if (biomeId == 9) {
                 // 9: VENUS - Folded Maxwell Montes highland belts & broad lava plains
-                float fold = std::pow(std::abs(std::sin((u * 2.0f - v * 3.0f + n1 * 0.20f) * PI)), 1.6f) * 1.55f;
-                h += fold - 0.35f;
+                float fold = std::pow(std::abs(std::sin((u * 2.0f - v * 3.0f + n1 * 0.18f) * PI)), 1.6f) * 0.88f;
+                h += fold - 0.22f;
             } else if (biomeId == 10) {
                 // 10: CALLISTO - Multi-ringed Valhalla concentric shock-wave ridges
                 float cdx = wrapDelta(worldSize * 0.5f, wx, worldSize);
                 float cdz = wrapDelta(worldSize * 0.5f, wz, worldSize);
                 float cr = std::sqrt(cdx * cdx + cdz * cdz) / (worldSize * 0.5f);
-                float rings = std::sin(cr * 9.0f * TAU) * 0.58f * smoothstep(1.25f, 0.15f, cr);
+                float rings = std::sin(cr * 8.0f * TAU) * 0.28f * smoothstep(1.25f, 0.15f, cr);
                 h += rings;
             } else if (biomeId == 11) {
-                // 11: PHOBOS - Steep parallel Stickney fracture grooves & twin hogback ridges
-                float groove = std::sin((u * 4.0f + v * 1.0f + n2 * 0.10f) * TAU);
-                h += groove * 0.92f;
+                // 11: PHOBOS - Parallel Stickney fracture grooves & hogback ridges
+                float groove = std::sin((u * 4.0f + v * 1.0f + n2 * 0.09f) * TAU);
+                h += groove * 0.48f;
             } else if (biomeId == 12) {
-                // 12: PLUTO - Sharp alpine tholin spires flanking flat nitrogen glacier basins
-                if (h < -0.15f) h = lerpf(h, -0.75f, 0.55f);
-                else h = h * 1.25f + (ridge * 0.75f);
+                // 12: PLUTO - Alpine tholin spires flanking flat nitrogen glacier basins
+                if (h < 0.05f) h = lerpf(h, -0.55f, 0.62f);
+                else h = h * 1.05f + (ridge * 0.42f);
             } else if (biomeId == 13) {
-                // 13: CERES - Flat carbonate lowlands punctured by steep bright cryo-volcanic domes
+                // 13: CERES - Flat carbonate lowlands punctured by bright cryo-volcanic domes
                 float domeNoise = periodicNoise(u, v, 5, seed + 401);
-                float dome = smoothstep(0.64f, 0.88f, domeNoise) * 2.40f;
-                h = h * 0.72f + dome;
+                float dome = smoothstep(0.66f, 0.88f, domeNoise) * 1.45f;
+                h = h * 0.70f + dome;
             } else if (biomeId == 14) {
                 // 14: OBERON - Dark ancient highland islets sliced by sharp tectonic chasms
-                float chasm = smoothstep(0.14f, 0.02f, std::abs(std::sin((u * 2.0f - v * 2.0f + n1 * 0.12f) * PI))) * -1.35f;
-                h += chasm + ridge * 0.95f;
+                float chasm = smoothstep(0.13f, 0.02f, std::abs(std::sin((u * 2.0f - v * 2.0f + n1 * 0.10f) * PI))) * -0.78f;
+                h += chasm + ridge * 0.52f;
             }
+
+            // Smoothstep playable basin/plateau compression: settle low-to-mid plains into
+            // crisp buildable flatlands while keeping submerged basins and high tactical crests bold
+            float plainMask = smoothstep(WATER_LEVEL - 0.10f, WATER_LEVEL + 0.35f, h) *
+                              smoothstep(2.15f, 0.90f, h);
+            h = lerpf(h, 0.05f, plainMask * 0.48f);
+
             heights[iz * GRID + ix] = h;
         }
     }
 
     // Stamp macro natural craters & water-bearing impact basins across the wrapped surface
     float mapScale = clampf(worldSize / 96.0f, 0.72f, 2.0f);
-    int numCraters = (biomeId == 0) ? 22 : ((biomeId == 2) ? 10 : 16);
+    int numCraters = (biomeId == 0) ? 16 : ((biomeId == 2) ? 8 : 12);
     for (int c = 0; c < numCraters; ++c) {
         float cx = rng.range(0.0f, worldSize);
         float cz = rng.range(0.0f, worldSize);
-        bool extraLuna = (biomeId == 0 && c >= 16);
+        bool extraLuna = (biomeId == 0 && c >= 12);
         float rad = (c < 4) ? rng.range(8.5f, 13.0f) * mapScale
-                            : (extraLuna ? rng.range(4.2f, 7.8f) * mapScale : rng.range(3.2f, 7.2f) * mapScale);
-        float depth = (c < 4) ? rng.range(2.0f, 2.95f)
-                              : (extraLuna ? rng.range(0.90f, 1.55f) : rng.range(0.65f, 1.55f));
-        float rimMul = extraLuna ? 0.44f : 0.34f;
+                            : (extraLuna ? rng.range(4.2f, 7.6f) * mapScale : rng.range(3.2f, 7.0f) * mapScale);
+        float depth = (c < 4) ? rng.range(1.45f, 2.15f)
+                              : (extraLuna ? rng.range(0.55f, 1.00f) : rng.range(0.45f, 1.00f));
+        float rimMul = extraLuna ? 0.30f : 0.24f;
         for (int iz = 0; iz < GRID; ++iz) {
             float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
             float dz = wrapDelta(cz, wz, worldSize);
@@ -222,34 +230,34 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                 float dx = wrapDelta(cx, wx, worldSize);
                 float d = std::sqrt(dx * dx + dz * dz) / rad;
                 if (d < 1.38f) {
-                    float bowl = (d < 1.0f) ? -depth * (1.0f - d * d) : 0.0f;
-                    float rim = depth * rimMul * std::exp(-((d - 1.0f) * (d - 1.0f)) / 0.032f);
+                    float bowl = (d < 1.0f) ? -depth * smoothstep(1.0f, 0.25f, d) : 0.0f;
+                    float rim = depth * rimMul * std::exp(-((d - 1.0f) * (d - 1.0f)) / 0.038f);
                     heights[iz * GRID + ix] += bowl + rim;
                 }
             }
         }
     }
 
-    // Stamp towering steep-walled mountains AND elongated multi-tiered buildable ridge chains
+    // Stamp intentional tactical ridge chains & distinct plateau mesas (broad flats between them)
     XorShift64 mtnRng(seed ^ 0x4D544E53ULL);
-    int numRidges = (worldSize < 120.0f) ? 3 : ((worldSize > 160.0f) ? 5 : 4);
+    int numRidges = (worldSize < 120.0f) ? 2 : 3;
     for (int r = 0; r < numRidges; ++r) {
         float sx = mtnRng.range(0.0f, worldSize);
         float sz = mtnRng.range(0.0f, worldSize);
         float baseAng = mtnRng.range(0.0f, TAU);
-        float ridgeLen = mtnRng.range(24.0f, 38.0f) * mapScale;
+        float ridgeLen = mtnRng.range(18.0f, 28.0f) * mapScale;
         float ex = wrapCoord(sx + std::cos(baseAng) * ridgeLen, worldSize);
         float ez = wrapCoord(sz + std::sin(baseAng) * ridgeLen, worldSize);
         // Orthogonal midpoint bend so ridges curve naturally
-        float midOff = mtnRng.range(-7.5f, 7.5f) * mapScale;
+        float midOff = mtnRng.range(-5.5f, 5.5f) * mapScale;
         float mx0 = wrapCoord(lerpf(sx, ex, 0.5f) - std::sin(baseAng) * midOff, worldSize);
         float mz0 = wrapCoord(lerpf(sz, ez, 0.5f) + std::cos(baseAng) * midOff, worldSize);
 
-        float crestW = mtnRng.range(2.6f, 4.0f) * mapScale;
-        float benchW = crestW + mtnRng.range(2.6f, 3.8f) * mapScale;
-        float skirtW = benchW + mtnRng.range(2.4f, 3.8f) * mapScale;
-        float crestH = mtnRng.range(5.0f, 8.2f);
-        float benchH = crestH * mtnRng.range(0.46f, 0.60f);
+        float crestW = mtnRng.range(2.2f, 3.4f) * mapScale;
+        float benchW = crestW + mtnRng.range(2.2f, 3.2f) * mapScale;
+        float skirtW = benchW + mtnRng.range(2.6f, 4.0f) * mapScale;
+        float crestH = mtnRng.range(3.2f, 5.0f);
+        float benchH = crestH * mtnRng.range(0.48f, 0.58f);
 
         auto distToSegToroidal = [&](float px, float pz, float ax, float az, float bx, float bz) -> float {
             float abx = wrapDelta(ax, bx, worldSize);
@@ -276,8 +284,8 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                     float targetH = curH;
                     if (d <= crestW) {
                         targetH = crestH;
-                    } else if (d <= crestW + 1.8f * mapScale) {
-                        float t = smoothstep(crestW + 1.8f * mapScale, crestW, d);
+                    } else if (d <= crestW + 2.0f * mapScale) {
+                        float t = smoothstep(crestW + 2.0f * mapScale, crestW, d);
                         targetH = lerpf(benchH, crestH, t);
                     } else if (d <= benchW) {
                         targetH = benchH;
@@ -291,14 +299,14 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         }
     }
 
-    int numMountains = (worldSize < 120.0f) ? 6 : 9;
+    int numMountains = (worldSize < 120.0f) ? 3 : 4;
     for (int m = 0; m < numMountains; ++m) {
         float mx = mtnRng.range(0.0f, worldSize);
         float mz = mtnRng.range(0.0f, worldSize);
-        float flatR = mtnRng.range(3.6f, 6.2f) * mapScale;
-        float shelfR = flatR + mtnRng.range(2.2f, 3.6f) * mapScale;
-        float skirtR = shelfR + mtnRng.range(2.4f, 3.8f) * mapScale;
-        float topH = clampf(heightAt(mx, mz), -0.2f, 1.8f) + mtnRng.range(3.6f, 6.4f);
+        float flatR = mtnRng.range(3.6f, 5.8f) * mapScale;
+        float shelfR = flatR + mtnRng.range(2.2f, 3.4f) * mapScale;
+        float skirtR = shelfR + mtnRng.range(2.8f, 4.2f) * mapScale;
+        float topH = clampf(heightAt(mx, mz), -0.2f, 1.2f) + mtnRng.range(2.4f, 3.9f);
         float shelfH = topH * 0.54f;
         for (int iz = 0; iz < GRID; ++iz) {
             float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
@@ -313,8 +321,8 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                     float targetH = curH;
                     if (d <= flatR) {
                         targetH = topH;
-                    } else if (d <= flatR + 1.6f * mapScale) {
-                        float t = smoothstep(flatR + 1.6f * mapScale, flatR, d);
+                    } else if (d <= flatR + 1.8f * mapScale) {
+                        float t = smoothstep(flatR + 1.8f * mapScale, flatR, d);
                         targetH = lerpf(shelfH, topH, t);
                     } else if (d <= shelfR) {
                         targetH = shelfH;
@@ -384,42 +392,83 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
             if (wrapDist2D(cand, v.pos, worldSize) < minVentDist) { ok = false; break; }
         }
         if (ok) {
-            // Dry rim collar safely above WATER_LEVEL + 0.55f, dipping -0.95f below the rim into a broad Energy Pool basin.
-            float rimH = clampf(heightAt(cand.x, cand.y), WATER_LEVEL + 0.62f, 1.10f);
-            float basinFloorH = rimH - 0.95f;
-            float poolSurfH = rimH - 0.18f;
-            float outerR = 6.5f;
-            float collarOuterR = 5.0f;
-            float basinR = 3.2f;
-            float flatFloorR = 2.2f;
-            for (int iz = 0; iz < GRID; ++iz) {
-                float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
-                float dz = wrapDelta(cand.y, wz, worldSize);
-                if (std::abs(dz) > outerR) continue;
-                for (int ix = 0; ix < GRID; ++ix) {
-                    float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-                    float dx = wrapDelta(cand.x, wx, worldSize);
-                    float d = std::sqrt(dx * dx + dz * dz);
-                    if (d < outerR) {
-                        int idx = iz * GRID + ix;
-                        float tOuter = smoothstep(outerR, collarOuterR, d);
-                        float targetH = rimH;
-                        if (d < flatFloorR) {
-                            targetH = basinFloorH;
-                        } else if (d < basinR) {
-                            float wallT = smoothstep(flatFloorR, basinR, d);
-                            targetH = lerpf(basinFloorH, rimH, wallT);
-                        }
-                        heights[idx] = lerpf(heights[idx], targetH, tOuter);
-                        if (d < basinR + 0.6f) {
-                            inPoolMask[idx] = 1;
-                            waterDepth[idx] = 0.0f;
-                            poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
+            if (geothermalVents) {
+                // Offworld Trading Company–style raised volcanic fumarole mound with sunken rocky vent crater (no liquid pool)
+                float baseH = clampf(heightAt(cand.x, cand.y), WATER_LEVEL + 0.65f, 1.35f);
+                float rimH = baseH + 0.62f;
+                float throatH = baseH + 0.08f;
+                float outerR = 5.4f;
+                float rimR = 2.15f;
+                float throatR = 1.15f;
+                for (int iz = 0; iz < GRID; ++iz) {
+                    float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+                    float dz = wrapDelta(cand.y, wz, worldSize);
+                    if (std::abs(dz) > outerR) continue;
+                    for (int ix = 0; ix < GRID; ++ix) {
+                        float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+                        float dx = wrapDelta(cand.x, wx, worldSize);
+                        float d = std::sqrt(dx * dx + dz * dz);
+                        if (d < outerR) {
+                            int idx = iz * GRID + ix;
+                            float tBlend = smoothstep(outerR, rimR + 0.8f, d);
+                            float targetH = baseH;
+                            if (d < throatR) {
+                                targetH = throatH;
+                            } else if (d < rimR) {
+                                float wT = smoothstep(throatR, rimR, d);
+                                targetH = lerpf(throatH, rimH, wT);
+                            } else {
+                                float sT = smoothstep(outerR, rimR, d);
+                                targetH = lerpf(baseH, rimH, sT * sT);
+                            }
+                            heights[idx] = lerpf(heights[idx], targetH, tBlend);
+                            if (d < rimR + 0.9f) {
+                                inPoolMask[idx] = 1;
+                                waterDepth[idx] = 0.0f;
+                                poolDepth[idx] = 0.0f;
+                            }
                         }
                     }
                 }
+                vents.push_back({cand, 3.0f, 1.0f});
+            } else {
+                // Dry rim collar safely above WATER_LEVEL + 0.55f, dipping -0.95f below the rim into a broad Energy Pool basin.
+                float rimH = clampf(heightAt(cand.x, cand.y), WATER_LEVEL + 0.62f, 1.10f);
+                float basinFloorH = rimH - 0.95f;
+                float poolSurfH = rimH - 0.18f;
+                float outerR = 6.5f;
+                float collarOuterR = 5.0f;
+                float basinR = 3.2f;
+                float flatFloorR = 2.2f;
+                for (int iz = 0; iz < GRID; ++iz) {
+                    float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+                    float dz = wrapDelta(cand.y, wz, worldSize);
+                    if (std::abs(dz) > outerR) continue;
+                    for (int ix = 0; ix < GRID; ++ix) {
+                        float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+                        float dx = wrapDelta(cand.x, wx, worldSize);
+                        float d = std::sqrt(dx * dx + dz * dz);
+                        if (d < outerR) {
+                            int idx = iz * GRID + ix;
+                            float tOuter = smoothstep(outerR, collarOuterR, d);
+                            float targetH = rimH;
+                            if (d < flatFloorR) {
+                                targetH = basinFloorH;
+                            } else if (d < basinR) {
+                                float wallT = smoothstep(flatFloorR, basinR, d);
+                                targetH = lerpf(basinFloorH, rimH, wallT);
+                            }
+                            heights[idx] = lerpf(heights[idx], targetH, tOuter);
+                            if (d < basinR + 0.6f) {
+                                inPoolMask[idx] = 1;
+                                waterDepth[idx] = 0.0f;
+                                poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
+                            }
+                        }
+                    }
+                }
+                vents.push_back({cand, 3.0f, 1.0f});
             }
-            vents.push_back({cand, 3.0f, 1.0f});
         }
     }
 

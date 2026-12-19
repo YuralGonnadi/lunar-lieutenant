@@ -125,12 +125,12 @@ corner_radius_bottom_right = 6
 corner_radius_bottom_left = 6
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_launch"]
-bg_color = Color(0.10, 0.34, 0.22, 0.96)
+bg_color = Color(0.10, 0.18, 0.32, 0.96)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.36, 0.98, 0.58, 0.95)
+border_color = Color(0.36, 0.74, 0.98, 0.95)
 corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
@@ -267,6 +267,19 @@ theme_override_colors/font_color = Color(1.0, 0.84, 0.30, 1.0)
 theme_override_font_sizes/font_size = 13
 text = "TREATY: 3 GEN"
 
+[node name="WeatherBadge" type="PanelContainer" parent="RootControl/TopBarPanel/TopBarHBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_treaty")
+
+[node name="WeatherBadgeLabel" type="Label" parent="RootControl/TopBarPanel/TopBarHBox/WeatherBadge"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.80, 0.24, 1.0)
+theme_override_font_sizes/font_size = 12
+text = "SOLAR FLARE"
+
 [node name="TurnOrderHBox" type="HBoxContainer" parent="RootControl/TopBarPanel/TopBarHBox"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -302,40 +315,45 @@ text = "HIGH 4K"
 [node name="RightConsolePanel" type="PanelContainer" parent="RootControl"]
 unique_name_in_owner = true
 layout_mode = 1
-anchors_preset = 11
+anchors_preset = 6
 anchor_left = 1.0
+anchor_top = 0.5
 anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -350.0
-offset_top = 16.0
+anchor_bottom = 0.5
+offset_left = -352.0
+offset_top = -402.0
 offset_right = -18.0
-offset_bottom = -16.0
+offset_bottom = 402.0
 grow_horizontal = 0
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_console")
 
 [node name="ConsoleVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 7
 
 [node name="HeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="WindCompass" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(40, 40)
+custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
+size_flags_vertical = 4
 
 [node name="WindZoomVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 4
 theme_override_constants/separation = 2
 
 [node name="WindLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow/WindZoomVBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.82, 0.90, 0.98, 1.0)
+theme_override_colors/font_color = Color(0.84, 0.92, 1.0, 1.0)
 theme_override_font_sizes/font_size = 13
 text = "WIND 0.0"
 
@@ -367,16 +385,24 @@ text = "+"
 
 [node name="EndTurnBtn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/HeaderRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(114, 44)
+custom_minimum_size = Vector2(110, 44)
 layout_mode = 2
+size_flags_vertical = 4
 theme_override_colors/font_color = Color(1.0, 0.95, 0.85, 1.0)
 theme_override_font_sizes/font_size = 13
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_amber")
 text = "END ROUND"
 
+[node name="RailDiv1" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
+
 [node name="SectorRadar" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 150)
+custom_minimum_size = Vector2(0, 168)
 layout_mode = 2
 script = ExtResource("2_radar")
 
@@ -397,6 +423,13 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
 text = "HOME"
+
+[node name="RailDiv2" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
 
 [node name="HubSwitcherRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
 layout_mode = 2
@@ -430,7 +463,7 @@ text = "CORE HUB (1/1)"
 [node name="HubHpLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/HubSwitcherRow/HubInfoPanel/HubInfoHBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.36, 0.96, 0.60, 1.0)
+theme_override_colors/font_color = Color(0.84, 0.92, 1.0, 1.0)
 theme_override_font_sizes/font_size = 12
 text = "HP 5/5"
 
@@ -443,11 +476,13 @@ theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
 text = ">"
 
 [node name="PreviewTeleRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
 theme_override_constants/separation = 6
 
 [node name="PreviewFrame" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow"]
-custom_minimum_size = Vector2(88, 72)
+unique_name_in_owner = true
+custom_minimum_size = Vector2(84, 72)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_preview_box")
 
@@ -460,6 +495,9 @@ cam_distance = 4.6
 cam_height = 2.2
 
 [node name="TeleBox" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow"]
+unique_name_in_owner = true
+clip_contents = true
+custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_styles/panel = SubResource("StyleBoxFlat_subbox")
@@ -483,13 +521,22 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.66, 0.86, 0.98, 0.96)
 theme_override_font_sizes/font_size = 11
 text = "RANGE 26u"
+clip_text = true
 
 [node name="HubRoleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/PreviewTeleRow/TeleBox/TeleVBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.38, 0.94, 0.66, 0.95)
+theme_override_colors/font_color = Color(0.76, 0.88, 1.0, 0.95)
 theme_override_font_sizes/font_size = 10
 text = "BUILD & WEAPONS HUB"
+clip_text = true
+
+[node name="RailDiv3" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
 
 [node name="EnergyHeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
 layout_mode = 2
@@ -505,7 +552,7 @@ text = "ENERGY POOL: 11 E"
 [node name="IncomeLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyHeaderRow"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.35, 0.96, 0.64, 1.0)
+theme_override_colors/font_color = Color(0.76, 0.88, 1.0, 1.0)
 theme_override_font_sizes/font_size = 12
 text = "+7E/GEN"
 
@@ -525,7 +572,7 @@ offset_left = 2.0
 offset_top = 2.0
 offset_right = -2.0
 offset_bottom = -2.0
-color = Color(0.22, 0.92, 0.60, 0.98)
+color = Color(0.36, 0.80, 1.0, 0.98)
 
 [node name="EnergyTicks" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/EnergyBarBg"]
 unique_name_in_owner = true
@@ -537,99 +584,58 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
+[node name="RailDiv4" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
+
 [node name="SelectModeBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 0
 theme_override_constants/separation = 7
 
-[node name="TierTabsRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Tier1Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 13
-text = "1E TIER"
-
-[node name="Tier3Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 13
-text = "3E TIER"
-
-[node name="Tier7Btn" type="Button" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/TierTabsRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 13
-text = "7E TIER"
-
-[node name="PayloadGrid" type="GridContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
+[node name="TierTabsGrid" type="GridContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_vertical = 3
+theme_override_constants/h_separation = 5
+theme_override_constants/v_separation = 4
+columns = 3
+
+[node name="PayloadScroll" type="ScrollContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(304, 298)
+layout_mode = 2
+size_flags_vertical = 0
+horizontal_scroll_mode = 0
+
+[node name="PayloadGrid" type="GridContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/PayloadScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
 theme_override_constants/h_separation = 6
 theme_override_constants/v_separation = 6
 columns = 3
 
-[node name="SpecPanel" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox"]
-layout_mode = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_subbox")
-
-[node name="SpecVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel"]
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="SpecTitleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(1.0, 0.84, 0.32, 1.0)
-theme_override_font_sizes/font_size = 13
-text = "Artillery Bomb  [1E / DMG 3]"
-
-[node name="SpecDescLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 48)
-layout_mode = 2
-theme_override_colors/font_color = Color(0.84, 0.91, 0.98, 0.95)
-theme_override_font_sizes/font_size = 12
-text = "Standard 1E explosive payload. Deals 3 damage and carves a deep crater."
-autowrap_mode = 3
-
-[node name="SpecDivider" type="ColorRect" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
-custom_minimum_size = Vector2(0, 1)
-layout_mode = 2
-color = Color(0.26, 0.52, 0.76, 0.48)
-
-[node name="PrepHintLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/SelectModeBox/SpecPanel/SpecVBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.38, 0.94, 0.68, 0.96)
-theme_override_font_sizes/font_size = 11
-text = "CLICK A PAYLOAD TO ENTER LAUNCH MODE"
-horizontal_alignment = 1
-
 [node name="LaunchModeBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox"]
 unique_name_in_owner = true
 visible = false
+custom_minimum_size = Vector2(0, 339)
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 0
 theme_override_constants/separation = 8
 
 [node name="ArmedPanel" type="PanelContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_armed_box")
 
 [node name="ArmedVBox" type="VBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 2
 
 [node name="ArmedTitleLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel/ArmedVBox"]
 unique_name_in_owner = true
@@ -637,15 +643,7 @@ layout_mode = 2
 theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1.0)
 theme_override_font_sizes/font_size = 14
 text = "Artillery Bomb  [1E / DMG 3]"
-
-[node name="ArmedDescLabel" type="Label" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/ArmedPanel/ArmedVBox"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-theme_override_colors/font_color = Color(0.84, 0.91, 0.98, 0.95)
-theme_override_font_sizes/font_size = 12
-text = "Standard 1E explosive payload. Deals 3 damage and carves a deep crater."
-autowrap_mode = 3
+clip_text = true
 
 [node name="AimHeaderRow" type="HBoxContainer" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
 layout_mode = 2
@@ -722,6 +720,7 @@ theme_override_font_sizes/font_size = 14
 text = "0%"
 
 [node name="PowerBarBg" type="Panel" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox"]
+unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_energy_bg")
@@ -736,7 +735,7 @@ offset_left = 3.0
 offset_top = 3.0
 offset_right = -3.0
 offset_bottom = -3.0
-color = Color(0.22, 0.92, 0.56, 0.98)
+color = Color(0.36, 0.80, 1.0, 0.98)
 
 [node name="PowerTicks" type="Control" parent="RootControl/RightConsolePanel/ConsoleVBox/LaunchModeBox/PowerBarBg"]
 unique_name_in_owner = true
@@ -801,6 +800,45 @@ theme_override_font_sizes/font_size = 15
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cancel")
 text = "CANCEL LAUNCH [ESC]"
 
+[node name="WeatherBanner" type="PanelContainer" parent="RootControl"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -450.0
+offset_top = 84.0
+offset_right = 90.0
+offset_bottom = 152.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bar")
+
+[node name="WeatherBannerVBox" type="VBoxContainer" parent="RootControl/WeatherBanner"]
+layout_mode = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 2
+
+[node name="WeatherBannerTitle" type="Label" parent="RootControl/WeatherBanner/WeatherBannerVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1.0, 0.82, 0.24, 1.0)
+theme_override_font_sizes/font_size = 20
+text = "CATACLYSM // SOLAR FLARE"
+horizontal_alignment = 1
+
+[node name="WeatherBannerSub" type="Label" parent="RootControl/WeatherBanner/WeatherBannerVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.90, 0.95, 1.0, 0.96)
+theme_override_font_sizes/font_size = 12
+text = "+2E SURGE  -  OUTER STRUCTURE STRESS"
+horizontal_alignment = 1
+
 [node name="ToastPanel" type="PanelContainer" parent="RootControl"]
 unique_name_in_owner = true
 visible = false
@@ -833,17 +871,17 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -210.0
-offset_top = -160.0
-offset_right = 210.0
-offset_bottom = 160.0
+offset_left = -250.0
+offset_top = -268.0
+offset_right = 250.0
+offset_bottom = 268.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_modal")
 
 [node name="PauseVBox" type="VBoxContainer" parent="RootControl/PauseOverlay"]
 layout_mode = 2
-theme_override_constants/separation = 14
+theme_override_constants/separation = 11
 alignment = 1
 
 [node name="PauseTitle" type="Label" parent="RootControl/PauseOverlay/PauseVBox"]
@@ -854,25 +892,41 @@ horizontal_alignment = 1
 
 [node name="ResumeBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 54)
+custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 17
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_launch")
 text = "RESUME OPERATION"
 
+[node name="PauseHudLayoutBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "HUD LAYOUT: CENTERED DOCK"
+
+[node name="PauseVoiceModeBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "ANNOUNCER AUDIO: COMMS VOICES"
+
 [node name="PauseRematchBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 54)
+custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 17
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
 text = "RESTART MATCH"
 
 [node name="PauseMenuBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 54)
+custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 17
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_cancel")
 text = "ABORT TO BRIDGE"
 

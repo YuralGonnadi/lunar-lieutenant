@@ -36,35 +36,36 @@ func _init() -> void:
 	built += _save_scene("Tower", _build_tower())
 
 	# 4. Soft OmniLight3D core glow buildings
-	built += _save_scene("Collector", _build_omni_unit("Collector", "collector", "collector", Vector3(0, 0.85, 0), 5.5, 1.6))
+	built += _save_scene("Collector", _build_collector())
+	built += _save_scene("CollectorGeothermal", _build_collector_geothermal())
 	built += _save_scene("Shield", _build_shield())
 	built += _save_scene("Capacitor", _build_omni_unit("Capacitor", "capacitor", "capacitor", Vector3(0, 0.72, 0), 5.0, 1.6))
 	built += _save_scene("DroneBay", _build_omni_unit("DroneBay", "drone_bay", "drone_bay", Vector3(0, 0.56, 0), 4.5, 1.4))
 
-	# 5. Compact rim OmniLight3D work-glow structures
-	built += _save_scene("Offense", _build_omni_unit("Offense", "cannon", "offense", Vector3(0, 0.85, 0.15), 4.2, 1.2))
-	built += _save_scene("Mortar", _build_omni_unit("Mortar", "mortar_hub", "mortar", Vector3(0, 0.90, 0.0), 4.2, 1.2))
-	built += _save_scene("AntiAir", _build_omni_unit("AntiAir", "flak", "antiair", Vector3(0, 0.78, 0.0), 3.6, 1.1))
+	# 5. Compact rim OmniLight3D work-glow structures (with articulated slewing turrets)
+	built += _save_scene("Offense", _build_turret_unit("Offense", "cannon", "cannon_turret", "offense", Vector3(0, 0.48, 0), Vector3(0, 0.85, 0.15), 4.2, 1.2))
+	built += _save_scene("Mortar", _build_turret_unit("Mortar", "mortar_hub", "mortar_hub_turret", "mortar", Vector3(0, 0.54, 0), Vector3(0, 0.90, 0.0), 4.2, 1.2))
+	built += _save_scene("AntiAir", _build_turret_unit("AntiAir", "flak", "flak_turret", "antiair", Vector3(0, 0.36, 0), Vector3(0, 0.78, 0.0), 3.6, 1.1))
 	built += _save_scene("Bridge", _build_omni_unit("Bridge", "bridge", "bridge", Vector3(0, 0.34, 0.0), 3.4, 0.85))
 
-	# 6. Tesla Pylon (flickering electric OmniLight3D at top discharge crown)
-	built += _save_scene("Pylon", _build_omni_unit("Pylon", "pylon", "pylon", Vector3(0, 1.50, 0.0), 6.0, 2.4))
+	# 6. Tesla Pylon (flickering electric OmniLight3D + rotating upper capacitor crown)
+	built += _save_scene("Pylon", _build_pylon())
 
 	# 7. Remaining structures, deployables & key projectiles
 	built += _save_scene("Balloon", _build_omni_unit("Balloon", "scout", "generic", Vector3(0, -0.52, 0.02), 5.0, 1.3))
 	built += _save_scene("Crawler", _build_omni_unit("Crawler", "crawler", "generic", Vector3(0, 0.54, 0.54), 3.2, 0.9))
-	built += _save_scene("Spike", _build_omni_unit("Spike", "spike", "generic", Vector3(0, 0.68, 0.0), 3.2, 0.9))
+	built += _save_scene("Spike", _build_omni_unit("Spike", "spike", "projectile", Vector3(0, 0.0, 0.0), 6.5, 2.2))
 	built += _save_scene("Mine", _build_omni_unit("Mine", "mine", "generic", Vector3(0, 0.32, 0.0), 2.4, 0.7))
 
 	built += _save_scene("Bomb", _build_simple_unit("Bomb", "shell", "projectile"))
 	built += _save_scene("Cluster", _build_simple_unit("Cluster", "cluster", "projectile"))
-	built += _save_scene("Repair", _build_omni_unit("Repair", "repair", "projectile", Vector3(0, 0.05, 0), 2.6, 0.9))
+	built += _save_scene("Repair", _build_repair())
 	built += _save_scene("Reclaim", _build_omni_unit("Reclaim", "reclaim", "projectile", Vector3(0, 0.18, 0), 2.6, 0.9))
 	built += _save_scene("Emp", _build_omni_unit("Emp", "emp", "projectile", Vector3(0, 0.0, 0), 3.8, 1.4))
 	built += _save_scene("Missile", _build_omni_unit("Missile", "missile", "projectile", Vector3(0, -0.40, 0), 3.5, 1.3))
 	built += _save_scene("Virus", _build_omni_unit("Virus", "virus", "projectile", Vector3(0, 0.0, 0), 3.2, 1.2))
 	built += _save_scene("Flare", _build_omni_unit("Flare", "flare", "projectile", Vector3(0, 0.0, 0), 7.0, 2.5))
-	built += _save_scene("Thumper", _build_simple_unit("Thumper", "thumper", "projectile"))
+	built += _save_scene("Thumper", _build_thumper())
 	built += _save_scene("Tsar", _build_omni_unit("Tsar", "bunker_buster", "projectile", Vector3(0, -0.44, 0), 3.6, 1.4))
 	built += _save_scene("Leech", _build_omni_unit("Leech", "leech", "projectile", Vector3(0, 0.04, 0), 3.0, 1.1))
 
@@ -110,8 +111,23 @@ func _add_floodlamp(root: Node3D, lamp_name: String, pos: Vector3, yaw_rad: floa
 	sl.owner = root
 
 
+func _add_part(root: Node3D, node_name: String, mesh_name: String, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.position = pos
+	var mesh_res := ResourceLoader.load("%s/%s.tres" % [MESH_DIR, mesh_name]) as Mesh
+	if mesh_res == null:
+		push_error("Missing articulated mesh resource: " + mesh_name)
+	mi.mesh = mesh_res
+	root.add_child(mi)
+	mi.owner = root
+	return mi
+
+
 func _build_core_ironworks() -> Node3D:
 	var root := _make_root("CoreIronworks", "core_ironworks", "core")
+	_add_part(root, "AnimSpinner", "core_ironworks_spinner", Vector3(0.0, 1.18, 0.0))
+	_add_part(root, "AnimPiston", "core_ironworks_piston", Vector3(0.0, 0.56, 0.0))
 	for k in range(4):
 		var ang := float(k) * (PI * 0.5)
 		var pos := Vector3(sin(ang) * 1.56, 0.64, cos(ang) * 1.56)
@@ -121,6 +137,8 @@ func _build_core_ironworks() -> Node3D:
 
 func _build_core_biosphere() -> Node3D:
 	var root := _make_root("CoreBiosphere", "core_biosphere", "core")
+	_add_part(root, "AnimSpinner", "core_biosphere_spinner", Vector3(0.0, 1.06, 0.0))
+	_add_part(root, "AnimPiston", "core_biosphere_piston", Vector3(0.0, 0.72, 0.0))
 	var idx := 0
 	for k in range(3):
 		var ang := float(k) * (TAU / 3.0)
@@ -136,6 +154,8 @@ func _build_core_biosphere() -> Node3D:
 
 func _build_core_aetherium() -> Node3D:
 	var root := _make_root("CoreAetherium", "core_aetherium", "core")
+	_add_part(root, "AnimSpinner", "core_aetherium_spinner", Vector3(0.0, 1.10, 0.0))
+	_add_part(root, "AnimPiston", "core_aetherium_piston", Vector3(0.0, 0.82, 0.0))
 	var idx := 0
 	for k in range(3):
 		var ang := float(k) * (TAU / 3.0)
@@ -151,6 +171,8 @@ func _build_core_aetherium() -> Node3D:
 
 func _build_core_rustbelt() -> Node3D:
 	var root := _make_root("CoreRustbelt", "core_rustbelt", "core")
+	_add_part(root, "AnimSpinner", "core_rustbelt_spinner", Vector3(0.0, 1.02, 0.0))
+	_add_part(root, "AnimPiston", "core_rustbelt_piston", Vector3(0.0, 0.86, 0.0))
 	for k in range(4):
 		var ang := float(k) * (PI * 0.5)
 		var pos := Vector3(sin(ang) * 1.46, 0.48, cos(ang) * 1.46)
@@ -160,6 +182,7 @@ func _build_core_rustbelt() -> Node3D:
 
 func _build_hub() -> Node3D:
 	var root := _make_root("Hub", "hub", "hub")
+	_add_part(root, "AnimSpinner", "hub_spinner", Vector3(0.0, 1.08, 0.0))
 	for k in range(4):
 		var ang := float(k) * (PI * 0.5) + (PI * 0.25)
 		var pos := Vector3(sin(ang) * 1.04, 0.44, cos(ang) * 1.04)
@@ -169,6 +192,7 @@ func _build_hub() -> Node3D:
 
 func _build_tower() -> Node3D:
 	var root := _make_root("Tower", "tower", "tower")
+	_add_part(root, "AnimSpinner", "tower_spinner", Vector3(0.0, 1.94, 0.0))
 	var pivot := Node3D.new()
 	pivot.name = "SearchlightPivot"
 	pivot.position = Vector3(0.0, 1.65, 0.0)
@@ -192,8 +216,48 @@ func _build_tower() -> Node3D:
 	return root
 
 
+func _build_collector() -> Node3D:
+	var root := _build_omni_unit("Collector", "collector", "collector", Vector3(0.0, 0.85, 0.0), 5.5, 1.6)
+	_add_part(root, "AnimPiston", "collector_piston", Vector3(0.0, 0.45, 0.0))
+	_add_part(root, "AnimSpinner", "collector_spinner", Vector3(0.0, 1.26, 0.0))
+	return root
+
+
+func _build_collector_geothermal() -> Node3D:
+	var root := _build_omni_unit("CollectorGeothermal", "collector_geothermal", "collector", Vector3(0.0, 0.82, 0.0), 5.8, 1.8)
+	_add_part(root, "AnimPiston", "collector_geothermal_piston", Vector3(0.0, 0.56, 0.0))
+	_add_part(root, "AnimSpinner", "collector_geothermal_spinner", Vector3(0.0, 1.18, 0.0))
+	return root
+
+
+func _build_pylon() -> Node3D:
+	var root := _build_omni_unit("Pylon", "pylon", "pylon", Vector3(0.0, 1.50, 0.0), 6.0, 2.4)
+	_add_part(root, "AnimSpinner", "pylon_spinner", Vector3(0.0, 1.54, 0.0))
+	return root
+
+
+func _build_repair() -> Node3D:
+	var root := _build_omni_unit("Repair", "repair", "projectile", Vector3(0.0, 0.05, 0.0), 2.6, 0.9)
+	_add_part(root, "AnimSpinner", "repair_spinner", Vector3(0.0, 0.06, 0.0))
+	return root
+
+
+func _build_thumper() -> Node3D:
+	var root := _make_root("Thumper", "thumper", "projectile")
+	_add_part(root, "AnimPiston", "thumper_piston", Vector3(0.0, 0.0, 0.0))
+	return root
+
+
+func _build_turret_unit(scene_name: String, base_mesh: String, turret_mesh: String, role: String,
+		turret_pos: Vector3, light_pos: Vector3, omni_range: float, energy: float) -> Node3D:
+	var root := _build_omni_unit(scene_name, base_mesh, role, light_pos, omni_range, energy)
+	_add_part(root, "AnimTurret", turret_mesh, turret_pos)
+	return root
+
+
 func _build_shield() -> Node3D:
 	var root := _build_omni_unit("Shield", "shield", "shield", Vector3(0.0, 0.62, 0.0), 5.5, 1.8)
+	_add_part(root, "AnimSpinner", "shield_spinner", Vector3(0.0, 0.64, 0.0))
 	var dome := MeshInstance3D.new()
 	dome.name = "ShieldDome"
 	dome.mesh = ResourceLoader.load("%s/shield_field_sphere.tres" % MESH_DIR) as Mesh

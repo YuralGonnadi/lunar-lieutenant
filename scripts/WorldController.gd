@@ -45,6 +45,7 @@ const UNIT_SCENE_PATHS: Dictionary = {
 }
 
 const CAPACITOR_UNIT_TYPE: int = 22
+const COLLECTOR_GEOTHERMAL_SCENE_PATH := "res://scenes/units/CollectorGeothermal.tscn"
 
 @onready var sim: Node = $SimBridge
 @onready var planetary_world: Node = $PlanetaryWorld
@@ -57,7 +58,9 @@ const CAPACITOR_UNIT_TYPE: int = 22
 
 var _scene_cache: Dictionary = {}
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D (UnitVisual)
+var _entity_types: Dictionary = {} # entity_id -> unit_type (for live Geothermal Collector swaps)
 var _proj_nodes: Dictionary = {}   # proj_id -> Node3D (UnitVisual)
+var _spike_proj_pos: Dictionary = {} # proj_id -> last world-space Vector3 for Spike impact starburst
 var _unit_defs_by_type: Dictionary = {}
 
 # Match & aiming state
@@ -66,6 +69,7 @@ var _bot_think_timer: float = 0.0
 var _time_sec: float = 0.0
 var _last_turn_player: int = -1
 var _last_notice: String = ""
+var _last_weather_sig: String = ""
 var _last_state_hash: int = 0
 
 var _selected_launcher_id: int = -1
@@ -99,6 +103,9 @@ var _cam_saved_active: bool = false
 var _cam_saved_xz: Vector2 = Vector2.ZERO
 var _cam_tracking_proj: bool = false
 var _cam_post_impact_timer: float = 0.0
+var _current_biome_id: int = 0
+var _enable_5e_units: bool = false
+var _cached_geothermal_mode: bool = false
 
 
 func _ready() -> void:
@@ -106,7 +113,38 @@ func _ready() -> void:
 	_preload_unit_scenes()
 	_connect_hud_signals()
 	_connect_steam_signals()
+	_connect_settings_signals()
 	_start_configured_match()
+
+
+func _is_geothermal_vents() -> bool:
+	return GameSession.geothermal_vents
+
+
+func _connect_settings_signals() -> void:
+	var bus: Object = GameSession.get_settings_bus()
+	if bus != null and bus.has_signal("settings_changed") and not bus.is_connected("settings_changed", _on_settings_changed):
+		bus.connect("settings_changed", _on_settings_changed)
+
+
+func _on_settings_changed() -> void:
+	var geo_now: bool = _is_geothermal_vents()
+	if geo_now != _cached_geothermal_mode:
+		_cached_geothermal_mode = geo_now
+		_rebuild_collector_visuals()
+
+
+func _rebuild_collector_visuals() -> void:
+	var to_swap: Array = []
+	for eid in _entity_nodes.keys():
+		if int(_entity_types.get(eid, -1)) == 15:
+			to_swap.append(eid)
+	for eid in to_swap:
+		var n: Node = _entity_nodes[eid]
+		if is_instance_valid(n):
+			n.queue_free()
+		_entity_nodes.erase(eid)
+		_entity_types.erase(eid)
 
 
 func _steam_net() -> Node:
@@ -137,6 +175,8 @@ func _preload_unit_scenes() -> void:
 		var p: String = UNIT_SCENE_PATHS[ut]
 		if ResourceLoader.exists(p):
 			_scene_cache[p] = load(p)
+	if ResourceLoader.exists(COLLECTOR_GEOTHERMAL_SCENE_PATH):
+		_scene_cache[COLLECTOR_GEOTHERMAL_SCENE_PATH] = load(COLLECTOR_GEOTHERMAL_SCENE_PATH)
 
 
 func _connect_hud_signals() -> void:
@@ -211,6 +251,7 @@ func _start_configured_match() -> void:
 	_last_turn_player = -1
 	_last_launcher_by_player.clear()
 	_last_notice = ""
+	_last_weather_sig = ""
 
 	if sim == null or not sim.has_method("start_match"):
 		push_error("WorldController: LLSimBridge not loaded!")
@@ -222,6 +263,10 @@ func _start_configured_match() -> void:
 			sim.load_data("data")
 
 	var cfg: Dictionary = _resolve_match_config()
+	if not cfg.has("enable_5e_units"):
+		cfg["enable_5e_units"] = GameSession.enable_5e_units
+	_enable_5e_units = bool(cfg.get("enable_5e_units", false))
+	_cached_geothermal_mode = _is_geothermal_vents()
 	var ultra: bool = _resolve_ultra_sdfgi(cfg)
 	sim.start_match(cfg)
 
@@ -250,6 +295,9 @@ func _start_configured_match() -> void:
 			planetary_world.set_graphics_quality(ultra)
 		if planetary_world.has_method("sync_from_sim"):
 			planetary_world.sync_from_sim(sim, true)
+
+	_current_biome_id = biome_id
+	_apply_cinematic_lighting(biome_id, ultra)
 
 	if hud != null and hud.has_method("set_graphics_quality_display"):
 		hud.set_graphics_quality_display(ultra)
@@ -292,11 +340,13 @@ func _clear_visual_nodes() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	_entity_nodes.clear()
+	_entity_types.clear()
 	for id in _proj_nodes.keys():
 		var n: Node = _proj_nodes[id]
 		if is_instance_valid(n):
 			n.queue_free()
 	_proj_nodes.clear()
+	_spike_proj_pos.clear()
 
 
 func _get_local_human_id(ms: Dictionary, players: Array) -> int:
@@ -460,7 +510,7 @@ func cycle_launcher(dir: int) -> void:
 
 
 func _ensure_valid_unit_for_launcher(entities_cache: Array = []) -> void:
-	if _selected_unit_type == CAPACITOR_UNIT_TYPE:
+	if _selected_unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
 		_selected_unit_type = 1
 	var ents: Array = entities_cache if not entities_cache.is_empty() else sim.get_entities()
 	var launcher_type: int = -1
@@ -514,8 +564,8 @@ func _try_start_charge(from_space: bool) -> void:
 		_show_toast("WAIT FOR YOUR TURN", 1.8)
 		audio.play_sfx("ui_error")
 		return
-	if _selected_unit_type == CAPACITOR_UNIT_TYPE:
-		_show_toast("CAPACITOR STOWED (5E)", 1.8)
+	if _selected_unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
+		_show_toast("5E PLAYTEST UNITS DISABLED", 1.8)
 		audio.play_sfx("ui_error")
 		return
 
@@ -575,8 +625,8 @@ func _fire_charged_shot(auto_min: bool) -> void:
 
 
 func _on_hud_unit_selected(unit_type: int) -> void:
-	if unit_type == CAPACITOR_UNIT_TYPE:
-		_show_toast("CAPACITOR STOWED", 1.6)
+	if unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
+		_show_toast("5E PLAYTEST UNITS DISABLED", 1.6)
 		audio.play_sfx("ui_error")
 		return
 
@@ -692,9 +742,93 @@ func _on_graphics_quality_toggled(ultra_sdfgi: bool) -> void:
 		get_tree().root.set_meta("ultra_sdfgi", ultra_sdfgi)
 	if planetary_world != null and planetary_world.has_method("set_graphics_quality"):
 		planetary_world.set_graphics_quality(ultra_sdfgi)
+	_apply_cinematic_lighting(_current_biome_id, ultra_sdfgi)
 	if hud != null and hud.has_method("set_graphics_quality_display"):
 		hud.set_graphics_quality_display(ultra_sdfgi)
 	audio.play_sfx("ui_click")
+
+
+func _apply_cinematic_lighting(biome_id: int, ultra_sdfgi: bool) -> void:
+	if planetary_world == null:
+		return
+	var idx: int = clampi(biome_id, 0, GameConstants.PLANETS.size() - 1)
+	var pal: Dictionary = GameConstants.PLANETS[idx]
+
+	var sun_light := planetary_world.get_node_or_null("SunLight") as DirectionalLight3D
+	var rim_light := planetary_world.get_node_or_null("RimLight") as DirectionalLight3D
+	var fill_light := planetary_world.get_node_or_null("SpaceFillLight") as DirectionalLight3D
+	var world_env := planetary_world.get_node_or_null("WorldEnvironment") as WorldEnvironment
+
+	# Biome-specific cool/warm temperature separation for high-contrast sci-fi lighting
+	var sun_base: Color = pal.get("sun_color", Color(0.98, 0.97, 0.94))
+	var sun_energy_base: float = float(pal.get("sun_energy", 2.05))
+	var rim_base: Color = pal.get("rim_color", Color(0.42, 0.66, 0.98))
+	var amb_base: Color = pal.get("ambient_color", Color(0.14, 0.20, 0.34))
+
+	# Shift key light slightly crisp warm-white & rim light cool electric sapphire/cyan/indigo
+	var key_col: Color = sun_base.lerp(Color(1.0, 0.97, 0.91), 0.22)
+	var cool_rim: Color = rim_base.lerp(Color(0.24, 0.60, 1.0), 0.55)
+	var fill_col: Color = Color(0.20, 0.36, 0.84)
+	var rim_energy: float = 0.54
+	var fill_energy: float = 0.14
+
+	if idx == 2 or idx == 4 or idx == 7 or idx == 14: # Europa, Triton, Enceladus, Oberon (icy worlds)
+		key_col = sun_base.lerp(Color(0.95, 0.98, 1.0), 0.30)
+		cool_rim = Color(0.20, 0.74, 1.0)
+		fill_col = Color(0.16, 0.42, 0.84)
+		rim_energy = 0.62
+		fill_energy = 0.16
+	elif idx == 1 or idx == 3 or idx == 6 or idx == 9: # Mars, Titan, Io, Venus (warm rocky/volcanic worlds)
+		cool_rim = Color(0.40, 0.54, 0.98)
+		fill_col = Color(0.28, 0.34, 0.76)
+		rim_energy = 0.50
+		fill_energy = 0.14
+
+	if sun_light != null:
+		sun_light.light_color = key_col
+		sun_light.light_energy = sun_energy_base * 0.92
+		sun_light.light_volumetric_fog_energy = 0.40
+	if rim_light != null:
+		rim_light.light_color = cool_rim
+		rim_light.light_energy = rim_energy
+		rim_light.light_volumetric_fog_energy = 0.14
+	if fill_light != null:
+		fill_light.light_color = fill_col
+		fill_light.light_energy = fill_energy
+		fill_light.light_volumetric_fog_energy = 0.04
+
+	if world_env != null and world_env.environment != null:
+		var env: Environment = world_env.environment
+		env.ambient_light_color = amb_base.lerp(Color(0.11, 0.19, 0.36), 0.48)
+		env.ambient_light_energy = 0.07
+		env.ambient_light_sky_contribution = 0.28
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = 1.04
+		env.tonemap_white = 7.5
+		env.glow_enabled = true
+		env.glow_normalized = false
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+		env.glow_hdr_threshold = 1.30
+		env.glow_hdr_scale = 2.0
+		env.glow_strength = 0.85
+		env.glow_bloom = 0.02
+		env.glow_intensity = 0.36 if ultra_sdfgi else 0.32
+		env.set_glow_level(0, 0.22)
+		env.set_glow_level(1, 0.65)
+		env.set_glow_level(2, 0.78)
+		env.set_glow_level(3, 0.16)
+		env.set_glow_level(4, 0.04)
+		env.set_glow_level(5, 0.0)
+		env.set_glow_level(6, 0.0)
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.10
+		env.adjustment_saturation = 1.14
+		if ultra_sdfgi:
+			env.ssao_intensity = 1.60
+			env.ssil_intensity = 1.40
+			env.volumetric_fog_density = 0.0030
+			env.volumetric_fog_albedo = cool_rim.lerp(Color(0.55, 0.72, 0.98), 0.5)
 
 
 func _on_return_to_menu() -> void:
@@ -834,7 +968,8 @@ func _process(delta: float) -> void:
 	var notice: String = str(ms.get("last_event_notice", ""))
 	if not notice.is_empty() and notice != _last_notice:
 		_last_notice = notice
-		_show_toast(notice, 2.6)
+		if not notice.begins_with("CATACLYSM //"):
+			_show_toast(notice, 2.6)
 
 	# Sync PlanetaryWorld & cached terrain/liquid images
 	var terrain_dirty: bool = bool(sim.is_terrain_dirty())
@@ -883,8 +1018,31 @@ func _process(delta: float) -> void:
 	vfx.update_vfx(
 		dt, sim, camera.focus_xz, ws, viewer_id, viewer_team, fog_enabled,
 		players, entities, projectiles, flare_zones, burning_tethers, explosions, beams,
-		aim_state, preview_pts
+		aim_state, preview_pts, _cached_vents
 	)
+
+	# Cataclysmic Weather VFX, camera tremor & bridge audio cues
+	var weather: Dictionary = ms.get("weather", {})
+	var biome_id: int = int(ms.get("biome_id", _current_biome_id))
+	var focus_y: float = sim.get_liquid_surface(camera.focus_xz.x, camera.focus_xz.y)
+	var focus_world := Vector3(camera.focus_xz.x, focus_y, camera.focus_xz.y)
+	if bool(weather.get("active", false)):
+		var w_sig: String = "%d|%d" % [int(weather.get("generation", 0)), int(weather.get("id", -1))]
+		if w_sig != _last_weather_sig:
+			_last_weather_sig = w_sig
+			var fx_kind: String = str(weather.get("fx_kind", ""))
+			if vfx != null and vfx.has_method("trigger_weather_event"):
+				vfx.trigger_weather_event(weather)
+			if fx_kind == "seismic_quake":
+				camera.add_shake(0.68)
+			elif fx_kind == "meteor_shower":
+				camera.add_shake(0.55)
+			elif fx_kind == "lightning_storm" or fx_kind == "cryo_geyser":
+				camera.add_shake(0.32)
+			if audio != null and audio.has_method("play_weather_event"):
+				audio.play_weather_event(fx_kind)
+	if vfx != null and vfx.has_method("update_cataclysmic_weather"):
+		vfx.update_cataclysmic_weather(weather, focus_world, dt, _time_sec, biome_id)
 
 	# Sync HUD & Sector Radar
 	_sync_hud(ms, players, entities, flare_zones, valid_launchers, local_pid, is_local_turn, terrain_dirty)
@@ -893,6 +1051,8 @@ func _process(delta: float) -> void:
 func _scene_path_for(unit_type: int, faction_id: int) -> String:
 	if unit_type == 0:
 		return CORE_SCENE_PATHS[posmod(faction_id, CORE_SCENE_PATHS.size())]
+	if unit_type == 15 and _is_geothermal_vents() and _scene_cache.has(COLLECTOR_GEOTHERMAL_SCENE_PATH):
+		return COLLECTOR_GEOTHERMAL_SCENE_PATH
 	return str(UNIT_SCENE_PATHS.get(unit_type, "res://scenes/units/Bomb.tscn"))
 
 
@@ -934,6 +1094,9 @@ func _sync_entities(
 			node.name = "Entity_%d" % eid
 			entities_root.add_child(node)
 			_entity_nodes[eid] = node
+			_entity_types[eid] = ut
+			if node.has_method("apply_faction_style"):
+				node.apply_faction_style(fac_id)
 			if node.has_method("apply_team_color"):
 				var prim: Color = players[owner_id].get("primary_color", GameSession.get_livery_primary(owner_id)) if (owner_id >= 0 and owner_id < players.size()) else GameSession.get_livery_primary(owner_id)
 				node.apply_team_color(prim)
@@ -952,11 +1115,12 @@ func _sync_entities(
 			var gh: float = sim.get_liquid_surface(pos_xz.x, pos_xz.y)
 			render_y = maxf(7.6, gh + 4.8) + sin(_time_sec * 1.8 + float(eid)) * 0.25
 			render_yaw += sin(_time_sec * 0.65 + float(eid) * 1.3) * 0.16
-		elif ut == 15: # Collector floating on Energy Pool
-			if int(e.get("linked_vent_idx", -1)) >= 0 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.10:
-				render_y = sim.get_liquid_surface(pos_xz.x, pos_xz.y) + sin(_time_sec * 2.2 + float(eid) * 1.3) * 0.065
-				rot_x = sin(_time_sec * 1.5 + float(eid)) * 0.035
-				rot_z = cos(_time_sec * 1.3 + float(eid) * 0.7) * 0.035
+		elif ut == 15: # Collector: floats on Energy Pool, OR sits solidly anchored over Geothermal fissure!
+			if not _is_geothermal_vents():
+				if int(e.get("linked_vent_idx", -1)) >= 0 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.10:
+					render_y = sim.get_liquid_surface(pos_xz.x, pos_xz.y) + sin(_time_sec * 2.2 + float(eid) * 1.3) * 0.065
+					rot_x = sin(_time_sec * 1.5 + float(eid)) * 0.035
+					rot_z = cos(_time_sec * 1.3 + float(eid) * 0.7) * 0.035
 		elif ut == 3: # Bridge floating on blue water
 			if sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08:
 				render_y = sim.get_liquid_surface(pos_xz.x, pos_xz.y) + sin(_time_sec * 1.85 + float(eid) * 1.1) * 0.042
@@ -1012,15 +1176,18 @@ func _sync_projectiles(
 		seen_ids[pid] = true
 		var node: Node3D = _proj_nodes.get(pid)
 		if node == null or not is_instance_valid(node):
-			var fac_id: int = int(players[owner_id].get("faction_id", 0)) if (owner_id >= 0 and owner_id < players.size()) else 0
-			# AA interceptor uses small Missile visual (NOT a flying Anti-Air turret!)
-			var visual_ut: int = 13 if is_aa else ut
-			var spath: String = _scene_path_for(visual_ut, fac_id)
-			var packed: PackedScene = _scene_cache.get(spath) as PackedScene
-			if packed != null:
-				node = packed.instantiate() as Node3D
+			if ut == 4 and not is_aa:
+				node = vfx.create_spike_orb_visual() if (vfx != null and vfx.has_method("create_spike_orb_visual")) else Node3D.new()
 			else:
-				node = Node3D.new()
+				var fac_id: int = int(players[owner_id].get("faction_id", 0)) if (owner_id >= 0 and owner_id < players.size()) else 0
+				# AA interceptor uses small Missile visual (NOT a flying Anti-Air turret!)
+				var visual_ut: int = 13 if is_aa else ut
+				var spath: String = _scene_path_for(visual_ut, fac_id)
+				var packed: PackedScene = _scene_cache.get(spath) as PackedScene
+				if packed != null:
+					node = packed.instantiate() as Node3D
+				else:
+					node = Node3D.new()
 			node.name = "Proj_%d" % pid
 			projectiles_root.add_child(node)
 			_proj_nodes[pid] = node
@@ -1035,7 +1202,11 @@ func _sync_projectiles(
 		var rel: Vector2 = GameSession.wrap_delta_2d(camera.focus_xz, Vector2(pos.x, pos.z), ws)
 		node.global_position = Vector3(camera.focus_xz.x + rel.x, pos.y, camera.focus_xz.y + rel.y)
 
-		if bool(p.get("creates_structure", false)) and not is_aa:
+		if ut == 4 and not is_aa:
+			_spike_proj_pos[pid] = node.global_position
+			if vfx != null and vfx.has_method("update_spike_orb_visual"):
+				vfx.update_spike_orb_visual(node, dt, _time_sec)
+		elif bool(p.get("creates_structure", false)) and not is_aa:
 			var yaw: float = atan2(vel.x, vel.z)
 			var bank_x: float = clampf(vel.z * 0.015, -0.22, 0.22)
 			var bank_z: float = clampf(-vel.x * 0.015, -0.22, 0.22)
@@ -1059,6 +1230,12 @@ func _sync_projectiles(
 		if not seen_ids.has(pid):
 			to_remove.append(pid)
 	for pid in to_remove:
+		if _spike_proj_pos.has(pid):
+			var impact_world: Vector3 = _spike_proj_pos[pid]
+			_spike_proj_pos.erase(pid)
+			if vfx != null and vfx.has_method("spawn_spike_impact_burst"):
+				vfx.spawn_spike_impact_burst(impact_world, [])
+			camera.add_shake(0.28)
 		var n: Node = _proj_nodes[pid]
 		if is_instance_valid(n):
 			n.queue_free()
@@ -1206,6 +1383,7 @@ func _sync_hud(
 			"turn_clock": float(ms.get("turn_clock", 0.0)),
 			"turn_time_sec": int(ms.get("turn_time_sec", 60)),
 			"solar_wind": ms.get("solar_wind", Vector2.ZERO),
+			"weather": ms.get("weather", {}),
 			"generation_turn_order": ms.get("turn_order", []),
 			"players": players,
 			"local_income": est_income,

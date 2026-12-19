@@ -25,6 +25,7 @@ varying vec2 v_toroidal_xz;
 varying vec3 v_geo_normal;
 varying float v_scorch;
 varying float v_fog;
+varying float v_cavity;
 
 void vertex() {
 	vec2 xz = u_patch_origin + VERTEX.xz;
@@ -54,6 +55,7 @@ void vertex() {
 	v_geo_normal = geo_n;
 	v_scorch = data.g;
 	v_fog = data.b;
+	v_cavity = clamp((hL + hR + hD + hU) * 0.25 - data.r, -0.45, 0.85);
 }
 
 void fragment() {
@@ -76,39 +78,44 @@ void fragment() {
 		float slope = clamp(1.0 - geo_n.y, 0.0, 1.0);
 		float cliff_mask = smoothstep(0.24, 0.52, slope);
 
-		// Seamless mipmapped procedural noise lookups
+		// 3-scale seamless mipmapped procedural noise lookups (4K photogrammetry micro-grit without grid tiling)
 		vec4 n_macro = texture(u_noise_tex, uv01 * 1.0);
 		vec2 w_uv = uv01 + (vec2(n_macro.r, n_macro.a) - 0.5) * 0.045;
 		vec4 n_med = texture(u_noise_tex, w_uv * 4.0);
-		vec2 fine_uv = uv01 * 18.0;
+		vec2 fine_uv = w_uv * 16.0;
 		vec4 n_fine = texture(u_noise_tex, fine_uv);
+		vec2 rot_uv = vec2(w_uv.x * 0.80 - w_uv.y * 0.60, w_uv.x * 0.60 + w_uv.y * 0.80);
+		vec2 ultra_uv = rot_uv * 44.0 + vec2(n_med.g, n_fine.r) * 0.03;
+		vec4 n_ultra = texture(u_noise_tex, ultra_uv);
 
 		float macro_mare = n_macro.r;
 		float warp_b = n_macro.a;
 		float med_grain = n_med.r;
 		float fine_grit = n_fine.g;
+		float ultra_grit = n_ultra.g;
+		float micro_pit = (1.0 - smoothstep(0.03, 0.14, n_ultra.b)) * cliff_mask;
 
 		// Angular basalt fracture cracks strictly on steep cliff walls
 		float rock_crack = (1.0 - smoothstep(0.04, 0.18, n_med.b)) * cliff_mask;
 
 		// Geological strata bands exposed along crater walls & steep slopes
-		float strata_arg = v_world_pos.y * 4.8 + macro_mare * 3.4 + med_grain * 1.1;
+		float strata_arg = v_world_pos.y * 5.4 + macro_mare * 3.4 + med_grain * 1.1;
 		float strata_broad = 0.5 + 0.5 * sin(strata_arg);
 		float strata_thin = 0.5 + 0.5 * sin(strata_arg * 2.85 + warp_b * 2.5);
 		float strata_band = mix(strata_broad, strata_thin, 0.38);
 
-		// 2-fetch finite-difference 4K regolith micro-normal perturbation
-		float du = 1.0 / 256.0;
-		float h_base = n_fine.g;
-		float h_x = texture(u_noise_tex, fine_uv + vec2(du, 0.0)).g;
-		float h_z = texture(u_noise_tex, fine_uv + vec2(0.0, du)).g;
-		float norm_strength = mix(0.30, 0.48, cliff_mask);
-		vec2 micro_pert = vec2(h_x - h_base, h_z - h_base) * (norm_strength * 4.2);
+		// Dual-octave 4K finite-difference regolith + cliff fracture micro-normal perturbation
+		float du = 1.0 / 512.0;
+		float h_base = n_fine.g * 0.58 + n_ultra.g * 0.42 - micro_pit * 0.16;
+		float h_x = texture(u_noise_tex, fine_uv + vec2(du, 0.0)).g * 0.58 + texture(u_noise_tex, ultra_uv + vec2(du, 0.0)).g * 0.42;
+		float h_z = texture(u_noise_tex, fine_uv + vec2(0.0, du)).g * 0.58 + texture(u_noise_tex, ultra_uv + vec2(0.0, du)).g * 0.42;
+		float norm_strength = mix(0.32, 0.68, cliff_mask);
+		vec2 micro_pert = vec2(h_x - h_base, h_z - h_base) * (norm_strength * 4.8);
 
-		// Calibrate linear PBR albedo for Godot Forward+ energy conservation (/ PI)
-		vec3 g_low = u_ground_low * 1.55;
-		vec3 g_high = u_ground_high * 1.55;
-		vec3 c_tint = u_crater_tint * 1.45;
+		// Calibrate linear PBR albedo for 1.4x direct Sun + 0.24x orbital Rim + SSIL/SDFGI
+		vec3 g_low = u_ground_low * 0.58;
+		vec3 g_high = u_ground_high * 0.58;
+		vec3 c_tint = u_crater_tint * 0.52;
 
 		float elev = smoothstep(-2.4, 6.4, v_world_pos.y + (macro_mare - 0.5) * 0.90);
 		vec3 highland_dust = g_high * vec3(1.03, 1.02, 1.01);
@@ -150,19 +157,19 @@ void fragment() {
 			metallic = 0.05;
 			spec_val = 0.32;
 		} else if (u_biome_id == 2) {
-			// 2 = EUROPA: Glossy crystalline water-ice sheet sliced by dark reddish-brown mineral lineae
+			// 2 = EUROPA: Glossy crystalline water-ice sheet sliced by sweeping tectonic mineral lineae
 			vec3 ice_sheet = mix(g_low * vec3(0.92, 0.98, 1.08), g_high * vec3(1.04, 1.07, 1.11), elev);
 			ice_sheet *= (0.84 + 0.14 * macro_mare + 0.10 * med_grain + 0.10 * fine_grit);
-			float macro_linea = 1.0 - smoothstep(0.02, 0.12, n_macro.b);
-			float med_linea = 1.0 - smoothstep(0.03, 0.16, n_med.b);
-			float linea_mask = clamp(max(macro_linea * 0.92, med_linea * 0.78), 0.0, 1.0);
+			float macro_linea = 1.0 - smoothstep(0.015, 0.085, n_macro.b);
+			float secondary_linea = (1.0 - smoothstep(0.015, 0.075, n_med.b)) * smoothstep(0.42, 0.78, warp_b);
+			float linea_mask = clamp(max(macro_linea * 0.90, secondary_linea * 0.55), 0.0, 1.0);
 			vec3 mineral_rust = vec3(0.16, 0.072, 0.054) * (0.78 + 0.35 * med_grain);
-			albedo = mix(ice_sheet, mineral_rust, linea_mask * 0.86);
+			albedo = mix(ice_sheet, mineral_rust, linea_mask * 0.78);
 			albedo = mix(albedo, g_low * vec3(0.68, 0.78, 0.90) * (0.82 + 0.28 * strata_band), cliff_mask * 0.58);
 			micro_pert *= 0.65;
-			roughness = mix(0.26, 0.78, linea_mask);
+			roughness = mix(0.24, 0.76, linea_mask);
 			metallic = 0.06 * (1.0 - linea_mask);
-			spec_val = mix(0.72, 0.30, linea_mask);
+			spec_val = mix(0.76, 0.32, linea_mask);
 		} else if (u_biome_id == 3) {
 			// 3 = TITAN: Sweeping longitudinal dark amber-bronze hydrocarbon dunes & satin cryo-basins
 			float dune_arg = dot(v_toroidal_xz, vec2(0.92, -0.39)) * 0.95 + macro_mare * 4.2 + med_grain * 0.9;
@@ -279,10 +286,28 @@ void fragment() {
 			emission = pool_bed_tint * is_pool_bed * sub_mask * depth_atten * 0.55;
 		}
 
-		// Tangent-space normal map perturbation
+		// Tangent-space normal map perturbation + cavity AO + crystalline ilmenite micro-glint
 		vec3 ts_n = normalize(vec3(-micro_pert.x, -micro_pert.y, 1.0));
 		NORMAL_MAP = ts_n * 0.5 + 0.5;
-		NORMAL_MAP_DEPTH = 1.0;
+		NORMAL_MAP_DEPTH = 1.35;
+
+		float cav_ao = clamp(1.0 - smoothstep(0.02, 0.45, v_cavity) * 0.42 - rock_crack * 0.32 - micro_pit * 0.14, 0.32, 1.0);
+		float ridge_lift = clamp(-v_cavity, 0.0, 0.35) * 0.38;
+		float mineral_glint = pow(max(fine_grit * ultra_grit, 0.0), 5.0) * (1.0 - sub_mask);
+		albedo = albedo * (0.94 + ridge_lift + (ultra_grit - 0.5) * 0.10);
+		roughness = mix(roughness, max(0.18, roughness - 0.32), mineral_glint * 0.55);
+		spec_val = clamp(spec_val + mineral_glint * 0.35, 0.0, 1.0);
+
+		// Branchless 3-tap smooth directional horizon occlusion (soft crater/ridge shadows, zero spikes)
+		vec2 sun_xz = normalize(vec2(0.69988, 0.49484));
+		vec2 step_uv = sun_xz / ws;
+		float h1 = textureLod(u_height_fog_tex, uv01 + step_uv * 2.2, 0.0).r;
+		float h2 = textureLod(u_height_fog_tex, uv01 + step_uv * 5.2, 0.0).r;
+		float h3 = textureLod(u_height_fog_tex, uv01 + step_uv * 10.5, 0.0).r;
+		float occ = max(max((h1 - v_world_pos.y) / 2.2, (h2 - v_world_pos.y) / 5.2), (h3 - v_world_pos.y) / 10.5);
+		float sun_vis = 1.0 - smoothstep(0.34, 0.88, occ);
+		albedo *= mix(0.32, 1.0, sun_vis);
+		spec_val *= mix(0.22, 1.0, sun_vis);
 
 		// Fog-of-war fade strictly to pure black outside unit vision radius
 		float fog_mask = smoothstep(0.01, 0.90, fog_val);
@@ -291,7 +316,7 @@ void fragment() {
 		METALLIC = metallic * fog_mask;
 		SPECULAR = spec_val * fog_mask;
 		EMISSION = emission * fog_mask;
-		AO = fog_mask;
+		AO = fog_mask * cav_ao;
 		AO_LIGHT_AFFECT = 1.0;
 	}
 }

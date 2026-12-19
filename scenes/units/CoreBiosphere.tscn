@@ -1,14 +1,24 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_yfewa"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_biosphere.tres" id="2_tode8"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_ps25p"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_biosphere.tres" id="2_3a2g0"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_biosphere_spinner.tres" id="3_6y4d4"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_biosphere_piston.tres" id="4_oqqks"]
 
 [node name="CoreBiosphere" type="Node3D"]
-script = ExtResource("1_yfewa")
+script = ExtResource("1_ps25p")
 unit_role = "core"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_tode8")
+mesh = ExtResource("2_3a2g0")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.06, 0)
+mesh = ExtResource("3_6y4d4")
+
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+mesh = ExtResource("4_oqqks")
 
 [node name="Floodlamp0" type="SpotLight3D" parent="."]
 transform = Transform3D(-1, 2.9154368e-08, -8.241823e-08, 0, 0.9427547, 0.3334871, 8.742278e-08, 0.3334871, -0.9427547, 0, 0.42, 1.72)

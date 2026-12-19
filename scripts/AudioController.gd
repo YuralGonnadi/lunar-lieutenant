@@ -7,6 +7,16 @@ extends Node
 
 const SAMPLE_RATE: int = 22050
 const POOL_SIZE: int = 12
+const VOICE_BUS_NAME: String = "VoiceAI"
+const CARRIER_BASE_DB: float = -30.0
+
+const FX_IDX_HPF: int = 0
+const FX_IDX_LPF: int = 1
+const FX_IDX_EQ: int = 2
+const FX_IDX_DIST: int = 3
+const FX_IDX_COMP: int = 4
+const FX_IDX_REV: int = 5
+const FX_IDX_CHORUS: int = 6
 
 var _clips: Dictionary = {}
 var _voice_clips: Dictionary = {}
@@ -14,7 +24,12 @@ var _pool: Array[AudioStreamPlayer] = []
 var _pool_cursor: int = 0
 var _charge_player: AudioStreamPlayer = null
 var _voice_player: AudioStreamPlayer = null
+var _carrier_player: AudioStreamPlayer = null
+var _carrier_tween: Tween = null
 var _charge_active: bool = false
+var _voice_transmission_active: bool = false
+var _voice_seq: int = 0
+var _last_voice_gain: float = 0.90
 
 const FACTION_TURN_VOICES := [
 	"res://assets/audio/voice/turn_ironworks.mp3",
@@ -23,48 +38,227 @@ const FACTION_TURN_VOICES := [
 	"res://assets/audio/voice/turn_rustbelt.mp3",
 ]
 
+const WEATHER_VOICES := {
+	"solar_flare": "res://assets/audio/voice/weather_solar_flare.mp3",
+	"meteor_shower": "res://assets/audio/voice/weather_meteor_shower.mp3",
+	"storm_squall": "res://assets/audio/voice/weather_storm_squall.mp3",
+	"lightning_storm": "res://assets/audio/voice/weather_lightning_storm.mp3",
+	"seismic_quake": "res://assets/audio/voice/weather_seismic_quake.mp3",
+	"cryo_geyser": "res://assets/audio/voice/weather_cryo_geyser.mp3",
+}
+
+const FACTION_VOICE_PROFILES := [
+	{ # 0: IRONWORKS — Deep warm Ship AI (foundry warmth)
+		"pitch": 0.96,
+		"chime": "faction_chime_0",
+		"lp_hz": 8800.0,
+		"drive": 0.05,
+		"eq_chest_db": 2.2,
+		"eq_pres_db": 0.6,
+		"chorus": false,
+	},
+	{ # 1: BIOSPHERE — Warm alto Ship AI (velvet resonance)
+		"pitch": 1.00,
+		"chime": "faction_chime_1",
+		"lp_hz": 9400.0,
+		"drive": 0.03,
+		"eq_chest_db": 1.8,
+		"eq_pres_db": 0.8,
+		"chorus": false,
+	},
+	{ # 2: AETHERIUM — Warm alto Ship AI (crystalline halo shimmer)
+		"pitch": 1.01,
+		"chime": "faction_chime_2",
+		"lp_hz": 9800.0,
+		"drive": 0.03,
+		"eq_chest_db": 1.5,
+		"eq_pres_db": 1.1,
+		"chorus": true,
+	},
+	{ # 3: RUSTBELT — Deepest warm Ship AI (heavy industrial bass)
+		"pitch": 0.95,
+		"chime": "faction_chime_3",
+		"lp_hz": 8400.0,
+		"drive": 0.06,
+		"eq_chest_db": 2.5,
+		"eq_pres_db": 0.5,
+		"chorus": false,
+	},
+]
+
+const DEFAULT_VOICE_PROFILE := {
+	"pitch": 1.00,
+	"chime": "menu_confirm",
+	"lp_hz": 9200.0,
+	"drive": 0.04,
+	"eq_chest_db": 1.8,
+	"eq_pres_db": 0.7,
+	"chorus": false,
+}
+
+const ALERT_VOICE_PROFILE := {
+	"pitch": 0.99,
+	"chime": "enemy_turn",
+	"lp_hz": 9600.0,
+	"drive": 0.05,
+	"eq_chest_db": 2.0,
+	"eq_pres_db": 1.2,
+	"chorus": false,
+}
+
+
+static func get_voice_mode() -> int:
+	var gs: Object = GameSession
+	var raw: Variant = gs.get("voice_mode")
+	if raw == null:
+		return 0
+	return clampi(int(raw), 0, 1)
+
 
 static func ensure_voice_ai_bus() -> int:
-	var bus_idx: int = AudioServer.get_bus_index("VoiceAI")
+	var bus_idx: int = AudioServer.get_bus_index(VOICE_BUS_NAME)
+	var needs_rack: bool = false
 	if bus_idx == -1:
 		bus_idx = AudioServer.bus_count
 		AudioServer.add_bus(bus_idx)
-		AudioServer.set_bus_name(bus_idx, "VoiceAI")
+		AudioServer.set_bus_name(bus_idx, VOICE_BUS_NAME)
 		AudioServer.set_bus_send(bus_idx, "Master")
+		needs_rack = true
+	else:
+		var cnt: int = AudioServer.get_bus_effect_count(bus_idx)
+		if cnt == 0:
+			needs_rack = true
+		else:
+			for i in range(cnt):
+				if AudioServer.get_bus_effect(bus_idx, i) is AudioEffectDelay:
+					needs_rack = true
+					break
 
-		var eq := AudioEffectEQ6.new()
-		eq.set_band_gain_db(0, 2.5)   # deep sub warmth
-		eq.set_band_gain_db(1, 5.5)   # rich bass/chest presence
-		eq.set_band_gain_db(2, 3.0)   # warm low-mids
-		eq.set_band_gain_db(3, 0.5)
-		eq.set_band_gain_db(4, -1.5)  # tame harsh highs
-		eq.set_band_gain_db(5, -3.5)
+	if needs_rack:
+		AudioServer.set_bus_send(bus_idx, "Master")
+		while AudioServer.get_bus_effect_count(bus_idx) > 0:
+			AudioServer.remove_bus_effect(bus_idx, 0)
+
+		# 0: High-pass filter (65 Hz) — clears sub-rumble while preserving deep bass warmth
+		var hpf := AudioEffectHighPassFilter.new()
+		hpf.cutoff_hz = 65.0
+		hpf.resonance = 0.50
+		hpf.db = AudioEffectFilter.FILTER_12DB
+		AudioServer.add_bus_effect(bus_idx, hpf)
+
+		# 1: Silky warm low-pass (~9.2 kHz) — natural human breath with zero harsh/screechy highs
+		var lpf := AudioEffectLowPassFilter.new()
+		lpf.cutoff_hz = 9200.0
+		lpf.resonance = 0.50
+		lpf.db = AudioEffectFilter.FILTER_12DB
+		AudioServer.add_bus_effect(bus_idx, lpf)
+
+		# 2: 10-band ship-AI broadcast EQ (deep velvety bass warmth + smooth natural mids)
+		var eq := AudioEffectEQ10.new()
+		eq.set_band_gain_db(0, -3.5)  # 31 Hz headroom cleanup
+		eq.set_band_gain_db(1, 0.5)   # 62 Hz deep sub weight
+		eq.set_band_gain_db(2, 2.0)   # 125 Hz rich ship-AI bass warmth
+		eq.set_band_gain_db(3, 1.8)   # 250 Hz velvety chest body
+		eq.set_band_gain_db(4, -1.2)  # 500 Hz clear boxiness
+		eq.set_band_gain_db(5, 0.8)   # 1000 Hz smooth articulation
+		eq.set_band_gain_db(6, -0.6)  # 2000 Hz non-fatiguing mids
+		eq.set_band_gain_db(7, 0.7)   # 4000 Hz crisp presence
+		eq.set_band_gain_db(8, -1.5)  # 8000 Hz tame sibilance
+		eq.set_band_gain_db(9, -3.5)  # 16000 Hz zero harsh air
 		AudioServer.add_bus_effect(bus_idx, eq)
 
-		# Multi-tap tactical comms echo (warm low-passed echo)
-		var delay := AudioEffectDelay.new()
-		delay.tap1_active = true
-		delay.tap1_delay_ms = 240.0
-		delay.tap1_level_db = -11.5
-		delay.tap1_pan = -0.15
-		delay.tap2_active = true
-		delay.tap2_delay_ms = 480.0
-		delay.tap2_level_db = -18.5
-		delay.tap2_pan = 0.15
-		delay.feedback_active = true
-		delay.feedback_delay_ms = 240.0
-		delay.feedback_level_db = -13.0
-		delay.feedback_lowpass = 1600.0
-		AudioServer.add_bus_effect(bus_idx, delay)
+		# 3: Ultra-subtle analog console warmth (keeps voices vivid and human)
+		var dist := AudioEffectDistortion.new()
+		dist.mode = AudioEffectDistortion.MODE_OVERDRIVE
+		dist.drive = 0.04
+		dist.pre_gain = 0.0
+		dist.post_gain = 0.0
+		dist.keep_hf_hz = 9500.0
+		AudioServer.add_bus_effect(bus_idx, dist)
 
+		# 4: Clean studio broadcast compressor for smooth theatrical vocal glue
+		var comp := AudioEffectCompressor.new()
+		comp.threshold = -14.0
+		comp.ratio = 2.4
+		comp.gain = 1.6
+		comp.attack_us = 3500.0
+		comp.release_ms = 120.0
+		comp.mix = 1.0
+		AudioServer.add_bus_effect(bus_idx, comp)
+
+		# 5: Sleek orbital bridge room depth (complements mastered holographic stereo echo)
 		var rev := AudioEffectReverb.new()
-		rev.room_size = 0.24
-		rev.damping = 0.55
-		rev.spread = 0.45
-		rev.wet = 0.14
-		rev.dry = 0.92
+		rev.predelay_msec = 20.0
+		rev.predelay_feedback = 0.05
+		rev.room_size = 0.22
+		rev.damping = 0.68
+		rev.spread = 0.65
+		rev.hipass = 0.14
+		rev.wet = 0.08
+		rev.dry = 0.95
 		AudioServer.add_bus_effect(bus_idx, rev)
+
+		# 6: Refined harmonic shimmer reserved for Aetherium (disabled by default)
+		var chorus := AudioEffectChorus.new()
+		chorus.voice_count = 2
+		chorus.dry = 0.95
+		chorus.wet = 0.08
+		chorus.set_voice_delay_ms(0, 11.0)
+		chorus.set_voice_rate_hz(0, 0.70)
+		chorus.set_voice_depth_ms(0, 0.9)
+		chorus.set_voice_level_db(0, -6.5)
+		chorus.set_voice_cutoff_hz(0, 6800.0)
+		chorus.set_voice_pan(0, -0.35)
+		chorus.set_voice_delay_ms(1, 16.5)
+		chorus.set_voice_rate_hz(1, 1.05)
+		chorus.set_voice_depth_ms(1, 1.1)
+		chorus.set_voice_level_db(1, -7.0)
+		chorus.set_voice_cutoff_hz(1, 6800.0)
+		chorus.set_voice_pan(1, 0.35)
+		AudioServer.add_bus_effect(bus_idx, chorus)
+		AudioServer.set_bus_effect_enabled(bus_idx, FX_IDX_CHORUS, false)
 	return bus_idx
+
+
+static func apply_voice_profile(profile: Dictionary) -> void:
+	var bus_idx: int = ensure_voice_ai_bus()
+	if bus_idx < 0:
+		return
+	var cnt: int = AudioServer.get_bus_effect_count(bus_idx)
+	if cnt > FX_IDX_LPF:
+		var lpf := AudioServer.get_bus_effect(bus_idx, FX_IDX_LPF) as AudioEffectLowPassFilter
+		if lpf != null:
+			lpf.cutoff_hz = float(profile.get("lp_hz", 10500.0))
+	if cnt > FX_IDX_EQ:
+		var eq := AudioServer.get_bus_effect(bus_idx, FX_IDX_EQ) as AudioEffectEQ10
+		if eq != null:
+			eq.set_band_gain_db(3, float(profile.get("eq_chest_db", 1.2)))
+			eq.set_band_gain_db(7, float(profile.get("eq_pres_db", 1.2)))
+	if cnt > FX_IDX_DIST:
+		var dist := AudioServer.get_bus_effect(bus_idx, FX_IDX_DIST) as AudioEffectDistortion
+		if dist != null:
+			dist.drive = float(profile.get("drive", 0.04))
+	if cnt > FX_IDX_CHORUS:
+		AudioServer.set_bus_effect_enabled(bus_idx, FX_IDX_CHORUS, bool(profile.get("chorus", false)))
+
+
+static func ensure_global_menu_audio(tree: SceneTree) -> AudioController:
+	if tree == null or tree.root == null:
+		return null
+	var existing := tree.root.get_node_or_null("GlobalMenuAudio") as AudioController
+	if existing != null and is_instance_valid(existing):
+		return existing
+	var ctrl := AudioController.new()
+	ctrl.name = "GlobalMenuAudio"
+	tree.root.add_child(ctrl)
+	return ctrl
+
+
+static func play_global_voice_cue(tree: SceneTree, voice_path: String, chime_key: String = "menu_confirm", gain: float = 0.90) -> void:
+	var ctrl := ensure_global_menu_audio(tree)
+	if ctrl == null:
+		return
+	ctrl.play_comms_voice(voice_path, chime_key, gain, -1)
 
 
 func _ready() -> void:
@@ -82,37 +276,177 @@ func _ready() -> void:
 	_charge_player.volume_db = -14.0
 	add_child(_charge_player)
 
+	_carrier_player = AudioStreamPlayer.new()
+	_carrier_player.name = "CommsCarrierPlayer"
+	_carrier_player.stream = _clips.get("comms_carrier_bed")
+	_carrier_player.volume_db = -60.0
+	add_child(_carrier_player)
+
 	_voice_player = AudioStreamPlayer.new()
 	_voice_player.name = "VoiceAIPlayer"
-	_voice_player.bus = "VoiceAI"
+	_voice_player.bus = VOICE_BUS_NAME
+	_voice_player.finished.connect(_on_voice_finished)
 	add_child(_voice_player)
 
+	var settings_bus := GameSession.get_settings_bus()
+	if settings_bus != null and not settings_bus.settings_changed.is_connected(_on_settings_changed):
+		settings_bus.settings_changed.connect(_on_settings_changed)
 
-func play_faction_turn_voice(faction_id: int, gain: float = 0.95) -> void:
+
+func _exit_tree() -> void:
+	var settings_bus := GameSession.get_settings_bus()
+	if settings_bus != null and settings_bus.settings_changed.is_connected(_on_settings_changed):
+		settings_bus.settings_changed.disconnect(_on_settings_changed)
+	if _carrier_tween != null and is_instance_valid(_carrier_tween):
+		_carrier_tween.kill()
+		_carrier_tween = null
+
+
+func _on_settings_changed() -> void:
+	if get_voice_mode() == 1 and (_voice_transmission_active or (_voice_player != null and _voice_player.playing)):
+		stop_voice_transmission()
+
+
+func _start_carrier_bed(gain: float) -> void:
+	if _carrier_player == null:
+		return
+	var bed := _clips.get("comms_carrier_bed") as AudioStream
+	if bed == null:
+		return
+	if _carrier_tween != null and is_instance_valid(_carrier_tween):
+		_carrier_tween.kill()
+	_carrier_player.stream = bed
+	var vol_scale: float = clampf(gain * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
+	var target_db: float = CARRIER_BASE_DB + linear_to_db(vol_scale)
+	if not _carrier_player.playing:
+		_carrier_player.volume_db = -54.0
+		_carrier_player.play()
+	_carrier_tween = create_tween()
+	_carrier_tween.tween_property(_carrier_player, "volume_db", target_db, 0.045)
+
+
+func _stop_carrier_bed(immediate: bool = false) -> void:
+	if _carrier_player == null:
+		return
+	if _carrier_tween != null and is_instance_valid(_carrier_tween):
+		_carrier_tween.kill()
+		_carrier_tween = null
+	if immediate or not _carrier_player.playing:
+		_carrier_player.stop()
+		_carrier_player.volume_db = -60.0
+		return
+	_carrier_tween = create_tween()
+	_carrier_tween.tween_property(_carrier_player, "volume_db", -60.0, 0.14)
+	_carrier_tween.tween_callback(_carrier_player.stop)
+
+
+func _on_voice_finished() -> void:
+	if not _voice_transmission_active:
+		return
+	_voice_transmission_active = false
+	_stop_carrier_bed(false)
+	apply_voice_profile(DEFAULT_VOICE_PROFILE)
+	play_sfx("comms_ptt_out", clampf(_last_voice_gain * 0.42, 0.15, 0.55), 1.0)
+
+
+func stop_voice_transmission() -> void:
+	_voice_seq += 1
+	_voice_transmission_active = false
+	if _voice_player != null and _voice_player.playing:
+		_voice_player.stop()
+	_stop_carrier_bed(true)
+	apply_voice_profile(DEFAULT_VOICE_PROFILE)
+
+
+func play_comms_voice(voice_path: String, chime_key: String = "menu_confirm", gain: float = 0.90, faction_id: int = -1) -> void:
+	var profile: Dictionary = DEFAULT_VOICE_PROFILE
+	if faction_id >= 0:
+		profile = FACTION_VOICE_PROFILES[posmod(faction_id, FACTION_VOICE_PROFILES.size())]
+	var resolved_chime: String = chime_key if (not chime_key.is_empty() and _clips.has(chime_key)) else String(profile.get("chime", "menu_confirm"))
+	var voice_mode: int = get_voice_mode()
+
+	# Tactical Chimes Only mode: zero TTS playback, lush layered bridge chime + subtle mic click
+	if voice_mode == 1:
+		stop_voice_transmission()
+		play_sfx("comms_ptt_in", clampf(gain * 0.28, 0.12, 0.42), 1.0)
+		play_sfx(resolved_chime, clampf(gain * 0.88, 0.25, 1.15), 1.0)
+		return
+
+	# Comms Voices mode: full studio DSP rack + PTT framing + orbital carrier bed + signature chime
+	play_sfx("comms_ptt_in", clampf(gain * 0.40, 0.16, 0.52), 1.0)
+	var chime_gain: float = gain * (0.64 if faction_id >= 0 else 0.48)
+	play_sfx(resolved_chime, clampf(chime_gain, 0.20, 0.95), 1.0)
+
 	if _voice_player == null:
 		return
-	var path: String = FACTION_TURN_VOICES[posmod(faction_id, FACTION_TURN_VOICES.size())]
-	var stream: AudioStream = _voice_clips.get(path) as AudioStream
-	if stream == null and ResourceLoader.exists(path):
-		stream = load(path) as AudioStream
-		_voice_clips[path] = stream
+	var stream: AudioStream = _voice_clips.get(voice_path) as AudioStream
+	if stream == null and not voice_path.is_empty() and ResourceLoader.exists(voice_path):
+		stream = load(voice_path) as AudioStream
+		_voice_clips[voice_path] = stream
 	if stream == null:
-		play_sfx("turn_chime", 0.7)
+		stop_voice_transmission()
 		return
+
+	_voice_seq += 1
+	_last_voice_gain = gain
+	_voice_transmission_active = true
+	apply_voice_profile(profile)
+	_start_carrier_bed(gain)
+
 	_voice_player.stream = stream
+	_voice_player.pitch_scale = clampf(float(profile.get("pitch", 1.0)), 0.80, 1.25)
 	var linear: float = clampf(gain * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
 	_voice_player.volume_db = linear_to_db(linear)
 	_voice_player.play()
 
 
+func play_faction_turn_voice(faction_id: int, gain: float = 0.95) -> void:
+	var fid: int = posmod(faction_id, FACTION_TURN_VOICES.size())
+	var path: String = FACTION_TURN_VOICES[fid]
+	var chime_key: String = String(FACTION_VOICE_PROFILES[fid]["chime"])
+	play_comms_voice(path, chime_key, gain, fid)
+
+
 func play_enemy_turn_alert(gain: float = 0.82) -> void:
+	# Non-TTS multi-harmonic orbital threat radar pulse (clean in both Comms Voices & Tactical Chimes modes)
+	play_sfx("comms_ptt_in", clampf(gain * 0.24, 0.10, 0.34), 0.92)
+	play_sfx("enemy_turn", clampf(gain * 0.94, 0.25, 1.25), 1.0)
+
+
+func play_weather_event(fx_kind: String, gain: float = 0.95) -> void:
+	var key: String = fx_kind.to_lower().strip_edges()
+	if not WEATHER_VOICES.has(key):
+		key = "storm_squall"
+	var stinger_key: String = "sfx_weather_" + key
+	play_sfx(stinger_key, clampf(gain * 0.98, 0.25, 1.30), 1.0)
+
+	var voice_mode: int = get_voice_mode()
+	if voice_mode == 1:
+		stop_voice_transmission()
+		play_sfx("comms_ptt_in", clampf(gain * 0.26, 0.10, 0.38), 0.95)
+		play_sfx("enemy_turn", clampf(gain * 0.72, 0.20, 0.95), 1.06)
+		return
+
+	var voice_path: String = String(WEATHER_VOICES[key])
 	if _voice_player == null:
 		return
-	var clip: AudioStreamWAV = _clips.get("enemy_turn") as AudioStreamWAV
-	if clip == null:
+	var stream: AudioStream = _voice_clips.get(voice_path) as AudioStream
+	if stream == null and ResourceLoader.exists(voice_path):
+		stream = load(voice_path) as AudioStream
+		_voice_clips[voice_path] = stream
+	if stream == null:
 		return
-	_voice_player.stream = clip
-	var linear: float = clampf(gain * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.3)
+
+	play_sfx("comms_ptt_in", clampf(gain * 0.36, 0.14, 0.48), 1.04)
+	_voice_seq += 1
+	_last_voice_gain = gain
+	_voice_transmission_active = true
+	apply_voice_profile(ALERT_VOICE_PROFILE)
+	_start_carrier_bed(gain * 0.85)
+
+	_voice_player.stream = stream
+	_voice_player.pitch_scale = float(ALERT_VOICE_PROFILE["pitch"])
+	var linear: float = clampf(gain * 1.02 * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
 	_voice_player.volume_db = linear_to_db(linear)
 	_voice_player.play()
 
@@ -213,6 +547,19 @@ func _build_clips() -> void:
 	_clips["turn_chime"] = _synth_turn_chime()
 	_clips["enemy_turn"] = _synth_enemy_turn()
 	_clips["charge_loop"] = _synth_charge_loop()
+	_clips["comms_ptt_in"] = _synth_comms_ptt_in()
+	_clips["comms_ptt_out"] = _synth_comms_ptt_out()
+	_clips["comms_carrier_bed"] = _synth_comms_carrier_bed()
+	_clips["menu_confirm"] = _synth_menu_confirm()
+	_clips["launch_confirm"] = _synth_launch_confirm()
+	for fid in range(4):
+		_clips["faction_chime_%d" % fid] = _synth_faction_chime(fid)
+	_clips["sfx_weather_solar_flare"] = _synth_weather_solar_flare()
+	_clips["sfx_weather_meteor_shower"] = _synth_weather_meteor_shower()
+	_clips["sfx_weather_storm_squall"] = _synth_weather_storm_squall()
+	_clips["sfx_weather_lightning_storm"] = _synth_weather_lightning_storm()
+	_clips["sfx_weather_seismic_quake"] = _synth_weather_seismic_quake()
+	_clips["sfx_weather_cryo_geyser"] = _synth_weather_cryo_geyser()
 
 
 func _make_wav(samples: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
@@ -220,7 +567,10 @@ func _make_wav(samples: PackedFloat32Array, loop: bool = false) -> AudioStreamWA
 	var bytes := PackedByteArray()
 	bytes.resize(n * 2)
 	for i in range(n):
-		var v: int = clampi(int(round(samples[i] * 32767.0)), -32768, 32767)
+		var s: float = samples[i]
+		if is_nan(s) or is_inf(s):
+			s = 0.0
+		var v: int = clampi(int(round(s * 32767.0)), -32768, 32767)
 		bytes[i * 2] = v & 0xFF
 		bytes[i * 2 + 1] = (v >> 8) & 0xFF
 	var wav := AudioStreamWAV.new()
@@ -236,39 +586,44 @@ func _make_wav(samples: PackedFloat32Array, loop: bool = false) -> AudioStreamWA
 
 
 func _synth_launch() -> AudioStreamWAV:
-	# Textured futuristic mechanical dispatch: low-mid breech double-clack + chest-thumping piston + 520->140Hz pneumatic turbine sweep
-	var dur: float = 0.36
+	# Studio-layered orbital catapult dispatch: heavy 44-130Hz sub piston + metallic breech snap + sweeping turbine rush + room tail
+	var dur: float = 0.44
 	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 2027)
+	var pn := _make_pink_noise(n, 2039)
+	var snap_bp := _biquad_const(wn, 1950.0, 1.3, 1)
+	var sweep_f := PackedFloat32Array()
+	sweep_f.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		sweep_f[i] = 175.0 + 780.0 * exp(-t * 6.8)
+	var rush_bp := _biquad_sweep(pn, sweep_f, 1.5, 1)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var phase_sub: float = 0.0
 	var phase_turb: float = 0.0
-	var lp1: float = 0.0
-	var lp2: float = 0.0
-	var seed_val: int = 2027
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var u: float = t / dur
-		# 1. Mechanical breech double-clack (at 0ms and 22ms, low-mid 240/380Hz)
-		var c1: float = exp(-t * 110.0) * (sin(TAU * 240.0 * t) * 0.65 + sin(TAU * 380.0 * t) * 0.35)
-		var t2: float = maxf(0.0, t - 0.022)
-		var c2: float = (1.0 if t >= 0.022 else 0.0) * exp(-t2 * 95.0) * (sin(TAU * 210.0 * t2) * 0.65 + sin(TAU * 330.0 * t2) * 0.35)
-		# 2. Chest-thumping piston kick (135Hz -> 48Hz)
-		var sub_f: float = lerpf(135.0, 48.0, pow(u, 0.40))
+		var atk: float = minf(1.0, t * 480.0)
+		# 1. Crisp mechanical breech double-clack (0ms & 20ms) + high metallic transient
+		var c1: float = atk * exp(-t * 115.0) * (sin(TAU * 250.0 * t) * 0.58 + sin(TAU * 420.0 * t) * 0.34 + snap_bp[i] * 1.45)
+		var t2: float = maxf(0.0, t - 0.020)
+		var c2: float = (minf(1.0, t2 * 450.0) * exp(-t2 * 95.0) * (sin(TAU * 215.0 * t2) * 0.56 + sin(TAU * 355.0 * t2) * 0.30)) if t >= 0.020 else 0.0
+		# 2. Deep chest-thumping piston sub-kick (128Hz -> 44Hz)
+		var sub_f: float = lerpf(128.0, 44.0, pow(u, 0.38))
 		phase_sub += TAU * sub_f / float(SAMPLE_RATE)
-		var sub_env: float = minf(1.0, t * 320.0) * exp(-u * 4.8)
-		var piston: float = (sin(phase_sub) * 0.80 + sin(phase_sub * 2.0) * 0.28) * sub_env
-		# 3. Warm descending pneumatic turbine/rail sweep (520Hz -> 140Hz) + low-mid air rush
-		var turb_f: float = lerpf(520.0, 140.0, pow(u, 0.55))
+		var sub_env: float = minf(1.0, t * 340.0) * exp(-u * 4.5)
+		var piston: float = (sin(phase_sub) * 0.84 + sin(phase_sub * 2.0) * 0.32 + sin(phase_sub * 3.0) * 0.12) * sub_env
+		# 3. Pneumatic rail-turbine sweep + filtered air-rush tail
+		var turb_f: float = lerpf(560.0, 145.0, pow(u, 0.52))
 		phase_turb += TAU * turb_f / float(SAMPLE_RATE)
-		var turb_env: float = minf(1.0, maxf(0.0, (t - 0.015) * 65.0)) * pow(1.0 - u, 1.55)
-		seed_val = (seed_val * 1103515245 + 12345) & 0x7FFFFFFF
-		var noise: float = (float(seed_val) / float(0x3FFFFFFF)) - 1.0
-		lp1 = lp1 + (noise - lp1) * lerpf(0.16, 0.04, u)
-		lp2 = lp2 + (lp1 - lp2) * 0.35
-		var s: float = (c1 + c2 * 0.85) * 0.55 + piston * 0.82 + (sin(phase_turb) * 0.24 + lp2 * 1.15) * turb_env
-		buf[i] = clampf(tanh(s * 1.38) * 0.90, -0.95, 0.95)
-	return _make_wav(buf)
+		var turb_env: float = minf(1.0, maxf(0.0, (t - 0.012) * 70.0)) * pow(1.0 - u, 1.45)
+		var tail: float = (sin(phase_turb) * 0.24 + rush_bp[i] * 2.8) * turb_env
+		buf[i] = tanh(((c1 + c2 * 0.82) * 0.52 + piston * 0.86 + tail * 0.80) * 1.32)
+	buf = _biquad_const(buf, 30.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.18)
+	return _make_wav(_normalize_peak(buf, 0.90))
 
 
 func _make_white_noise(n: int, seed_start: int) -> PackedFloat32Array:
@@ -730,100 +1085,562 @@ func _synth_repair_launch() -> AudioStreamWAV:
 
 
 func _synth_tether_fry() -> AudioStreamWAV:
-	var dur: float = 0.52
+	# Multi-layered high-voltage conduit overload: sharp arc snap + 110Hz transformer groan + surging plasma crackle
+	var dur: float = 0.62
 	var n: int = int(dur * SAMPLE_RATE)
+	var wn1 := _make_white_noise(n, 7711)
+	var wn2 := _make_white_noise(n, 7727)
+	var arc_mid := _biquad_const(wn1, 2250.0, 1.4, 1)
+	var arc_hi := _biquad_const(wn2, 4350.0, 1.3, 1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7733
+	var gate_grid: Array[float] = []
+	for k in range(58):
+		gate_grid.append(pow(rng.randf_range(0.08, 1.0), 1.35))
+	var gates := _interp_grid(gate_grid, n)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	var seed_val: int = 7711
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var u: float = t / dur
-		seed_val = (seed_val * 1103515245 + 12345) & 0x7FFFFFFF
-		var noise: float = (float(seed_val) / float(0x3FFFFFFF)) - 1.0
-		var crackle: float = 1.0 if absf(noise) > 0.78 else 0.18
-		var buzz: float = sin(TAU * (120.0 + sin(t * 90.0) * 45.0) * t) * 0.45
-		var hiss: float = noise * crackle * 0.85
-		var env: float = minf(1.0, t * 50.0) * (1.0 - u * 0.88)
-		buf[i] = clampf((buzz + hiss) * env * 0.65, -0.95, 0.95)
-	return _make_wav(buf)
+		var snap: float = minf(1.0, t * 500.0) * exp(-t * 32.0) * (arc_mid[i] * 3.8 + sin(TAU * 1420.0 * t) * 0.42)
+		var sub_hum: float = tanh((sin(TAU * 82.0 * t) * 0.55 + sin(TAU * 164.0 * t) * 0.40 + sin(TAU * 246.0 * t) * 0.25) * 2.1) * minf(1.0, t * 90.0) * exp(-u * 2.1) * 0.36
+		var crackle: float = (arc_mid[i] * 2.2 + arc_hi[i] * 1.9) * gates[i] * minf(1.0, t * 140.0) * exp(-u * 1.3)
+		buf[i] = tanh((snap + sub_hum + crackle) * 1.28)
+	buf = _biquad_const(buf, 36.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.20)
+	return _make_wav(_normalize_peak(buf, 0.88))
 
 
 func _synth_emp_zap() -> AudioStreamWAV:
-	var dur: float = 0.36
+	# Punchy electromagnetic shockwave: deep sub-drop (150->44Hz) + jagged plasma spark + resonant harmonic zap ring
+	var dur: float = 0.48
 	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 7817)
+	var spark_hi := _biquad_const(wn, 3200.0, 1.5, 1)
+	var spark_mid := _biquad_const(wn, 1450.0, 2.0, 1)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	var phase: float = 0.0
+	var ph_sub: float = 0.0
+	var ph_zap: float = 0.0
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var u: float = t / dur
-		var freq: float = lerpf(420.0, 62.0, pow(u, 0.45))
-		phase += TAU * freq / float(SAMPLE_RATE)
-		var env: float = minf(1.0, t * 120.0) * exp(-u * 4.2)
-		var w: float = (sin(phase) * 0.75 + 0.30 * sin(phase * 2.0)) * env * 0.68
-		buf[i] = clampf(w, -0.95, 0.95)
-	return _make_wav(buf)
+		var f_sub: float = lerpf(150.0, 44.0, pow(u, 0.42))
+		var f_zap: float = lerpf(640.0, 96.0, pow(u, 0.50))
+		ph_sub += TAU * f_sub / float(SAMPLE_RATE)
+		ph_zap += TAU * f_zap / float(SAMPLE_RATE)
+		var sub_env: float = minf(1.0, t * 320.0) * exp(-u * 3.8)
+		var zap_env: float = minf(1.0, t * 420.0) * exp(-u * 5.2)
+		var sub_body: float = (sin(ph_sub) * 0.82 + sin(ph_sub * 2.0) * 0.28) * sub_env
+		var zap_tone: float = (sin(ph_zap) * 0.55 + sin(ph_zap * 2.01) * 0.28 + sin(ph_zap * 3.0) * 0.14) * zap_env
+		var crack: float = (spark_hi[i] * 2.4 + spark_mid[i] * 2.0) * minf(1.0, t * 500.0) * exp(-t * 18.0)
+		buf[i] = tanh((sub_body * 0.85 + zap_tone * 0.65 + crack * 0.72) * 1.25)
+	buf = _biquad_const(buf, 32.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.22)
+	return _make_wav(_normalize_peak(buf, 0.88))
+
+
+func _add_room_tail(buf: PackedFloat32Array, wet: float = 0.18) -> PackedFloat32Array:
+	# Tight orbital bridge early-reflection micro-reverb (3 prime-spaced damped taps)
+	var n: int = buf.size()
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var d1: int = int(0.017 * SAMPLE_RATE)
+	var d2: int = int(0.029 * SAMPLE_RATE)
+	var d3: int = int(0.043 * SAMPLE_RATE)
+	var lp: float = 0.0
+	for i in range(n):
+		var refl: float = 0.0
+		if i >= d1:
+			refl += buf[i - d1] * 0.50
+		if i >= d2:
+			refl += buf[i - d2] * 0.34
+		if i >= d3:
+			refl += buf[i - d3] * 0.22
+		lp = lp + (refl - lp) * 0.30
+		out[i] = buf[i] * (1.0 - wet * 0.25) + lp * wet
+	return out
+
+
+func _add_rich_note(
+	buf: PackedFloat32Array,
+	t0: float,
+	note_dur: float,
+	freq: float,
+	gain: float,
+	warm_2nd: float = 0.30,
+	bell_3rd: float = 0.14,
+	detune_ratio: float = 0.0035,
+	attack_rate: float = 95.0,
+	decay_rate: float = 4.6
+) -> void:
+	# Multi-harmonic detuned unison voice for warm studio-grade orbital chimes
+	var n: int = buf.size()
+	var i0: int = clampi(int(t0 * SAMPLE_RATE), 0, n)
+	var m: int = mini(n - i0, int(note_dur * SAMPLE_RATE))
+	if m <= 2:
+		return
+	var f_lo: float = freq * (1.0 - detune_ratio)
+	var f_hi: float = freq * (1.0 + detune_ratio)
+	for j in range(m):
+		var lt: float = float(j) / float(SAMPLE_RATE)
+		var lu: float = float(j) / float(m - 1)
+		var atk: float = minf(1.0, lt * attack_rate)
+		var rel: float = minf(1.0, (1.0 - lu) * 14.0)
+		var env: float = atk * exp(-lu * decay_rate) * rel
+		var fund: float = 0.52 * sin(TAU * f_lo * lt) + 0.48 * sin(TAU * f_hi * lt + 0.35)
+		var h2: float = sin(TAU * freq * 2.0 * lt + 0.12) * warm_2nd * exp(-lu * 1.4)
+		var h3: float = sin(TAU * freq * 3.0 * lt + 0.27) * bell_3rd * exp(-lu * 2.6)
+		buf[i0 + j] += (fund + h2 + h3) * env * gain
+
+
+func _synth_comms_ptt_in() -> AudioStreamWAV:
+	# ~55ms crisp, non-fatiguing tactical bridge mic-key click + filtered squelch carrier lock
+	var dur: float = 0.055
+	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 9101)
+	var squelch_air := _biquad_const(wn, 2050.0, 2.2, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var ph: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = t / dur
+		# Soft mechanical key switch micro-transient (0..9ms)
+		var sw_env: float = minf(1.0, t * 900.0) * exp(-t * 260.0)
+		var sw: float = (sin(TAU * 580.0 * t) * 0.58 + sin(TAU * 1380.0 * t) * 0.34) * sw_env
+		# Smooth upward radio carrier lock chirp (4..48ms)
+		var chirp: float = 0.0
+		if t >= 0.004 and t <= 0.048:
+			var lu: float = (t - 0.004) / 0.044
+			var cf: float = lerpf(880.0, 1260.0, lu)
+			ph += TAU * cf / float(SAMPLE_RATE)
+			var c_env: float = sin(PI * lu)
+			chirp = (sin(ph) * 0.46 + sin(ph * 2.0) * 0.12) * c_env
+		var air_env: float = sin(PI * clampf(u, 0.0, 1.0)) * 0.35
+		buf[i] = sw * 0.72 + chirp * 0.52 + squelch_air[i] * air_env
+	buf = _biquad_const(buf, 260.0, 0.707, 2)
+	buf = _biquad_const(buf, 3600.0, 0.707, 0)
+	return _make_wav(_normalize_peak(buf, 0.58))
+
+
+func _synth_comms_ptt_out() -> AudioStreamWAV:
+	# ~75ms subtle radio unkey tail + faint band-limited static decay
+	var dur: float = 0.075
+	var n: int = int(dur * SAMPLE_RATE)
+	var pn := _make_pink_noise(n, 9203)
+	var tail_air := _biquad_const(pn, 1650.0, 1.6, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var ph: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = t / dur
+		var rel_env: float = minf(1.0, t * 750.0) * exp(-t * 210.0)
+		var rel_click: float = (sin(TAU * 460.0 * t) * 0.52 + sin(TAU * 1020.0 * t) * 0.28) * rel_env
+		var down_chirp: float = 0.0
+		if t >= 0.006 and t <= 0.058:
+			var lu: float = (t - 0.006) / 0.052
+			var cf: float = lerpf(1080.0, 740.0, lu)
+			ph += TAU * cf / float(SAMPLE_RATE)
+			down_chirp = sin(ph) * sin(PI * lu) * 0.36
+		var static_env: float = minf(1.0, t * 180.0) * exp(-t * 38.0) * (1.0 - u)
+		buf[i] = rel_click * 0.62 + down_chirp * 0.45 + tail_air[i] * static_env * 1.45
+	buf = _biquad_const(buf, 240.0, 0.707, 2)
+	buf = _biquad_const(buf, 3400.0, 0.707, 0)
+	return _make_wav(_normalize_peak(buf, 0.48))
+
+
+func _synth_comms_carrier_bed() -> AudioStreamWAV:
+	# Seamless looping band-limited orbital radio hiss + faint bridge carrier hum (played at -26 dB behind voice)
+	var cycles: int = 176
+	var hum_freq: float = 110.0
+	var dur: float = float(cycles) / hum_freq # 1.600s exact integer loop
+	var n: int = int(round(dur * SAMPLE_RATE))
+	var xf: int = int(0.18 * SAMPLE_RATE)
+	var raw_pn := _make_pink_noise(n + xf, 9311)
+	raw_pn = _biquad_const(raw_pn, 420.0, 0.707, 2)
+	raw_pn = _biquad_const(raw_pn, 2850.0, 0.707, 0)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var u: float = float(i) / float(n)
+		var hiss: float = raw_pn[i]
+		if i < xf:
+			var w: float = float(i) / float(maxi(1, xf))
+			var fade_in: float = sin(w * PI * 0.5)
+			var fade_out: float = cos(w * PI * 0.5)
+			hiss = raw_pn[i] * fade_in + raw_pn[n + i] * fade_out
+		var ph: float = TAU * float(cycles) * u
+		var drift: float = 0.92 + 0.08 * sin(TAU * 2.0 * u)
+		var hum: float = (sin(ph) * 0.16 + sin(ph * 2.0) * 0.08 + sin(ph * 3.0) * 0.03) * drift
+		buf[i] = hiss * 1.35 + hum
+	return _make_wav(_normalize_peak(buf, 0.55), true)
+
+
+func _synth_faction_chime(faction_id: int) -> AudioStreamWAV:
+	# Distinct studio-mastered multi-harmonic signature chime per faction (with sub weight + room air)
+	var fid: int = posmod(faction_id, 4)
+	var dur: float = 0.64
+	var n: int = int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+
+	if fid == 0:
+		# IRONWORKS: Heavy forged titanium anvil fifth + commanding foundry brass bloom
+		var clack_n := _biquad_const(_make_white_noise(n, 9401), 920.0, 2.0, 1)
+		for i in range(mini(n, int(0.035 * SAMPLE_RATE))):
+			var t: float = float(i) / float(SAMPLE_RATE)
+			buf[i] += clack_n[i] * minf(1.0, t * 1200.0) * exp(-t * 140.0) * 0.55
+		_add_rich_note(buf, 0.000, 0.54, 110.00, 0.44, 0.25, 0.08, 0.0025, 110.0, 3.6) # A2 sub foundation
+		_add_rich_note(buf, 0.000, 0.44, 220.00, 0.46, 0.40, 0.24, 0.0040, 140.0, 4.4) # A3 forge body
+		_add_rich_note(buf, 0.045, 0.46, 329.63, 0.42, 0.36, 0.22, 0.0042, 130.0, 4.2) # E4 steel fifth
+		_add_rich_note(buf, 0.115, 0.50, 440.00, 0.36, 0.30, 0.18, 0.0048, 100.0, 4.5) # A4 commanding octave
+		for i in range(n):
+			buf[i] = tanh(buf[i] * 1.18)
+		buf = _add_room_tail(buf, 0.22)
+		return _make_wav(_normalize_peak(buf, 0.86))
+
+	elif fid == 1:
+		# BIOSPHERE: Warm organic crystalline major-9th triad bloom over velvet cello sub
+		_add_rich_note(buf, 0.000, 0.60, 146.83, 0.40, 0.22, 0.05, 0.0030, 55.0, 3.2)  # D3 warm sub pad
+		_add_rich_note(buf, 0.000, 0.48, 293.66, 0.40, 0.28, 0.10, 0.0036, 85.0, 4.0)  # D4
+		_add_rich_note(buf, 0.065, 0.48, 369.99, 0.38, 0.26, 0.10, 0.0038, 85.0, 4.0)  # F#4
+		_add_rich_note(buf, 0.130, 0.48, 440.00, 0.38, 0.24, 0.09, 0.0040, 80.0, 4.1)  # A4
+		_add_rich_note(buf, 0.195, 0.44, 554.37, 0.32, 0.20, 0.08, 0.0042, 75.0, 4.4)  # C#5 lush 7th
+		buf = _biquad_const(buf, 4200.0, 0.707, 0)
+		buf = _add_room_tail(buf, 0.26)
+		return _make_wav(_normalize_peak(buf, 0.84))
+
+	elif fid == 2:
+		# AETHERIUM: Crisp resonant cryo-glass harmonic shimmer (C3 sub + G4-C5-G5-B5 crystalline cascade)
+		_add_rich_note(buf, 0.000, 0.58, 130.81, 0.36, 0.18, 0.06, 0.0028, 80.0, 3.4)  # C3 sub anchor
+		_add_rich_note(buf, 0.000, 0.46, 392.00, 0.38, 0.26, 0.18, 0.0052, 130.0, 4.2) # G4
+		_add_rich_note(buf, 0.055, 0.50, 523.25, 0.40, 0.24, 0.16, 0.0056, 120.0, 4.0) # C5
+		_add_rich_note(buf, 0.115, 0.50, 783.99, 0.34, 0.20, 0.14, 0.0060, 115.0, 4.3) # G5 shimmer
+		_add_rich_note(buf, 0.175, 0.46, 987.77, 0.24, 0.16, 0.10, 0.0064, 100.0, 4.8) # B5 glass crown
+		buf = _add_room_tail(buf, 0.28)
+		return _make_wav(_normalize_peak(buf, 0.82))
+
+	else:
+		# RUSTBELT: Gritty heavy hydraulic relay double-click + industrial salvage bass fifth
+		var grit_n := _biquad_const(_make_white_noise(n, 9409), 640.0, 1.8, 1)
+		for i in range(n):
+			var t: float = float(i) / float(SAMPLE_RATE)
+			var c1: float = minf(1.0, t * 1200.0) * exp(-t * 165.0)
+			var t2: float = maxf(0.0, t - 0.065)
+			var c2: float = (minf(1.0, t2 * 1200.0) * exp(-t2 * 145.0)) if t >= 0.065 else 0.0
+			buf[i] += grit_n[i] * (c1 * 0.52 + c2 * 0.42)
+		_add_rich_note(buf, 0.000, 0.56, 92.50, 0.48, 0.34, 0.14, 0.0032, 120.0, 3.4)  # F#2 heavy sub
+		_add_rich_note(buf, 0.018, 0.46, 185.00, 0.46, 0.46, 0.26, 0.0046, 130.0, 4.0) # F#3 gritty body
+		_add_rich_note(buf, 0.095, 0.50, 277.18, 0.42, 0.42, 0.24, 0.0048, 115.0, 4.2) # C#4 industrial fifth
+		for i in range(n):
+			buf[i] = tanh(buf[i] * 1.42)
+		buf = _biquad_const(buf, 2800.0, 0.707, 0)
+		buf = _add_room_tail(buf, 0.18)
+		return _make_wav(_normalize_peak(buf, 0.86))
+
+
+func _synth_menu_confirm() -> AudioStreamWAV:
+	# Sleek orbital bridge menu acknowledgment chime (warm sub + luminous glass-titanium triad)
+	var dur: float = 0.44
+	var n: int = int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	_add_rich_note(buf, 0.000, 0.38, 130.81, 0.36, 0.20, 0.06, 0.0025, 110.0, 4.2) # C3 warm sub
+	_add_rich_note(buf, 0.000, 0.32, 329.63, 0.40, 0.28, 0.14, 0.0040, 140.0, 4.8) # E4
+	_add_rich_note(buf, 0.055, 0.35, 493.88, 0.38, 0.26, 0.14, 0.0044, 135.0, 4.6) # B4
+	_add_rich_note(buf, 0.110, 0.33, 659.25, 0.32, 0.22, 0.12, 0.0048, 120.0, 5.0) # E5
+	buf = _add_room_tail(buf, 0.22)
+	return _make_wav(_normalize_peak(buf, 0.82))
+
+
+func _synth_launch_confirm() -> AudioStreamWAV:
+	# Dramatic mission-launch orbital bridge telemetry chord (deep ignition sub + heroic rising fifth)
+	var dur: float = 0.66
+	var n: int = int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	_add_rich_note(buf, 0.000, 0.62, 82.41, 0.46, 0.28, 0.10, 0.0026, 65.0, 3.0)   # E2 deep orbital weight
+	_add_rich_note(buf, 0.000, 0.52, 246.94, 0.40, 0.32, 0.16, 0.0040, 110.0, 3.8) # B3
+	_add_rich_note(buf, 0.070, 0.54, 329.63, 0.44, 0.32, 0.16, 0.0044, 105.0, 3.6) # E4
+	_add_rich_note(buf, 0.145, 0.50, 493.88, 0.42, 0.28, 0.16, 0.0048, 100.0, 3.9) # B4
+	_add_rich_note(buf, 0.215, 0.44, 659.25, 0.32, 0.22, 0.12, 0.0052, 95.0, 4.4)  # E5
+	for i in range(n):
+		buf[i] = tanh(buf[i] * 1.12)
+	buf = _add_room_tail(buf, 0.25)
+	return _make_wav(_normalize_peak(buf, 0.88))
 
 
 func _synth_ui_click() -> AudioStreamWAV:
-	var dur: float = 0.055
+	# Tactile aerospace console switch: micro sub-thump + metallic body + crisp damped glass click + subtle air
+	var dur: float = 0.075
 	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 9501)
+	var air_snap := _biquad_const(wn, 2600.0, 1.8, 1)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var u: float = t / dur
-		var env: float = minf(1.0, t * 400.0) * exp(-u * 10.0)
-		var s: float = (sin(TAU * 340.0 * t) * 0.65 + sin(TAU * 680.0 * t) * 0.35) * env * 0.45
-		buf[i] = clampf(s, -0.95, 0.95)
-	return _make_wav(buf)
+		var env_sub: float = minf(1.0, t * 650.0) * exp(-u * 7.5)
+		var env_mid: float = minf(1.0, t * 800.0) * exp(-u * 11.5)
+		var env_hi: float = minf(1.0, t * 950.0) * exp(-u * 18.0)
+		var sub_thump: float = sin(TAU * 135.0 * t) * 0.44 * env_sub
+		var body: float = (sin(TAU * 360.0 * t) * 0.40 + sin(TAU * 720.0 * t) * 0.22) * env_mid
+		var glass_tap: float = (sin(TAU * 1440.0 * t) * 0.20 + air_snap[i] * 0.85) * env_hi
+		buf[i] = sub_thump + body + glass_tap
+	buf = _add_room_tail(buf, 0.14)
+	return _make_wav(_normalize_peak(buf, 0.62))
 
 
 func _synth_ui_error() -> AudioStreamWAV:
-	var dur: float = 0.20
-	var n: int = int(dur * SAMPLE_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	for i in range(n):
-		var t: float = float(i) / float(SAMPLE_RATE)
-		var u: float = t / dur
-		var freq: float = 125.0 if u < 0.45 else 88.0
-		var env: float = minf(1.0, t * 160.0) * (1.0 - u)
-		var s: float = (sin(TAU * freq * t) * 0.72 + sin(TAU * freq * 1.5 * t) * 0.28) * env * 0.60
-		buf[i] = clampf(s, -0.95, 0.95)
-	return _make_wav(buf)
-
-
-func _synth_turn_chime() -> AudioStreamWAV:
+	# Tactile dual-pulse bridge lockout thud (sub-bass weight + muted dissonant harmonic lock)
 	var dur: float = 0.28
 	var n: int = int(dur * SAMPLE_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
+	_add_rich_note(buf, 0.000, 0.12, 73.42, 0.42, 0.22, 0.08, 0.003, 180.0, 5.2)  # D2 sub thud
+	_add_rich_note(buf, 0.000, 0.12, 146.83, 0.46, 0.36, 0.14, 0.006, 170.0, 5.4)
+	_add_rich_note(buf, 0.000, 0.12, 155.56, 0.34, 0.26, 0.10, 0.005, 170.0, 5.4) # minor-2nd rub
+	_add_rich_note(buf, 0.120, 0.16, 65.41, 0.48, 0.24, 0.08, 0.003, 160.0, 4.6)  # C2 sub thud
+	_add_rich_note(buf, 0.120, 0.16, 110.00, 0.50, 0.38, 0.16, 0.006, 155.0, 4.8)
+	_add_rich_note(buf, 0.120, 0.16, 116.54, 0.36, 0.28, 0.10, 0.005, 155.0, 4.8)
 	for i in range(n):
-		var t: float = float(i) / float(SAMPLE_RATE)
-		var u: float = t / dur
-		var f1: float = 220.0 if u < 0.45 else 277.18
-		var env: float = minf(1.0, t * 100.0) * exp(-u * 3.8)
-		buf[i] = clampf(sin(TAU * f1 * t) * env * 0.48, -0.95, 0.95)
-	return _make_wav(buf)
+		buf[i] = tanh(buf[i] * 1.25)
+	buf = _biquad_const(buf, 2000.0, 0.707, 0)
+	buf = _add_room_tail(buf, 0.16)
+	return _make_wav(_normalize_peak(buf, 0.78))
 
 
-func _synth_enemy_turn() -> AudioStreamWAV:
-	# Single sustained, attention-getting futuristic radar/comms tone (bass + mid, no descending "fail" drop)
-	var dur: float = 0.56
+func _synth_turn_chime() -> AudioStreamWAV:
+	# Rich multi-harmonic orbital command turn motif (replaces flat single-sine beep)
+	var dur: float = 0.54
 	var n: int = int(dur * SAMPLE_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
+	_add_rich_note(buf, 0.000, 0.50, 146.83, 0.42, 0.24, 0.08, 0.0030, 90.0, 3.6)  # D3 sub anchor
+	_add_rich_note(buf, 0.000, 0.38, 293.66, 0.42, 0.30, 0.14, 0.0040, 120.0, 4.4) # D4
+	_add_rich_note(buf, 0.075, 0.42, 369.99, 0.40, 0.28, 0.14, 0.0044, 115.0, 4.2) # F#4
+	_add_rich_note(buf, 0.155, 0.38, 440.00, 0.38, 0.26, 0.14, 0.0046, 110.0, 4.4) # A4
+	buf = _add_room_tail(buf, 0.24)
+	return _make_wav(_normalize_peak(buf, 0.84))
+
+
+func _synth_enemy_turn() -> AudioStreamWAV:
+	# Cinematic deep orbital threat-radar horn/pulse (deep E2 sub + tense minor triad + sonar overtone)
+	var dur: float = 0.74
+	var n: int = int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	_add_rich_note(buf, 0.000, 0.70, 82.41, 0.56, 0.30, 0.10, 0.0030, 62.0, 2.8)   # E2 deep orbital sub
+	_add_rich_note(buf, 0.000, 0.64, 164.81, 0.44, 0.36, 0.18, 0.0048, 80.0, 3.2)  # E3 brassy body
+	_add_rich_note(buf, 0.032, 0.58, 196.00, 0.34, 0.26, 0.14, 0.0052, 76.0, 3.4)  # G3 tense minor-3rd
+	_add_rich_note(buf, 0.072, 0.60, 246.94, 0.36, 0.28, 0.14, 0.0046, 72.0, 3.4)  # B3 ominous fifth
+	_add_rich_note(buf, 0.018, 0.36, 659.25, 0.20, 0.14, 0.08, 0.0042, 145.0, 5.0) # E5 tactical sonar ping
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var pulse: float = 0.89 + 0.11 * sin(TAU * 8.5 * t)
+		buf[i] = tanh(buf[i] * pulse * 1.22)
+	buf = _biquad_const(buf, 3600.0, 0.707, 0)
+	buf = _add_room_tail(buf, 0.26)
+	return _make_wav(_normalize_peak(buf, 0.86))
+
+
+func _synth_weather_solar_flare() -> AudioStreamWAV:
+	# Cataclysmic Solar Flare: deep coronal sub-swell + blazing golden plasma choir fifth + magnetic sizzle sweep
+	var dur: float = 1.65
+	var n: int = int(dur * SAMPLE_RATE)
+	var pn := _make_pink_noise(n, 9601)
+	var f_sw := PackedFloat32Array()
+	f_sw.resize(n)
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var u: float = t / dur
-		var env: float = minf(1.0, t * 48.0) * exp(-maxf(0.0, u - 0.22) * 3.8)
-		var shimmer: float = 0.90 + 0.10 * sin(TAU * 11.0 * t)
-		var bass: float = sin(TAU * 110.0 * t) * 0.58
-		var mid: float = sin(TAU * 220.0 * t) * 0.48 + sin(TAU * 330.0 * t) * 0.18
-		var s: float = (bass + mid) * env * shimmer
-		buf[i] = clampf(tanh(s * 1.15) * 0.68, -0.95, 0.95)
-	return _make_wav(buf)
+		f_sw[i] = 680.0 + 2600.0 * sin(PI * clampf(u, 0.0, 1.0))
+	var coronal_wash := _biquad_sweep(pn, f_sw, 1.35, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	_add_rich_note(buf, 0.00, 1.55, 55.00, 0.56, 0.30, 0.12, 0.004, 18.0, 1.8)   # A1 coronal sub swell
+	_add_rich_note(buf, 0.04, 1.48, 110.00, 0.44, 0.34, 0.18, 0.005, 22.0, 2.0)  # A2 warm power
+	_add_rich_note(buf, 0.08, 1.40, 220.00, 0.36, 0.32, 0.20, 0.006, 24.0, 2.2)  # A3 flare body
+	_add_rich_note(buf, 0.14, 1.32, 329.63, 0.30, 0.28, 0.18, 0.007, 26.0, 2.4)  # E4 radiant fifth
+	_add_rich_note(buf, 0.20, 1.24, 659.25, 0.20, 0.18, 0.14, 0.008, 30.0, 2.8)  # E5 golden shimmer
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = t / dur
+		var wash_env: float = sin(PI * clampf(u, 0.0, 1.0)) * minf(1.0, t * 14.0)
+		var pulse: float = 0.88 + 0.12 * sin(TAU * 6.0 * t)
+		buf[i] = tanh((buf[i] * pulse + coronal_wash[i] * wash_env * 2.2) * 1.25)
+	buf = _biquad_const(buf, 30.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.28)
+	return _make_wav(_normalize_peak(buf, 0.90))
+
+
+func _synth_weather_meteor_shower() -> AudioStreamWAV:
+	# Cataclysmic Meteor Shower: hypersonic incoming Doppler streaks + 3 staggered deep crater booms + debris
+	var dur: float = 1.80
+	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 9613)
+	var pn := _make_pink_noise(n, 9623)
+	var f_whoosh := PackedFloat32Array()
+	f_whoosh.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var cyc: float = fmod(t, 0.56) / 0.56
+		f_whoosh[i] = lerpf(2100.0, 220.0, pow(cyc, 0.55))
+	var streaks := _biquad_sweep(wn, f_whoosh, 2.4, 1)
+	var boom_sub := _biquad_const(pn, 62.0, 1.1, 1)
+	var boom_crackle := _biquad_const(wn, 920.0, 1.0, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var impacts := [0.28, 0.74, 1.18]
+	var ph_imp: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = t / dur
+		var s: float = streaks[i] * 1.45 * minf(1.0, t * 22.0) * (1.0 - u * 0.45)
+		for k in range(impacts.size()):
+			var t0: float = float(impacts[k])
+			if t >= t0:
+				var dt: float = t - t0
+				var imp_env: float = minf(1.0, dt * 260.0) * exp(-dt * 4.4)
+				var gain_k: float = 1.0 if k == 1 else 0.82
+				var kick_f: float = 42.0 + 78.0 * exp(-dt * 16.0)
+				ph_imp += TAU * kick_f / float(SAMPLE_RATE)
+				s += (sin(ph_imp) * 0.65 + boom_sub[i] * 4.2 + boom_crackle[i] * exp(-dt * 12.0) * 1.8) * imp_env * gain_k
+		var tail_fade: float = minf(1.0, maxf(0.0, (dur - t) * 12.0))
+		buf[i] = tanh(s * 1.20) * tail_fade
+	buf = _biquad_const(buf, 28.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.24)
+	return _make_wav(_normalize_peak(buf, 0.92))
+
+
+func _synth_weather_storm_squall() -> AudioStreamWAV:
+	# Cataclysmic Storm Squall: heavy sub-pressure gale rumble + sweeping atmospheric howl + ominous warning chord
+	var dur: float = 1.85
+	var n: int = int(dur * SAMPLE_RATE)
+	var pn1 := _make_pink_noise(n, 9631)
+	var pn2 := _make_pink_noise(n, 9643)
+	var f_howl := PackedFloat32Array()
+	f_howl.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		f_howl[i] = 460.0 + 360.0 * sin(TAU * 0.62 * t) + 140.0 * sin(TAU * 1.55 * t)
+	var gale_sub := _biquad_const(pn1, 78.0, 0.85, 0)
+	var gale_howl := _biquad_sweep(pn2, f_howl, 2.6, 1)
+	var gale_air := _biquad_const(pn1, 1650.0, 0.9, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	_add_rich_note(buf, 0.02, 1.65, 65.41, 0.36, 0.20, 0.08, 0.004, 14.0, 1.6)  # C2 ominous wind sub
+	_add_rich_note(buf, 0.08, 1.50, 196.00, 0.22, 0.18, 0.10, 0.006, 18.0, 2.0) # G3 distant storm horn
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var u: float = t / dur
+		var env: float = minf(1.0, t * 7.5) * minf(1.0, maxf(0.0, (dur - t) * 4.5))
+		var gust: float = 0.68 + 0.32 * sin(TAU * 1.15 * t + 0.4)
+		var wind: float = (gale_sub[i] * 3.8 + gale_howl[i] * 3.4 + gale_air[i] * 1.35) * env * gust
+		buf[i] = tanh((buf[i] * 0.72 + wind) * 1.18)
+	buf = _biquad_const(buf, 28.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.26)
+	return _make_wav(_normalize_peak(buf, 0.90))
+
+
+func _synth_weather_lightning_storm() -> AudioStreamWAV:
+	# Cataclysmic Lightning / Ion Storm: 3 jagged high-voltage crack snaps + 120Hz arc hum + rolling sub thunder
+	var dur: float = 1.65
+	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 9661)
+	var pn := _make_pink_noise(n, 9677)
+	var snap_hi := _biquad_const(wn, 3400.0, 1.1, 1)
+	var snap_mid := _biquad_const(wn, 1280.0, 1.3, 1)
+	var thunder_lo := _biquad_const(pn, 88.0, 0.85, 0)
+	var thunder_sub := _biquad_const(pn, 48.0, 1.2, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var strikes := [0.04, 0.36, 0.76]
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var s: float = 0.0
+		for k in range(strikes.size()):
+			var t0: float = float(strikes[k])
+			if t >= t0:
+				var dt: float = t - t0
+				var g: float = 1.0 if k == 0 else (0.78 if k == 1 else 0.88)
+				var crack: float = minf(1.0, dt * 650.0) * exp(-dt * 24.0) * (snap_hi[i] * 3.6 + snap_mid[i] * 2.8)
+				var arc: float = minf(1.0, dt * 320.0) * exp(-dt * 11.0) * tanh((sin(TAU * 120.0 * dt) + 0.6 * sin(TAU * 240.0 * dt)) * 2.2) * 0.38
+				var rumble: float = minf(1.0, dt * 28.0) * exp(-dt * 2.6) * (thunder_lo[i] * 4.4 + thunder_sub[i] * 3.8)
+				s += (crack + arc + rumble) * g
+		var fade_out: float = minf(1.0, maxf(0.0, (dur - t) * 8.0))
+		buf[i] = tanh(s * 1.24) * fade_out
+	buf = _biquad_const(buf, 28.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.25)
+	return _make_wav(_normalize_peak(buf, 0.92))
+
+
+func _synth_weather_seismic_quake() -> AudioStreamWAV:
+	# Cataclysmic Seismic Quake: massive tectonic subterranean 36-78Hz groan + basalt rock-grinding surges
+	var dur: float = 1.90
+	var n: int = int(dur * SAMPLE_RATE)
+	var pn1 := _make_pink_noise(n, 9689)
+	var pn2 := _make_pink_noise(n, 9719)
+	var sub_groan := _biquad_const(pn1, 46.0, 1.3, 1)
+	var low_mass := _biquad_const(pn2, 115.0, 0.85, 0)
+	var rock_grit := _biquad_const(pn1, 340.0, 1.4, 1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9721
+	var surge_g: Array[float] = []
+	for _k in range(52):
+		surge_g.append(rng.randf_range(0.35, 1.0))
+	var surges := _interp_grid(surge_g, n)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var ph: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = minf(1.0, t * 9.0) * minf(1.0, maxf(0.0, (dur - t) * 3.8))
+		var f_sub: float = 40.0 + 16.0 * sin(TAU * 1.8 * t) + 10.0 * sin(TAU * 4.3 * t)
+		ph += TAU * f_sub / float(SAMPLE_RATE)
+		var tremor: float = (sin(ph) * 0.58 + sin(ph * 2.0) * 0.26) * (0.70 + 0.30 * sin(TAU * 7.5 * t))
+		var mass: float = (sub_groan[i] * 5.2 + low_mass[i] * 4.2 + rock_grit[i] * 2.1 * surges[i]) * surges[i]
+		buf[i] = tanh((tremor * 0.85 + mass) * env * 1.32)
+	buf = _biquad_const(buf, 26.0, 0.707, 2)
+	buf = _biquad_const(buf, 950.0, 0.707, 0)
+	buf = _add_room_tail(buf, 0.22)
+	return _make_wav(_normalize_peak(buf, 0.92))
+
+
+func _synth_weather_cryo_geyser() -> AudioStreamWAV:
+	# Cataclysmic Cryo-Geyser: subterranean ice-fracture crack + pressurized vapor column roar + crystalline shimmer
+	var dur: float = 1.75
+	var n: int = int(dur * SAMPLE_RATE)
+	var wn := _make_white_noise(n, 9733)
+	var pn := _make_pink_noise(n, 9749)
+	var ice_snap := _biquad_const(wn, 2400.0, 1.8, 1)
+	var f_jet := PackedFloat32Array()
+	f_jet.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		f_jet[i] = 360.0 + 1350.0 * (1.0 - exp(-t * 3.2)) * exp(-maxf(0.0, t - 0.55) * 1.4)
+	var vapor_jet := _biquad_sweep(pn, f_jet, 1.3, 1)
+	var sub_vent := _biquad_const(pn, 68.0, 1.1, 1)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	# Shimmering crystalline cryo-vapor harmonics
+	_add_rich_note(buf, 0.08, 1.45, 130.81, 0.34, 0.18, 0.08, 0.003, 35.0, 2.2)  # C3 sub vent
+	_add_rich_note(buf, 0.10, 1.30, 523.25, 0.28, 0.22, 0.16, 0.0055, 65.0, 2.8) # C5 ice shimmer
+	_add_rich_note(buf, 0.18, 1.25, 783.99, 0.24, 0.18, 0.14, 0.0060, 60.0, 3.0) # G5 crystal fifth
+	_add_rich_note(buf, 0.28, 1.18, 1046.5, 0.18, 0.14, 0.12, 0.0065, 55.0, 3.2) # C6 vapor crown
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var snap: float = minf(1.0, t * 550.0) * exp(-t * 36.0) * ice_snap[i] * 3.6
+		var jet_env: float = minf(1.0, maxf(0.0, (t - 0.03) * 16.0)) * minf(1.0, maxf(0.0, (dur - t) * 4.5))
+		var jet: float = (vapor_jet[i] * 3.2 + sub_vent[i] * 3.6) * jet_env
+		buf[i] = tanh((buf[i] * 0.85 + snap + jet) * 1.20)
+	buf = _biquad_const(buf, 30.0, 0.707, 2)
+	buf = _add_room_tail(buf, 0.28)
+	return _make_wav(_normalize_peak(buf, 0.90))
 
 
 func _synth_charge_loop() -> AudioStreamWAV:

@@ -8,5 +8,4 @@ script = ExtResource("1_j78pr")
 unit_role = "projectile"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
 mesh = ExtResource("2_3k03y")

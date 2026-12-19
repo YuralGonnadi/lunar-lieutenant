@@ -32,6 +32,8 @@ struct MatchConfig {
     int turnTimeSec = 60;  // 0=Unlimited, 30, 60
     int treatyRounds = 0;  // 0=Off, or N initial generations with no building/unit damage
     bool fogEnabled = true;
+    bool enable5eUnits = false; // Playtest toggle for 5E units (e.g., Capacitor)
+    bool geothermalVents = false; // Pregame toggle: generate raised volcanic fumarole vents instead of liquid pools
     std::string customMapPath;
     std::array<PlayerConfig, 8> players;
 };
@@ -177,6 +179,20 @@ struct SoundEvent {
     int ownerId = -1;
 };
 
+struct WeatherState {
+    bool active = false;
+    int id = -1;
+    int lastEventId = -1;
+    int generation = 0;
+    int nextWeatherGen = 4;
+    int turnsRemaining = 0;
+    std::string code;
+    std::string name;
+    std::string subtitle;
+    std::string fxKind;
+    std::vector<Vec3> strikePoints;
+};
+
 struct TurnCmd {
     int seq = 0;
     int playerId = 0;
@@ -220,6 +236,7 @@ public:
     std::vector<FlareZone> flareZones;
     std::vector<BurningTether> burningTethers;
     std::vector<SoundEvent> pendingAudio;
+    WeatherState weather;
     std::string lastEventNotice;
     ReplayLog replay;
 
@@ -263,6 +280,7 @@ public:
     void checkVictory();
     bool isTreatyActive() const { return config.treatyRounds > 0 && roundNumber <= config.treatyRounds; }
     std::vector<int> generationTurnOrder() const;
+    void triggerWeatherEvent(int slotIdx = -1);
 
 private:
     void beginNewRound();
@@ -271,6 +289,7 @@ private:
     void updateWind();
     void spawnImpact(const Projectile& p, Vec3 hitPos);
     void applyBlastDamage(int attackerId, Vec2 center, float radius, int dmg, bool applyEmp, bool applyVirus);
+    void handleSpikeImpact(const Projectile& p, Vec3 hitPos);
     void handleUtilityImpact(const Projectile& p, Vec2 center);
     void recomputeTetherConnectivity(int ownerId, int attackerId);
     void triggerHubExplosion(const Entity& hub, int attackerId);

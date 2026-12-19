@@ -52,8 +52,10 @@ var _world_root: Node3D = null
 var _pivot: Node3D = null
 var _moon_pivot: Node3D = null
 var _cam: Camera3D = null
+var _rim_light: DirectionalLight3D = null
 var _current_model: Node3D = null
 var _current_key: String = ""
+var _current_faction_id: int = -1
 var _current_color: Color = Color(0.08, 0.20, 0.48)
 var _scene_cache: Dictionary = {}
 var _angle: float = 0.4
@@ -96,12 +98,12 @@ func _ready() -> void:
 	sun.shadow_enabled = false
 	_world_root.add_child(sun)
 
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-24.0, -138.0, 0.0)
-	rim.light_energy = 0.9
-	rim.light_color = Color(0.45, 0.72, 1.0)
-	rim.shadow_enabled = false
-	_world_root.add_child(rim)
+	_rim_light = DirectionalLight3D.new()
+	_rim_light.rotation_degrees = Vector3(-24.0, -138.0, 0.0)
+	_rim_light.light_energy = 0.95
+	_rim_light.light_color = Color(0.68, 0.78, 0.94)
+	_rim_light.shadow_enabled = false
+	_world_root.add_child(_rim_light)
 
 	_cam = Camera3D.new()
 	_cam.fov = 38.0 if show_moon_backdrop else 36.0
@@ -145,10 +147,17 @@ func set_preview_unit(unit_type: int, faction_id: int, team_color: Color) -> voi
 			var sc: float = 1.0 if show_moon_backdrop else (0.95 if unit_type == 0 else (1.35 if unit_type in [1, 2, 4, 5, 6, 7, 10, 13, 14, 19, 20, 24, 25] else 1.05))
 			_current_model.scale = Vector3.ONE * sc
 	if _current_model != null and is_instance_valid(_current_model):
+		if _current_faction_id != faction_id or _current_model.get_meta("styled", false) == false:
+			_current_faction_id = faction_id
+			if _current_model.has_method("apply_faction_style"):
+				_current_model.apply_faction_style(faction_id)
+			_current_model.set_meta("styled", true)
 		if not _current_color.is_equal_approx(team_color) or _current_model.get_meta("tinted", false) == false:
 			_current_color = team_color
 			if _current_model.has_method("apply_team_color"):
 				_current_model.apply_team_color(team_color)
+			if _rim_light != null:
+				_rim_light.light_color = team_color.lightened(0.42).lerp(Color(0.84, 0.90, 0.98), 0.48)
 			_current_model.set_meta("tinted", true)
 
 

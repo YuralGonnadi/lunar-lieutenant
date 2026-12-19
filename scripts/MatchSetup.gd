@@ -34,15 +34,18 @@ var _font_bold: Font = null
 var _font_semi: Font = null
 var _preview_sim: Node = null
 var _preview_sig: String = ""
+var _last_p0_color_id: int = -1
 
 var _opt_clock: Control = null
 var _opt_wind: Control = null
 var _opt_fog: Control = null
 var _opt_size: Control = null
 var _opt_treaty: Control = null
+var _opt_5e_units: Control = null
 
 @onready var _slots_vbox: VBoxContainer = %SlotsVBox
 @onready var _setup_badge_btn: Button = %SetupBadgeBtn
+@onready var _geothermal_toggle_btn: Button = %GeothermalToggleBtn
 @onready var _graphics_toggle_btn: Button = %GraphicsToggleBtn
 @onready var _biome_card: PanelContainer = %BiomeCard
 @onready var _map_title_plate: PanelContainer = %MapTitlePlate
@@ -111,6 +114,7 @@ class _FactionGlyphIcon extends Control:
 
 
 func _ready() -> void:
+	GameSession.load_settings()
 	_load_prototype_fonts()
 	if ClassDB.class_exists(&"LLSimBridge"):
 		_preview_sim = ClassDB.instantiate(&"LLSimBridge")
@@ -143,6 +147,7 @@ func _ready() -> void:
 	_options_banner.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.28, 0.36, 0.52, 0.96), Color(0.78, 0.88, 1.0, 0.98), 4, 12.0, 2.0))
 
 	_graphics_toggle_btn.pressed.connect(_on_graphics_toggle)
+	_geothermal_toggle_btn.pressed.connect(_on_geothermal_toggle)
 	_prev_biome_btn.pressed.connect(func():
 		var count: int = GameConstants.PLANETS.size()
 		_select_planet(posmod(int(_config["biome_id"]) - 1, count))
@@ -155,9 +160,6 @@ func _ready() -> void:
 	_launch_btn.pressed.connect(_on_launch_pressed)
 
 	_refresh_all()
-	modulate.a = 0.0
-	var tw := create_tween()
-	tw.tween_property(self, "modulate:a", 1.0, 0.24)
 
 
 func _load_prototype_fonts() -> void:
@@ -219,6 +221,8 @@ func _init_default_config() -> void:
 		"turn_time_sec": 60,
 		"fog_enabled": true,
 		"treaty_rounds": 0,
+		"enable_5e_units": GameSession.enable_5e_units,
+		"geothermal_vents": GameSession.geothermal_vents,
 		"ultra_sdfgi": ultra,
 		"players": plist,
 	}
@@ -519,6 +523,19 @@ func _build_segmented_options() -> void:
 	)
 	_options_columns.add_child(_opt_fog)
 
+	_opt_5e_units = SegmentedOptionRowScript.new()
+	_opt_5e_units.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_opt_5e_units.setup("5E UNITS", [
+		{"text": "OFF", "value": false},
+		{"text": "ON (PLAYTEST)", "value": true},
+	], 1 if GameSession.enable_5e_units else 0, _font_display, _font_bold)
+	_opt_5e_units.option_selected.connect(func(_i: int, val: Variant):
+		var en: bool = bool(val)
+		_config["enable_5e_units"] = en
+		GameSession.set_enable_5e_units(en)
+	)
+	_options_columns.add_child(_opt_5e_units)
+
 
 func _active_player_count() -> int:
 	var c: int = 0
@@ -607,7 +624,14 @@ func _on_graphics_toggle() -> void:
 	_config["ultra_sdfgi"] = not bool(_config["ultra_sdfgi"])
 	var ultra: bool = bool(_config["ultra_sdfgi"])
 	GameSession.ultra_sdfgi = ultra
+	GameSession.save_settings()
 	get_tree().root.set_meta("ultra_sdfgi", ultra)
+	_refresh_sector_controls()
+
+
+func _on_geothermal_toggle() -> void:
+	var geo: bool = GameSession.toggle_geothermal_vents()
+	_config["geothermal_vents"] = geo
 	_refresh_sector_controls()
 
 
@@ -721,6 +745,15 @@ func _refresh_slots() -> void:
 	if _citadel_preview_3d != null:
 		_citadel_preview_3d.set_preview_unit(0, f0_id, l0["primary"])
 
+	# Dynamically theme Setup header badge & Launch button to Player 1's chosen livery color
+	var p0_cid: int = posmod(int(players[0]["color_id"]), LIVERIES.size())
+	if p0_cid != _last_p0_color_id:
+		_last_p0_color_id = p0_cid
+		var p0_liv: Dictionary = LIVERIES[p0_cid]
+		var p0_btn_col: Color = (p0_liv["primary"] as Color).lerp(p0_liv["emissive"] as Color, 0.72)
+		UIThemeFX.apply_candy_pill_button(_setup_badge_btn, p0_btn_col, Color(1.0, 1.0, 1.0), false)
+		UIThemeFX.apply_candy_pill_button(_launch_btn, p0_btn_col, Color(1.0, 1.0, 1.0), true)
+
 
 func _refresh_sector_controls() -> void:
 	var count: int = GameConstants.PLANETS.size()
@@ -752,9 +785,15 @@ func _refresh_sector_controls() -> void:
 		_opt_size.set_selected_value(ws)
 	if _opt_treaty != null:
 		_opt_treaty.set_selected_value(int(_config["treaty_rounds"]))
+	if _opt_5e_units != null:
+		_opt_5e_units.set_selected_value(bool(_config.get("enable_5e_units", GameSession.enable_5e_units)))
+
+	var geo: bool = bool(_config.get("geothermal_vents", GameSession.geothermal_vents))
+	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % ("GEOTHERMAL" if geo else "POOLS")
+	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if geo else Color(0.50, 0.28, 0.78))
 
 	var ultra: bool = bool(_config["ultra_sdfgi"])
-	_graphics_toggle_btn.text = "GRAPHICS: ULTRA 4K" if ultra else "GRAPHICS: HIGH 4K"
+	_graphics_toggle_btn.text = "GRAPHICS: ULTRA RTX 4K" if ultra else "GRAPHICS: HIGH 4K"
 	UIThemeFX.apply_candy_pill_button(_graphics_toggle_btn, Color(0.18, 0.72, 0.44) if ultra else Color(0.32, 0.42, 0.60))
 
 	_refresh_live_terrain_preview()
@@ -775,6 +814,7 @@ func _refresh_live_terrain_preview() -> void:
 		"map_type": mtype,
 		"world_size": 144.0,
 		"fog_enabled": false,
+		"geothermal_vents": GameSession.geothermal_vents,
 	}
 	_preview_sim.start_match(pcfg)
 	_terrain_preview.set_static_preview_images(
@@ -787,24 +827,27 @@ func _refresh_live_terrain_preview() -> void:
 
 
 func _on_back_pressed() -> void:
-	get_tree().change_scene_to_file("res://scenes/ui/MainMenu.tscn")
+	if GameSession.is_transitioning(get_tree()):
+		return
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MainMenu.tscn", 0.24, 0.24)
 
 
 func _on_launch_pressed() -> void:
+	if GameSession.is_transitioning(get_tree()):
+		return
 	_launch_btn.disabled = true
-	AudioController.ensure_voice_ai_bus()
-	var vp := AudioStreamPlayer.new()
-	vp.bus = "VoiceAI"
-	add_child(vp)
-	var vpath := "res://assets/audio/voice/launching_game.mp3"
-	if ResourceLoader.exists(vpath):
-		vp.stream = load(vpath) as AudioStream
-		if vp.stream != null:
-			vp.play()
+	var voice_path := "res://assets/audio/voice/launching_game.mp3"
+	if not ResourceLoader.exists(voice_path) and ResourceLoader.exists("res://assets/audio/voice/launching_game.wav"):
+		voice_path = "res://assets/audio/voice/launching_game.wav"
+	AudioController.play_global_voice_cue(get_tree(), voice_path, "launch_confirm", 0.92)
+	_config["enable_5e_units"] = GameSession.enable_5e_units
+	_config["geothermal_vents"] = GameSession.geothermal_vents
 	GameSession.match_config = _config.duplicate(true)
 	GameSession.ultra_sdfgi = bool(_config.get("ultra_sdfgi", false))
-	var tw := create_tween()
-	tw.tween_property(self, "modulate", Color(0.0, 0.0, 0.0, 1.0), 0.28)
-	tw.finished.connect(func():
-		get_tree().change_scene_to_file("res://scenes/MainScene.tscn")
-	)
+	if GameSession.voice_mode == GameSession.VOICE_MODE_COMMS and DisplayServer.get_name() != "headless" and ResourceLoader.exists(voice_path):
+		var st := load(voice_path) as AudioStream
+		if st != null:
+			var wait_s: float = clampf(st.get_length() - 0.30, 0.0, 1.85)
+			if wait_s > 0.04:
+				await get_tree().create_timer(wait_s).timeout
+	GameSession.transition_to_scene(get_tree(), "res://scenes/MainScene.tscn", 0.30, 0.30)

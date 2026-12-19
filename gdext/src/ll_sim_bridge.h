@@ -41,6 +41,8 @@ public:
     gdmini::Array get_biomes() const;
     gdmini::Array get_player_colors() const;
     gdmini::Array get_vents() const;
+    gdmini::Array get_biome_weather_pool(int biomeId) const;
+    gdmini::Dictionary trigger_weather_event(int slotIdx = -1);
     gdmini::Array pop_audio_events();
 
     // Gameplay queries

@@ -97,6 +97,14 @@ struct PlayerColorDef {
     Vec3 trim;
 };
 
+struct WeatherEventDef {
+    int id = 0;
+    std::string code;
+    std::string name;
+    std::string subtitle;
+    std::string fxKind; // "solar_flare", "meteor_shower", "storm_squall", "lightning_storm", "seismic_quake", "cryo_geyser"
+};
+
 class GameData {
 public:
     bool load(const std::string& dataDir);
@@ -106,16 +114,21 @@ public:
     const std::vector<FactionDef>& factions() const { return _factions; }
     const std::vector<BiomeDef>& biomes() const { return _biomes; }
     const std::vector<PlayerColorDef>& colors() const { return _colors; }
+    const std::vector<WeatherEventDef>& weatherCatalog() const { return _weatherCatalog; }
+    std::vector<WeatherEventDef> weatherPoolForBiome(int biomeId) const;
 
     static GameData& instance();
 
 private:
     void loadDefaults();
     void initBiomesAndColors();
+    void initWeatherCatalog();
     std::vector<UnitDef> _units;
     std::vector<FactionDef> _factions;
     std::vector<BiomeDef> _biomes;
     std::vector<PlayerColorDef> _colors;
+    std::vector<WeatherEventDef> _weatherCatalog;
+    std::vector<std::vector<int>> _biomeWeatherPools;
 };
 
 } // namespace ll

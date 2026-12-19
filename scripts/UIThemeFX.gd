@@ -268,26 +268,24 @@ static func make_recessed_well(bg: Color = Color(0.055, 0.075, 0.145, 0.92), rim
 	return sb
 
 
-static func make_rocker_segment(active: bool, hovered: bool = false) -> StyleBoxFlat:
+static func make_rocker_segment(active: bool, hovered: bool = false, accent: Color = Color(0.28, 0.68, 0.92, 1.0), pad_x: float = 6.0) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	if active:
-		sb.bg_color = Color(0.28, 0.68, 0.92, 1.0)
-		sb.border_color = Color(0.94, 0.98, 1.0, 1.0)
-		sb.set_border_width_all(2)
+		sb.bg_color = Color(accent.r * 0.82, accent.g * 0.82, accent.b * 0.82, 1.0)
+		sb.border_color = accent.lightened(0.45)
 	elif hovered:
-		sb.bg_color = Color(0.20, 0.28, 0.44, 0.98)
-		sb.border_color = Color(0.64, 0.82, 0.98, 0.94)
-		sb.set_border_width_all(1)
+		sb.bg_color = Color(0.14, 0.18, 0.28, 0.98).lerp(accent, 0.22)
+		sb.border_color = accent.lerp(Color(0.86, 0.92, 1.0), 0.35)
 	else:
-		sb.bg_color = Color(0.11, 0.15, 0.25, 0.96)
-		sb.border_color = Color(0.28, 0.36, 0.52, 0.90)
-		sb.set_border_width_all(1)
+		sb.bg_color = Color(0.10, 0.13, 0.22, 0.96)
+		sb.border_color = accent.lerp(Color(0.28, 0.34, 0.48), 0.72)
+	sb.set_border_width_all(2)
 	sb.corner_radius_top_left = 3
 	sb.corner_radius_top_right = 3
 	sb.corner_radius_bottom_right = 3
 	sb.corner_radius_bottom_left = 3
-	sb.content_margin_left = 6.0
-	sb.content_margin_right = 6.0
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
 	sb.content_margin_top = 2.0
 	sb.content_margin_bottom = 2.0
 	return sb
@@ -295,19 +293,120 @@ static func make_rocker_segment(active: bool, hovered: bool = false) -> StyleBox
 
 static func make_tile_frame(accent: Color, is_selected: bool, is_hover: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.28, 0.44, 0.68, 1.0) if is_selected else (Color(0.18, 0.26, 0.42, 0.96) if is_hover else Color(0.09, 0.12, 0.21, 0.95))
-	sb.border_color = Color(0.96, 0.98, 1.0, 1.0) if is_selected else (accent.lerp(Color(0.76, 0.88, 1.0), 0.55) if is_hover else Color(0.46, 0.56, 0.72, 0.90))
-	sb.border_width_left = 3 if is_selected else 2
-	sb.border_width_top = 3 if is_selected else 2
-	sb.border_width_right = 3 if is_selected else 2
-	sb.border_width_bottom = 3 if is_selected else 2
+	sb.bg_color = Color(0.10, 0.13, 0.20, 0.98).lerp(accent, 0.38) if is_selected else (Color(0.12, 0.15, 0.24, 0.96).lerp(accent, 0.22) if is_hover else Color(0.08, 0.10, 0.18, 0.95).lerp(accent, 0.06))
+	sb.border_color = accent.lightened(0.45) if is_selected else (accent.lightened(0.20) if is_hover else accent.lerp(Color(0.32, 0.38, 0.50), 0.52))
+	# Strictly identical border_width and content_margin across all states so tiles NEVER shift or resize on hover/select
+	sb.border_width_left = 2
+	sb.border_width_top = 2
+	sb.border_width_right = 2
+	sb.border_width_bottom = 2
 	sb.corner_detail = 1
 	sb.corner_radius_top_left = 3
 	sb.corner_radius_top_right = 3
 	sb.corner_radius_bottom_right = 3
 	sb.corner_radius_bottom_left = 3
-	sb.shadow_color = Color(0.45, 0.92, 1.0, 0.65) if is_selected else Color(0.01, 0.02, 0.14, 0.60)
+	sb.shadow_color = Color(accent.r, accent.g, accent.b, 0.72) if is_selected else Color(0.01, 0.02, 0.14, 0.55)
 	sb.shadow_size = 5 if is_selected else 2
+	sb.content_margin_left = 3
+	sb.content_margin_right = 3
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	return sb
+
+
+static func make_rail_panel(bg: Color, accent: Color, chamfer: int = 12, pad_x: float = 14.0, pad_y: float = 14.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = accent
+	sb.border_width_left = 3
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.corner_detail = 1
+	sb.corner_radius_top_left = chamfer
+	sb.corner_radius_top_right = 3
+	sb.corner_radius_bottom_right = 3
+	sb.corner_radius_bottom_left = chamfer
+	sb.shadow_color = Color(accent.r * 0.4, accent.g * 0.4, accent.b * 0.4, 0.22)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(-2, 0)
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	return sb
+
+
+static func make_rail_well(bg: Color, accent: Color, pad_x: float = 8.0, pad_y: float = 5.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.62)
+	sb.border_width_left = 2
+	sb.border_width_top = 0
+	sb.border_width_right = 0
+	sb.border_width_bottom = 1
+	sb.corner_detail = 1
+	sb.corner_radius_top_left = 2
+	sb.corner_radius_top_right = 2
+	sb.corner_radius_bottom_right = 2
+	sb.corner_radius_bottom_left = 2
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	return sb
+
+
+static func make_rail_tab(active: bool, hovered: bool, accent: Color, pad_x: float = 6.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	if active:
+		sb.bg_color = Color(accent.r, accent.g, accent.b, 0.18)
+		sb.border_color = accent.lightened(0.32)
+	elif hovered:
+		sb.bg_color = Color(accent.r, accent.g, accent.b, 0.10)
+		sb.border_color = Color(accent.r, accent.g, accent.b, 0.58)
+	else:
+		sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		sb.border_color = Color(accent.r, accent.g, accent.b, 0.22)
+	sb.border_width_left = 0
+	sb.border_width_top = 0
+	sb.border_width_right = 0
+	sb.border_width_bottom = 2
+	sb.corner_detail = 1
+	sb.corner_radius_top_left = 4
+	sb.corner_radius_top_right = 4
+	sb.corner_radius_bottom_right = 0
+	sb.corner_radius_bottom_left = 0
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
+	return sb
+
+
+static func make_rail_tile_frame(accent: Color, is_selected: bool, is_hover: bool = false) -> StyleBoxFlat:
+	# Ultra-clean 100% borderless floating tile for FULL STYLIZED RAIL:
+	# Zero closed box border in ANY state (normal, hover, OR selected); open corner L-brackets
+	# and selected bottom neon bar are drawn cleanly by the tile bracket overlay.
+	# Border width & content margin remain strictly constant (2px / 3px) across all states -> 0.000px shift!
+	var sb := StyleBoxFlat.new()
+	if is_selected:
+		sb.bg_color = Color(accent.r, accent.g, accent.b, 0.20)
+	elif is_hover:
+		sb.bg_color = Color(accent.r, accent.g, accent.b, 0.11)
+	else:
+		sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	sb.border_color = Color(0.0, 0.0, 0.0, 0.0)
+	sb.shadow_size = 0
+	sb.border_width_left = 2
+	sb.border_width_top = 2
+	sb.border_width_right = 2
+	sb.border_width_bottom = 2
+	sb.corner_detail = 1
+	sb.corner_radius_top_left = 6
+	sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_right = 6
+	sb.corner_radius_bottom_left = 6
 	sb.content_margin_left = 3
 	sb.content_margin_right = 3
 	sb.content_margin_top = 3
@@ -350,9 +449,12 @@ static func apply_candy_pill_button(btn: Button, base_col: Color, text_col: Colo
 	btn.add_theme_stylebox_override("normal", make_candy_pill_style(base_col, false, false, 18.0, 6.0, hero_capsule))
 	btn.add_theme_stylebox_override("hover", make_candy_pill_style(base_col, true, false, 18.0, 6.0, hero_capsule))
 	btn.add_theme_stylebox_override("pressed", make_candy_pill_style(base_col, false, true, 18.0, 6.0, hero_capsule))
+	btn.add_theme_stylebox_override("disabled", make_candy_pill_style(base_col.darkened(0.22), false, true, 18.0, 6.0, hero_capsule))
+	btn.add_theme_stylebox_override("focus", make_candy_pill_style(base_col, false, false, 18.0, 6.0, hero_capsule))
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
 	btn.add_theme_color_override("font_pressed_color", Color(0.92, 0.98, 1.0))
+	btn.add_theme_color_override("font_disabled_color", Color(0.82, 0.88, 0.94, 0.90))
 	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.18, 0.95))
 	btn.add_theme_constant_override("outline_size", 2)
 	attach_button_fx(btn)

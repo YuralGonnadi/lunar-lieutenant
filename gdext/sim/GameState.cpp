@@ -12,7 +12,7 @@ void GameState::startMatch(const MatchConfig& cfg) {
     if (!cfg.customMapPath.empty() && terrain.loadMap(cfg.customMapPath)) {
         terrain.resetDamage();
     } else {
-        terrain.generate(cfg.seed, cfg.biomeId, cfg.worldSize, "", cfg.mapType);
+        terrain.generate(cfg.seed, cfg.biomeId, cfg.worldSize, "", cfg.mapType, cfg.geothermalVents);
     }
 
     players.clear();
@@ -24,6 +24,11 @@ void GameState::startMatch(const MatchConfig& cfg) {
     flareZones.clear();
     burningTethers.clear();
     pendingAudio.clear();
+    weather = WeatherState{};
+    {
+        XorShift64 wRng(static_cast<uint64_t>(cfg.seed) ^ 0x57454154484552ULL);
+        weather.nextWeatherGen = 3 + wRng.rangeInt(0, 2); // First cataclysm on gen 3, 4, or 5
+    }
     lastEventNotice.clear();
 
     nextEntityId = 1;
@@ -151,6 +156,10 @@ bool GameState::canLaunchUnit(int playerId, int launcherId, UnitType t, std::str
     const UnitDef& def = GameData::instance().unit(t);
     if (t == UnitType::CommandCore) {
         if (outErr) *outErr = "Cannot build Command Hub";
+        return false;
+    }
+    if (def.cost == 5 && !config.enable5eUnits) {
+        if (outErr) *outErr = "5E playtest units disabled";
         return false;
     }
     // Weapons-only hubs (Offense Hub, Siege Mortar Hub) can ONLY launch weapons
@@ -570,14 +579,18 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
     proj.blastRadius = def.blastRadius;
     proj.damage = def.damage;
     proj.alive = true;
-    // Structures & crawlers & mines/spikes deploy an entity on landing
-    proj.createsStructure = (t == UnitType::Bridge || t == UnitType::Spike || t == UnitType::Mine ||
+    // Structures & crawlers & mines deploy an entity on landing (Spike is an untethered light orb weapon!)
+    proj.createsStructure = (t == UnitType::Bridge || t == UnitType::Mine ||
                              t == UnitType::Flak || t == UnitType::Tower || t == UnitType::Scout ||
                              t == UnitType::Crawler || t == UnitType::Collector || t == UnitType::Shield ||
                              t == UnitType::Cannon || t == UnitType::Hub ||
                              t == UnitType::Pylon || t == UnitType::Capacitor ||
                              t == UnitType::DroneBay || t == UnitType::MortarHub);
     proj.visionMult = (launcher->type == UnitType::MortarHub) ? 2.0f : 1.0f;
+    if (t == UnitType::Spike) {
+        // Blinding ball of light: 2x normal projectile LoS in flight only
+        proj.visionMult = std::max(proj.visionMult, 2.0f);
+    }
     if (t == UnitType::BunkerBuster) {
         // Subterranean Tsar launches directly underground and traces an inverse arc up to the surface!
         proj.underground = true;
@@ -919,7 +932,7 @@ void GameState::stepProjectiles(float dt) {
             if (!p.createsStructure && (p.type == UnitType::Shell || p.type == UnitType::Missile ||
                                         p.type == UnitType::Virus || p.type == UnitType::Emp ||
                                         p.type == UnitType::Leech || p.type == UnitType::Cluster ||
-                                        p.type == UnitType::BunkerBuster)) {
+                                        p.type == UnitType::BunkerBuster || p.type == UnitType::Spike)) {
                 Vec2 p2{wrapCoord(p.pos.x, terrain.worldSize), wrapCoord(p.pos.z, terrain.worldSize)};
                 float bestPD = 8.0f;
                 int bestPyId = -1;
@@ -1306,8 +1319,8 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
     }
 
     if (p.type == UnitType::Spike) {
-        // Spike deals 1 contact damage before anchoring tether
-        applyBlastDamage(p.ownerId, h2, p.blastRadius, p.damage, false, false);
+        handleSpikeImpact(p, hitPos);
+        return;
     }
 
     if (p.createsStructure) {
@@ -1514,6 +1527,234 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
     }
 }
 
+void GameState::handleSpikeImpact(const Projectile& p, Vec3 hitPos) {
+    Vec2 h2{hitPos.x, hitPos.z};
+    float ws = terrain.worldSize;
+    constexpr float POWER_LINE_HIT_RADIUS = 1.65f;
+    const Vec3 flashCol{1.0f, 0.96f, 0.78f};
+    const Vec3 arcCol{1.0f, 0.94f, 0.62f};
+
+    auto emitSpikeSurgeBeam = [&](Vec2 aXZ, Vec2 bXZ, float dur) {
+        Vec2 delta = wrapDelta2D(aXZ, bXZ, ws);
+        float dist = delta.len();
+        if (dist < 0.05f || dist > ws * 0.45f) return;
+        int segs = clampi(static_cast<int>(std::ceil(dist * 1.15f)), 4, 18);
+        Vec2 perp = Vec2{-delta.y, delta.x} / dist;
+        Vec3 prev{aXZ.x, terrain.liquidSurfaceAt(aXZ.x, aXZ.y) + 0.58f, aXZ.y};
+        for (int i = 1; i <= segs; ++i) {
+            float t = static_cast<float>(i) / static_cast<float>(segs);
+            float env = std::sin(t * PI);
+            float jag = ((i % 2 == 0) ? 1.0f : -1.0f) * std::min(0.42f, dist * 0.06f) * env;
+            float wx = wrapCoord(aXZ.x + delta.x * t + perp.x * jag, ws);
+            float wz = wrapCoord(aXZ.y + delta.y * t + perp.y * jag, ws);
+            float wy = terrain.liquidSurfaceAt(wx, wz) + 0.58f + 0.28f * env;
+            Vec3 cur{wx, wy, wz};
+            beams.push_back({prev, cur, 0.0f, dur, arcCol});
+            prev = cur;
+        }
+    };
+
+    // 1. Check direct unit hit (closest alive non-Scout, non-Flare entity within blastRadius = 2.20u)
+    int hitUnitId = -1;
+    float bestUnitDist = p.blastRadius;
+    for (const auto& e : entities) {
+        if (!e.alive || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+        float d = wrapDist2D(e.pos, h2, ws);
+        if (d <= bestUnitDist) {
+            bestUnitDist = d;
+            hitUnitId = e.id;
+        }
+    }
+
+    // Target damage entries: (entityId, damage)
+    std::vector<std::pair<int, int>> dmgList;
+    bool hitPowerLine = false;
+
+    if (hitUnitId > 0) {
+        const Entity* hitEnt = findEntity(hitUnitId);
+        if (hitEnt) {
+            dmgList.push_back({hitEnt->id, 3});
+            Vec2 hitXZ = hitEnt->pos;
+            float hitY = hitEnt->y;
+            int hitParentId = hitEnt->parentId;
+
+            explosions.push_back({{hitXZ.x, hitY + 0.85f, hitXZ.y}, 3.4f, 0.0f, 0.65f, flashCol});
+            spawnParticles({hitXZ.x, hitY + 0.85f, hitXZ.y}, arcCol, 34, 9.5f);
+
+            // 1-hop direct tether neighbors take 2 damage (parent + direct children)
+            std::unordered_set<int> added;
+            added.insert(hitEnt->id);
+            if (hitParentId > 0) {
+                if (const Entity* par = findEntity(hitParentId)) {
+                    if (added.insert(par->id).second) {
+                        dmgList.push_back({par->id, 2});
+                        emitSpikeSurgeBeam(hitXZ, par->pos, 0.60f);
+                        explosions.push_back({{par->pos.x, par->y + 0.75f, par->pos.y}, 2.1f, 0.0f, 0.50f, arcCol});
+                        spawnParticles({par->pos.x, par->y + 0.75f, par->pos.y}, arcCol, 16, 6.5f);
+                    }
+                }
+            }
+            for (const auto& ch : entities) {
+                if (!ch.alive || ch.parentId != hitEnt->id) continue;
+                if (added.insert(ch.id).second) {
+                    dmgList.push_back({ch.id, 2});
+                    emitSpikeSurgeBeam(hitXZ, ch.pos, 0.60f);
+                    explosions.push_back({{ch.pos.x, ch.y + 0.75f, ch.pos.y}, 2.1f, 0.0f, 0.50f, arcCol});
+                    spawnParticles({ch.pos.x, ch.y + 0.75f, ch.pos.y}, arcCol, 16, 6.5f);
+                }
+            }
+
+            terrain.deformCrater(h2.x, h2.y, 1.35f, 0.35f);
+            pendingAudio.push_back({"explosion_large", "", p.ownerId});
+            if (dmgList.size() > 1) {
+                lastEventNotice = "SPIKE SURGE (3 DMG + 2 DMG x" + std::to_string(dmgList.size() - 1) + ")";
+            }
+        }
+    } else {
+        // 2. No direct unit hit -> check direct hit on any active power line / tether segment
+        int lineEndA = -1;
+        int lineEndB = -1;
+        float bestLineDist = POWER_LINE_HIT_RADIUS;
+        for (const auto& e : entities) {
+            if (!e.alive || e.parentId < 0) continue;
+            const Entity* par = findEntity(e.parentId);
+            if (!par || !par->alive) continue;
+            Vec2 seg = wrapDelta2D(par->pos, e.pos, ws);
+            Vec2 relHit = wrapDelta2D(par->pos, h2, ws);
+            float l2 = seg.lenSq();
+            float t = (l2 > 1e-6f) ? clampf(dot(relHit, seg) / l2, 0.0f, 1.0f) : 0.0f;
+            Vec2 closest = seg * t;
+            float d = (relHit - closest).len();
+            if (d <= bestLineDist) {
+                bestLineDist = d;
+                lineEndA = par->id;
+                lineEndB = e.id;
+            }
+        }
+
+        if (lineEndA > 0 && lineEndB > 0) {
+            hitPowerLine = true;
+            const Entity* ea = findEntity(lineEndA);
+            const Entity* eb = findEntity(lineEndB);
+            if (ea && eb) {
+                // Power-line hit: 3 damage to BOTH endpoints only (no extra 2-dmg chain)
+                dmgList.push_back({ea->id, 3});
+                dmgList.push_back({eb->id, 3});
+                explosions.push_back({{h2.x, hitPos.y + 0.55f, h2.y}, 3.1f, 0.0f, 0.62f, flashCol});
+                spawnParticles({h2.x, hitPos.y + 0.55f, h2.y}, arcCol, 30, 9.0f);
+                emitSpikeSurgeBeam(h2, ea->pos, 0.62f);
+                emitSpikeSurgeBeam(h2, eb->pos, 0.62f);
+                explosions.push_back({{ea->pos.x, ea->y + 0.75f, ea->pos.y}, 2.4f, 0.0f, 0.55f, flashCol});
+                explosions.push_back({{eb->pos.x, eb->y + 0.75f, eb->pos.y}, 2.4f, 0.0f, 0.55f, flashCol});
+                spawnParticles({ea->pos.x, ea->y + 0.75f, ea->pos.y}, arcCol, 18, 7.2f);
+                spawnParticles({eb->pos.x, eb->y + 0.75f, eb->pos.y}, arcCol, 18, 7.2f);
+                if (!terrain.isUnderwater(h2.x, h2.y)) {
+                    terrain.deformCrater(h2.x, h2.y, 1.25f, 0.28f);
+                }
+                pendingAudio.push_back({"explosion_large", "", p.ownerId});
+                lastEventNotice = "SPIKE STRUCK POWER LINE (3 DMG x2)";
+            }
+        }
+    }
+
+    // 3. Miss: water splash if over open blue water, otherwise blinding flash on ground
+    if (dmgList.empty()) {
+        if (terrain.isUnderwater(h2.x, h2.y) && !isSupportedByBridge(h2)) {
+            Vec3 splashPos{h2.x, terrain.liquidSurfaceAt(h2.x, h2.y) + 0.25f, h2.y};
+            explosions.push_back({splashPos, 2.0f, 0.0f, 0.60f, {0.42f, 0.76f, 1.0f}});
+            spawnParticles(splashPos, {0.48f, 0.82f, 1.0f}, 24, 7.0f);
+            terrain.triggerWaterWave(h2.x, h2.y, 2.2f, 0.45f);
+            pendingAudio.push_back({"water_splash", "", p.ownerId});
+            lastEventNotice = "SHOT LOST IN WATER";
+            return;
+        }
+        terrain.deformCrater(h2.x, h2.y, 1.20f, 0.25f);
+        explosions.push_back({{h2.x, hitPos.y + 0.45f, h2.y}, 2.6f, 0.0f, 0.55f, flashCol});
+        spawnParticles({h2.x, hitPos.y + 0.45f, h2.y}, arcCol, 22, 7.5f);
+        pendingAudio.push_back({"explosion_small", "", p.ownerId});
+        return;
+    }
+
+    if (isTreatyActive()) {
+        lastEventNotice = "TREATY ACTIVE - NO BUILDING DAMAGE (" + std::to_string(config.treatyRounds - roundNumber + 1) + " GEN LEFT)";
+        return;
+    }
+
+    // 4. Apply collected Spike damage cleanly (Shield takes full direct/chain dmg without double-mitigation; 4 HP survives 3 dmg with 1 HP)
+    bool hitHostile = false;
+    std::unordered_set<int> affectedOwners;
+    std::vector<Entity> violentDeadHubs;
+    std::vector<Entity> violentDeadCrawlers;
+    std::vector<Entity> violentDeadCaps;
+
+    for (const auto& entry : dmgList) {
+        Entity* e = findEntityMut(entry.first);
+        if (!e || !e->alive) continue;
+        int rawDmg = entry.second;
+        int finalDmg = (e->type == UnitType::Shield) ? rawDmg : checkShieldMitigation(e->ownerId, e->pos, rawDmg);
+        if (finalDmg <= 0) continue;
+
+        e->hp -= finalDmg;
+        e->hitFlash = 1.0f;
+        if (e->ownerId != p.ownerId) {
+            hitHostile = true;
+            players[p.ownerId].stats.directHits += 1;
+        }
+        if (e->hp <= 0) {
+            e->alive = false;
+            affectedOwners.insert(e->ownerId);
+            if (e->ownerId != p.ownerId) players[p.ownerId].stats.targetsWrecked += 1;
+            if (e->type == UnitType::CommandCore) {
+                triggerCoreCollapse(e->id, p.ownerId);
+            } else if (e->type == UnitType::Hub || e->type == UnitType::Collector) {
+                violentDeadHubs.push_back(*e);
+            } else if (e->type == UnitType::Crawler) {
+                violentDeadCrawlers.push_back(*e);
+            } else if (e->type == UnitType::Capacitor) {
+                violentDeadCaps.push_back(*e);
+            } else {
+                explosions.push_back({{e->pos.x, e->y + 0.8f, e->pos.y}, 3.6f, 0.0f, 0.65f, {1.0f, 0.72f, 0.30f}});
+                spawnParticles({e->pos.x, e->y + 0.8f, e->pos.y}, {1.0f, 0.80f, 0.35f}, 18, 7.0f);
+            }
+        }
+    }
+    (void)hitPowerLine;
+
+    for (const auto& deadHub : violentDeadHubs) {
+        triggerHubExplosion(deadHub, p.ownerId);
+        affectedOwners.insert(deadHub.ownerId);
+    }
+    for (const auto& deadCr : violentDeadCrawlers) {
+        terrain.deformCrater(deadCr.pos.x, deadCr.pos.y, 2.0f, 0.75f);
+        explosions.push_back({{deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, 2.75f, 0.0f, 0.75f, {1.0f, 0.52f, 0.2f}});
+        spawnParticles({deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, {1.0f, 0.65f, 0.25f}, 26, 8.5f);
+        pendingAudio.push_back({"explosion_large", "", deadCr.ownerId});
+        if (!isTreatyActive()) {
+            applyBlastDamage(p.ownerId, deadCr.pos, 2.75f, 4, false, false);
+        }
+    }
+    for (const auto& deadCap : violentDeadCaps) {
+        float capR = (2.25f + static_cast<float>(deadCap.storedEnergy) * 0.58f) * 2.0f;
+        terrain.deformCrater(deadCap.pos.x, deadCap.pos.y, capR * 0.65f, 0.75f + static_cast<float>(deadCap.storedEnergy) * 0.12f);
+        explosions.push_back({{deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, capR, 0.0f, 0.90f, {0.32f, 0.90f, 1.0f}});
+        spawnParticles({deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, {0.38f, 0.92f, 1.0f}, 30, 9.5f);
+        pendingAudio.push_back({"explosion_core", "", deadCap.ownerId});
+        if (!isTreatyActive()) {
+            applyBlastDamage(p.ownerId, deadCap.pos, capR, 3, false, false);
+        }
+        affectedOwners.insert(deadCap.ownerId);
+    }
+
+    for (int own : affectedOwners) {
+        recomputeTetherConnectivity(own, p.ownerId);
+    }
+
+    if (hitHostile && p.ownerId >= 0 && p.ownerId < static_cast<int>(players.size())) {
+        const auto& vp = GameData::instance().factions()[players[p.ownerId].cfg.factionId % 4].voicePrefix;
+        pendingAudio.push_back({vp + "_hit", "", p.ownerId});
+    }
+}
+
 void GameState::triggerHubExplosion(const Entity& hub, int attackerId) {
     // Doubled explosion radii: Powered Collectors explode in 10.50u; Hubs/Cores/Unpowered Collectors in 7.50u!
     Vec2 h2 = hub.pos;
@@ -1600,14 +1841,16 @@ void GameState::applyBlastDamage(int attackerId, Vec2 center, float radius, int 
             if (finalDmg > 0) {
                 e.hp -= finalDmg;
                 e.hitFlash = 1.0f;
-                if (e.ownerId != attackerId) {
+                if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && e.ownerId != attackerId) {
                     hitHostile = true;
                     players[attackerId].stats.directHits += 1;
                 }
                 if (e.hp <= 0) {
                     e.alive = false;
                     affectedOwners.insert(e.ownerId);
-                    if (e.ownerId != attackerId) players[attackerId].stats.targetsWrecked += 1;
+                    if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && e.ownerId != attackerId) {
+                        players[attackerId].stats.targetsWrecked += 1;
+                    }
                     if (e.type == UnitType::CommandCore) {
                         triggerCoreCollapse(e.id, attackerId);
                     } else if (e.type == UnitType::Hub || e.type == UnitType::Collector) {
@@ -1912,6 +2155,254 @@ std::vector<int> GameState::generationTurnOrder() const {
     return order;
 }
 
+void GameState::triggerWeatherEvent(int slotIdx) {
+    auto pool = GameData::instance().weatherPoolForBiome(terrain.biomeId);
+    if (pool.empty()) return;
+
+    uint64_t wSeed = static_cast<uint64_t>(config.seed)
+                   ^ (static_cast<uint64_t>(roundNumber) * 0x9E3779B97F4A7C15ULL)
+                   ^ (static_cast<uint64_t>(nextCmdSeq) * 0xBF58476D1CE4E5B9ULL)
+                   ^ (static_cast<uint64_t>(slotIdx + 7) * 0x94D049BB133111EBULL);
+    XorShift64 rng(wSeed);
+
+    int chosenIdx = 0;
+    if (slotIdx >= 0 && slotIdx < static_cast<int>(pool.size())) {
+        chosenIdx = slotIdx;
+    } else {
+        chosenIdx = rng.rangeInt(0, static_cast<int>(pool.size()) - 1);
+        if (pool.size() > 1 && pool[static_cast<size_t>(chosenIdx)].id == weather.lastEventId) {
+            chosenIdx = (chosenIdx + 1 + rng.rangeInt(0, static_cast<int>(pool.size()) - 2)) % static_cast<int>(pool.size());
+        }
+    }
+
+    const WeatherEventDef& ev = pool[static_cast<size_t>(chosenIdx)];
+    weather.active = true;
+    weather.id = ev.id;
+    weather.lastEventId = ev.id;
+    weather.generation = roundNumber;
+    weather.turnsRemaining = 1;
+    weather.code = ev.code;
+    weather.name = ev.name;
+    weather.subtitle = ev.subtitle;
+    weather.fxKind = ev.fxKind;
+    weather.strikePoints.clear();
+
+    float ws = terrain.worldSize;
+    auto isNearAnyCore = [&](Vec2 pos, float safeDist) -> bool {
+        for (const auto& e : entities) {
+            if (e.alive && e.type == UnitType::CommandCore && wrapDist2D(e.pos, pos, ws) < safeDist) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto isUnderActiveShield = [&](const Entity& target) -> bool {
+        for (const auto& sh : entities) {
+            if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0) continue;
+            if (players[sh.ownerId].cfg.team == players[target.ownerId].cfg.team &&
+                wrapDist2D(sh.pos, target.pos, ws) <= 10.5f) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (ev.fxKind == "solar_flare") {
+        // High-energy solar wash: +2E bonus to all alive players + 1 HP stress on up to 2 unshielded outer buildings (never kills Core, leaves >=1 HP)
+        for (auto& p : players) {
+            if (!p.alive) continue;
+            p.energy += 2;
+            p.stats.energyHarvested += 2;
+        }
+        if (!isTreatyActive()) {
+            std::vector<int> candidates;
+            for (const auto& e : entities) {
+                if (!e.alive || e.type == UnitType::CommandCore || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                if (e.hp <= 1 || isUnderActiveShield(e)) continue;
+                candidates.push_back(e.id);
+            }
+            int hits = std::min(2, static_cast<int>(candidates.size()));
+            for (int k = 0; k < hits; ++k) {
+                int pick = rng.rangeInt(0, static_cast<int>(candidates.size()) - 1);
+                int eid = candidates[static_cast<size_t>(pick)];
+                candidates.erase(candidates.begin() + pick);
+                if (Entity* target = findEntityMut(eid)) {
+                    target->hp = std::max(1, target->hp - 1);
+                    target->hitFlash = 1.0f;
+                    Vec3 sp{target->pos.x, target->y + 0.8f, target->pos.y};
+                    weather.strikePoints.push_back(sp);
+                    explosions.push_back({sp, 2.8f, 0.0f, 0.70f, {1.0f, 0.86f, 0.34f}});
+                    spawnParticles(sp, {1.0f, 0.88f, 0.42f}, 18, 6.5f);
+                }
+            }
+        }
+        while (weather.strikePoints.size() < 2) {
+            float sx = rng.range(0.0f, ws);
+            float sz = rng.range(0.0f, ws);
+            weather.strikePoints.push_back({sx, terrain.liquidSurfaceAt(sx, sz) + 1.0f, sz});
+        }
+    } else if (ev.fxKind == "meteor_shower") {
+        // 3-5 natural meteor/volcanic impacts carving small craters (safe radius around Cores)
+        int count = 3 + rng.rangeInt(0, 2);
+        for (int k = 0; k < count; ++k) {
+            Vec2 spot{rng.range(0.0f, ws), rng.range(0.0f, ws)};
+            for (int tries = 0; tries < 18; ++tries) {
+                if (!isNearAnyCore(spot, 12.0f)) break;
+                spot = {rng.range(0.0f, ws), rng.range(0.0f, ws)};
+            }
+            float sy = terrain.liquidSurfaceAt(spot.x, spot.y);
+            if (!terrain.isUnderwater(spot.x, spot.y)) {
+                terrain.deformCrater(spot.x, spot.y, 2.2f, 0.55f);
+                sy = terrain.heightAt(spot.x, spot.y);
+            }
+            Vec3 sp{spot.x, sy + 0.35f, spot.y};
+            weather.strikePoints.push_back(sp);
+            explosions.push_back({sp, 3.0f, 0.0f, 0.85f, {1.0f, 0.44f, 0.16f}});
+            spawnParticles(sp, {1.0f, 0.56f, 0.22f}, 24, 8.8f);
+            if (!isTreatyActive()) {
+                applyBlastDamage(-1, spot, 2.2f, 2, false, false);
+            }
+        }
+    } else if (ev.fxKind == "storm_squall") {
+        // Sharp wind surge + direction shift for the generation
+        float ang = rng.range(0.0f, TAU);
+        float mag = rng.range(5.8f, 8.8f);
+        solarWind = {std::cos(ang) * mag, std::sin(ang) * mag};
+        for (int k = 0; k < 3; ++k) {
+            float sx = rng.range(0.0f, ws);
+            float sz = rng.range(0.0f, ws);
+            weather.strikePoints.push_back({sx, terrain.liquidSurfaceAt(sx, sz) + 1.5f, sz});
+        }
+    } else if (ev.fxKind == "lightning_storm") {
+        // 2-3 high-voltage sky-to-ground strikes on high-elevation structures/ridges (1-2 dmg, never instant Core kill)
+        int count = 2 + rng.rangeInt(0, 1);
+        std::vector<int> usedIds;
+        for (int k = 0; k < count; ++k) {
+            Entity* target = nullptr;
+            float bestY = -1e9f;
+            for (auto& e : entities) {
+                if (!e.alive || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                if (std::find(usedIds.begin(), usedIds.end(), e.id) != usedIds.end()) continue;
+                float score = e.y + rng.range(0.0f, 1.8f) + ((e.type == UnitType::CommandCore) ? -3.0f : 0.0f);
+                if (score > bestY) { bestY = score; target = &e; }
+            }
+            Vec3 sp{};
+            if (target && rng.nextFloat() < 0.75f) {
+                usedIds.push_back(target->id);
+                sp = {target->pos.x, target->y + 0.65f, target->pos.y};
+                if (!isTreatyActive()) {
+                    int dmg = (target->type == UnitType::CommandCore) ? 1 : (1 + rng.rangeInt(0, 1));
+                    int finalDmg = checkShieldMitigation(target->ownerId, target->pos, dmg);
+                    if (finalDmg > 0) {
+                        if (target->type == UnitType::CommandCore) {
+                            target->hp = std::max(1, target->hp - finalDmg);
+                        } else {
+                            target->hp -= finalDmg;
+                        }
+                        target->hitFlash = 1.0f;
+                        if (target->hp <= 0) {
+                            target->alive = false;
+                            int own = target->ownerId;
+                            if (target->type == UnitType::Hub || target->type == UnitType::Collector) {
+                                triggerHubExplosion(*target, -1);
+                            }
+                            recomputeTetherConnectivity(own, -1);
+                        }
+                    }
+                }
+            } else {
+                float sx = rng.range(0.0f, ws);
+                float sz = rng.range(0.0f, ws);
+                sp = {sx, terrain.liquidSurfaceAt(sx, sz) + 0.4f, sz};
+            }
+            weather.strikePoints.push_back(sp);
+            beams.push_back({{sp.x, sp.y + 18.0f, sp.z}, sp, 0.0f, 0.65f, {0.72f, 0.90f, 1.0f}});
+            explosions.push_back({sp, 2.8f, 0.0f, 0.65f, {0.65f, 0.88f, 1.0f}});
+            spawnParticles(sp, {0.76f, 0.94f, 1.0f}, 20, 8.0f);
+        }
+    } else if (ev.fxKind == "seismic_quake") {
+        // Crustal tremor: 1 structural stress damage to up to 2 random non-core structures (hp > 1) + subtle ground ripples
+        if (!isTreatyActive()) {
+            std::vector<int> candidates;
+            for (const auto& e : entities) {
+                if (!e.alive || e.type == UnitType::CommandCore || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                if (e.hp <= 1) continue;
+                candidates.push_back(e.id);
+            }
+            int hits = std::min(2, static_cast<int>(candidates.size()));
+            for (int k = 0; k < hits; ++k) {
+                int pick = rng.rangeInt(0, static_cast<int>(candidates.size()) - 1);
+                int eid = candidates[static_cast<size_t>(pick)];
+                candidates.erase(candidates.begin() + pick);
+                if (Entity* target = findEntityMut(eid)) {
+                    target->hp = std::max(1, target->hp - 1);
+                    target->hitFlash = 0.9f;
+                    terrain.deformCrater(target->pos.x, target->pos.y, 2.6f, 0.18f);
+                    Vec3 sp{target->pos.x, target->y + 0.3f, target->pos.y};
+                    weather.strikePoints.push_back(sp);
+                    explosions.push_back({sp, 3.2f, 0.0f, 0.75f, {0.88f, 0.74f, 0.48f}});
+                    spawnParticles(sp, {0.84f, 0.72f, 0.50f}, 18, 6.2f);
+                }
+            }
+        }
+        while (weather.strikePoints.size() < 3) {
+            float sx = rng.range(0.0f, ws);
+            float sz = rng.range(0.0f, ws);
+            if (!terrain.isUnderwater(sx, sz)) terrain.deformCrater(sx, sz, 2.4f, 0.16f);
+            weather.strikePoints.push_back({sx, terrain.liquidSurfaceAt(sx, sz) + 0.25f, sz});
+        }
+    } else if (ev.fxKind == "cryo_geyser") {
+        // Erupts luminous plumes at 2-3 energy vents/pools: +2E bonus to owners with nearby collectors (or all players if none built yet) + 1 dmg near vent
+        std::vector<Vec2> eruptSites;
+        if (!terrain.vents.empty()) {
+            std::vector<int> vIdx(terrain.vents.size());
+            for (size_t i = 0; i < vIdx.size(); ++i) vIdx[i] = static_cast<int>(i);
+            int count = std::min(3, std::max(2, static_cast<int>(vIdx.size())));
+            count = std::min(count, static_cast<int>(vIdx.size()));
+            for (int k = 0; k < count; ++k) {
+                int pick = rng.rangeInt(0, static_cast<int>(vIdx.size()) - 1);
+                eruptSites.push_back(terrain.vents[static_cast<size_t>(vIdx[static_cast<size_t>(pick)])].pos);
+                vIdx.erase(vIdx.begin() + pick);
+            }
+        } else {
+            for (int k = 0; k < 2; ++k) eruptSites.push_back({rng.range(0.0f, ws), rng.range(0.0f, ws)});
+        }
+        std::unordered_set<int> bonusPlayers;
+        for (const auto& site : eruptSites) {
+            Vec3 sp{site.x, terrain.liquidSurfaceAt(site.x, site.y) + 0.35f, site.y};
+            weather.strikePoints.push_back(sp);
+            explosions.push_back({sp, 3.4f, 0.0f, 0.90f, {0.42f, 0.92f, 1.0f}});
+            spawnParticles(sp, {0.50f, 0.94f, 1.0f}, 24, 9.0f);
+            for (auto& e : entities) {
+                if (!e.alive || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                float d = wrapDist2D(e.pos, site, ws);
+                if (e.type == UnitType::Collector && d <= 6.0f) {
+                    bonusPlayers.insert(e.ownerId);
+                } else if (!isTreatyActive() && e.type != UnitType::Collector && e.type != UnitType::CommandCore && d <= 3.0f) {
+                    e.hp = std::max(1, e.hp - 1);
+                    e.hitFlash = 0.85f;
+                }
+            }
+        }
+        if (bonusPlayers.empty()) {
+            for (auto& p : players) {
+                if (p.alive) { p.energy += 2; p.stats.energyHarvested += 2; }
+            }
+        } else {
+            for (int pid : bonusPlayers) {
+                if (pid >= 0 && pid < static_cast<int>(players.size()) && players[pid].alive) {
+                    players[pid].energy += 2;
+                    players[pid].stats.energyHarvested += 2;
+                }
+            }
+        }
+    }
+
+    lastEventNotice = "CATACLYSM // " + weather.name;
+    terrain.waterDirty = true;
+}
+
 void GameState::beginNewRound() {
     // 1. End-of-generation Crawler march before next generation starts!
     stepCrawlers();
@@ -1920,6 +2411,20 @@ void GameState::beginNewRound() {
 
     ++roundNumber;
     updateWind();
+
+    // Cataclysmic Weather lifecycle: expire previous 1-gen event, then trigger on 3-5 gen randomized cadence
+    if (weather.active) {
+        weather.turnsRemaining -= 1;
+        if (weather.turnsRemaining <= 0) {
+            weather.active = false;
+            weather.strikePoints.clear();
+        }
+    }
+    if (roundNumber >= weather.nextWeatherGen) {
+        triggerWeatherEvent(-1);
+        XorShift64 wCadRng(static_cast<uint64_t>(config.seed) ^ (static_cast<uint64_t>(roundNumber) * 0x517CC1B727220A95ULL));
+        weather.nextWeatherGen = roundNumber + 3 + wCadRng.rangeInt(0, 2); // Next cataclysm in 3-5 generations
+    }
 
     // Rotate generation lead player cleanly to next alive commander
     int nPlayers = static_cast<int>(players.size());

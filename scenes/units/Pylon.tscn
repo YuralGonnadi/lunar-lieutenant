@@ -1,14 +1,15 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_87ofk"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/pylon.tres" id="2_02nmj"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_02nmj"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/pylon.tres" id="2_c2uss"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/pylon_spinner.tres" id="3_f0xly"]
 
 [node name="Pylon" type="Node3D"]
-script = ExtResource("1_87ofk")
+script = ExtResource("1_02nmj")
 unit_role = "pylon"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_02nmj")
+mesh = ExtResource("2_c2uss")
 
 [node name="ElectricGlow" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
@@ -16,3 +17,7 @@ light_energy = 2.4
 light_volumetric_fog_energy = 0.55
 omni_range = 6.0
 omni_attenuation = 1.5
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.54, 0)
+mesh = ExtResource("3_f0xly")

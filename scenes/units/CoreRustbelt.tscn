@@ -1,14 +1,24 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_7lamy"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_rustbelt.tres" id="2_h0x8s"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_d42cf"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_rustbelt.tres" id="2_48nq6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_rustbelt_spinner.tres" id="3_rwfbm"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_rustbelt_piston.tres" id="4_mw7cy"]
 
 [node name="CoreRustbelt" type="Node3D"]
-script = ExtResource("1_7lamy")
+script = ExtResource("1_d42cf")
 unit_role = "core"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_h0x8s")
+mesh = ExtResource("2_48nq6")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.02, 0)
+mesh = ExtResource("3_rwfbm")
+
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.86, 0)
+mesh = ExtResource("4_mw7cy")
 
 [node name="Floodlamp0" type="SpotLight3D" parent="."]
 transform = Transform3D(-1, 2.9154368e-08, -8.241823e-08, 0, 0.9427547, 0.3334871, 8.742278e-08, 0.3334871, -0.9427547, 0, 0.45999998, 1.58)

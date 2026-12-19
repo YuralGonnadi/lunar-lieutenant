@@ -20,25 +20,40 @@ signal pause_toggled(paused: bool)
 const FONT_DISPLAY_PATH := "res://assets/fonts/RussoOne-Regular.ttf"
 const FONT_BOLD_PATH := "res://assets/fonts/ChakraPetch-Bold.ttf"
 const FONT_SEMI_PATH := "res://assets/fonts/ChakraPetch-SemiBold.ttf"
+const ICON_RECOLOR_SHADER_PATH := "res://shaders/ui_icon_recolor.gdshader"
+const COLLECTOR_GEO_ICON_PATH := "res://assets/icons/units/unit_collector_geo.png"
 
-# Preferred display order across the 3 active tiers (dynamic cost filter from LLSimBridge.get_unit_defs(); NO 5E Capacitor!)
+# Preferred display order across dynamic 1E..9E tiers: Weapons grouped cleanly first, then Utility/Buildings
+# (dynamic cost discovery 1..9 from LLSimBridge.get_unit_defs(); 5E Capacitor gated by enable_5e_units)
 const PREFERRED_UNIT_ORDER := [
-	# 1E Tier (9)
-	1, 7, 19, 20, 8, 9, 2, 21, 3,
-	# 3E Tier (7, incl. Mine=6 at 3E) — Capacitor (22, cost=5) stowed/excluded
-	13, 6, 4, 5, 10, 11, 23,
-	# 7E Tier (9)
-	18, 15, 17, 16, 12, 14, 24, 25, 26,
+	# 1E Tier (9): Weapons (Bomb, Cluster, Flare, Thumper) then Utility/Buildings (Repair, Bridge, Anti-Air, Tower, Tesla)
+	1, 7, 19, 20, 2, 3, 8, 9, 21,
+	# 3E Tier (7, incl. Mine=6 at 3E): Weapons (Missile, Spike, EMP, Mine) then Utility/Buildings (Reclaim, Balloon, Drone Bay)
+	13, 4, 10, 6, 5, 11, 23,
+	# 5E Tier (Playtest): Capacitor
+	22,
+	# 7E Tier (9): Weapons (Tsar, Virus, Crawler, Leech) then Buildings (Hub, Collector, Offense, Mortar, Shield)
+	24, 14, 12, 25, 18, 15, 17, 26, 16,
 ]
 
-const TIER_COSTS := [1, 3, 7]
+const MIN_TIER_COST := 1
+const MAX_TIER_COST := 9
+const PAYLOAD_TILE_SIZE := Vector2(97, 94)
+const PAYLOAD_ICON_SIZE := Vector2(64, 54)
+const PAYLOAD_TILE_SIZE_RAIL := Vector2(97, 102)
+const PAYLOAD_ICON_SIZE_RAIL := Vector2(70, 58)
 
 const LIVERY_COLORS := GameConstants.LIVERIES
 
 const FACTION_CODES := ["IRONWORKS", "BIOSPHERE", "AETHERIUM", "RUSTBELT"]
 
 var _unit_defs_by_type: Dictionary = {}
+var _available_tiers: Array[int] = [1, 3, 7]
 var _active_tier: int = 0
+var _active_tier_cost: int = 1
+var _tier_tab_buttons: Dictionary = {}
+var _tier_tabs_signature: String = ""
+var _suppress_tier_sync: bool = false
 var _hover_unit_type: int = -1
 var _ultra_sdfgi: bool = false
 var _paused: bool = false
@@ -62,6 +77,21 @@ var _font_semi: Font = null
 var _top_bar_sb: StyleBoxFlat = null
 var _console_sb: StyleBoxFlat = null
 var _hub_bar_sb: StyleBoxFlat = null
+var _preview_frame_sb: StyleBoxFlat = null
+var _tele_box_sb: StyleBoxFlat = null
+var _energy_bg_sb: StyleBoxFlat = null
+var _power_bg_sb: StyleBoxFlat = null
+var _armed_panel_sb: StyleBoxFlat = null
+var _icon_recolor_mat: ShaderMaterial = null
+var _local_color_id: int = -1
+var _local_primary: Color = Color(0.08, 0.20, 0.48)
+var _local_accent: Color = Color(0.36, 0.80, 1.0)
+var _hud_layout_mode: int = -1
+var _weather_badge_sb: StyleBoxFlat = null
+var _weather_banner_sb: StyleBoxFlat = null
+var _last_weather_sig: String = ""
+var _weather_banner_timer: float = 0.0
+var _weather_banner_tween: Tween = null
 
 @onready var _armor_bars_canvas: Control = %ArmorBarsCanvas
 @onready var _top_bar_panel: PanelContainer = %TopBarPanel
@@ -70,19 +100,26 @@ var _hub_bar_sb: StyleBoxFlat = null
 @onready var _gen_label: Label = %GenLabel
 @onready var _treaty_badge: PanelContainer = %TreatyBadge
 @onready var _treaty_label: Label = %TreatyLabel
+@onready var _weather_badge: PanelContainer = %WeatherBadge
+@onready var _weather_badge_label: Label = %WeatherBadgeLabel
 @onready var _turn_order_hbox: HBoxContainer = %TurnOrderHBox
 @onready var _turn_banner_label: Label = %TurnBannerLabel
 @onready var _clock_label: Label = %ClockLabel
 @onready var _gfx_btn: Button = %InGameGfxButton
 
 @onready var _console_panel: PanelContainer = %RightConsolePanel
+@onready var _console_vbox: VBoxContainer = %ConsoleVBox
 @onready var _wind_compass: Control = %WindCompass
 @onready var _wind_label: Label = %WindLabel
 @onready var _zoom_out_btn: Button = %ZoomOutBtn
 @onready var _zoom_in_btn: Button = %ZoomInBtn
 @onready var _end_turn_btn: Button = %EndTurnBtn
+@onready var _rail_div_1: Control = %RailDiv1
 @onready var _sector_radar: SectorRadar = %SectorRadar
 @onready var _home_btn: Button = %HomeBtn
+@onready var _rail_div_2: Control = %RailDiv2
+@onready var _rail_div_3: Control = %RailDiv3
+@onready var _rail_div_4: Control = %RailDiv4
 
 @onready var _hub_prev_btn: Button = %HubPrevBtn
 @onready var _hub_info_panel: PanelContainer = %HubInfoPanel
@@ -90,7 +127,9 @@ var _hub_bar_sb: StyleBoxFlat = null
 @onready var _hub_hp_label: Label = %HubHpLabel
 @onready var _hub_next_btn: Button = %HubNextBtn
 
+@onready var _preview_frame: PanelContainer = %PreviewFrame
 @onready var _hud_preview_3d: UnitPreview3D = %HudPreview3D
+@onready var _tele_box: PanelContainer = %TeleBox
 @onready var _tele_hdr_label: Label = %TeleHdrLabel
 @onready var _tele_stat_label: Label = %TeleStatLabel
 @onready var _hub_role_label: Label = %HubRoleLabel
@@ -102,23 +141,20 @@ var _hub_bar_sb: StyleBoxFlat = null
 @onready var _energy_ticks: Control = %EnergyTicks
 
 @onready var _select_mode_box: VBoxContainer = %SelectModeBox
-@onready var _tier_1_btn: Button = %Tier1Btn
-@onready var _tier_3_btn: Button = %Tier3Btn
-@onready var _tier_7_btn: Button = %Tier7Btn
+@onready var _tier_tabs_grid: GridContainer = %TierTabsGrid
+@onready var _payload_scroll: ScrollContainer = %PayloadScroll
 @onready var _payload_grid: GridContainer = %PayloadGrid
-@onready var _spec_title_label: Label = %SpecTitleLabel
-@onready var _spec_desc_label: Label = %SpecDescLabel
-@onready var _prep_hint_label: Label = %PrepHintLabel
 
 @onready var _launch_mode_box: VBoxContainer = %LaunchModeBox
+@onready var _armed_panel: PanelContainer = %ArmedPanel
 @onready var _armed_title_label: Label = %ArmedTitleLabel
-@onready var _armed_desc_label: Label = %ArmedDescLabel
 @onready var _aim_heading_label: Label = %AimHeadingLabel
 @onready var _rot_fl_btn: Button = %RotFastLeftBtn
 @onready var _rot_l_btn: Button = %RotLeftBtn
 @onready var _rot_r_btn: Button = %RotRightBtn
 @onready var _rot_fr_btn: Button = %RotFastRightBtn
 @onready var _power_pct_label: Label = %PowerPctLabel
+@onready var _power_bar_bg: Panel = %PowerBarBg
 @onready var _power_bar_fill: ColorRect = %PowerBarFill
 @onready var _power_ticks: Control = %PowerTicks
 @onready var _crossing_warn_label: Label = %CrossingWarnLabel
@@ -126,10 +162,15 @@ var _hub_bar_sb: StyleBoxFlat = null
 @onready var _launch_charge_fill: ColorRect = %LaunchChargeFill
 @onready var _cancel_launch_btn: Button = %CancelLaunchBtn
 
+@onready var _weather_banner: PanelContainer = %WeatherBanner
+@onready var _weather_banner_title: Label = %WeatherBannerTitle
+@onready var _weather_banner_sub: Label = %WeatherBannerSub
 @onready var _toast_panel: PanelContainer = %ToastPanel
 @onready var _toast_label: Label = %ToastLabel
 @onready var _pause_overlay: PanelContainer = %PauseOverlay
 @onready var _resume_btn: Button = %ResumeBtn
+@onready var _pause_hud_layout_btn: Button = %PauseHudLayoutBtn
+@onready var _pause_voice_mode_btn: Button = %PauseVoiceModeBtn
 @onready var _pause_rematch_btn: Button = %PauseRematchBtn
 @onready var _pause_menu_btn: Button = %PauseMenuBtn
 @onready var _summary_overlay: Control = %SummaryOverlay
@@ -141,6 +182,7 @@ var _hub_bar_sb: StyleBoxFlat = null
 
 
 func _ready() -> void:
+	GameSession.load_settings()
 	_load_prototype_fonts()
 	_load_fallback_unit_defs()
 	_ultra_sdfgi = GameSession.ultra_sdfgi
@@ -148,10 +190,18 @@ func _ready() -> void:
 
 	_top_bar_sb = UIThemeFX.make_chamfer_panel(Color(0.08, 0.11, 0.20, 0.92), Color(0.68, 0.80, 0.96, 0.96), 8, 12.0, 6.0)
 	_top_bar_panel.add_theme_stylebox_override("panel", _top_bar_sb)
-	_console_sb = UIThemeFX.make_chamfer_panel(Color(0.08, 0.11, 0.20, 0.94), Color(0.68, 0.80, 0.96, 0.96), 10, 14.0, 12.0)
-	_console_panel.add_theme_stylebox_override("panel", _console_sb)
-	_hub_bar_sb = UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.95), Color(0.56, 0.68, 0.88, 0.94), 6, 8.0, 5.0)
-	_hub_info_panel.add_theme_stylebox_override("panel", _hub_bar_sb)
+	_weather_badge_sb = UIThemeFX.make_recessed_well(Color(0.08, 0.06, 0.14, 0.94), Color(1.0, 0.80, 0.24, 0.95), 5, 8.0, 3.0)
+	_weather_badge.add_theme_stylebox_override("panel", _weather_badge_sb)
+	_weather_banner_sb = UIThemeFX.make_chamfer_panel(Color(0.04, 0.055, 0.10, 0.95), Color(1.0, 0.80, 0.24, 0.98), 10, 20.0, 10.0)
+	_weather_banner.add_theme_stylebox_override("panel", _weather_banner_sb)
+	_weather_badge.visible = false
+	_weather_banner.visible = false
+
+	if ResourceLoader.exists(ICON_RECOLOR_SHADER_PATH):
+		var sh := load(ICON_RECOLOR_SHADER_PATH) as Shader
+		if sh != null:
+			_icon_recolor_mat = ShaderMaterial.new()
+			_icon_recolor_mat.shader = sh
 
 	_menu_btn.pressed.connect(_toggle_pause)
 	_next_hub_top_btn.pressed.connect(func(): cycle_hub_requested.emit(1))
@@ -162,10 +212,6 @@ func _ready() -> void:
 	_home_btn.pressed.connect(func(): home_camera_requested.emit())
 	_hub_prev_btn.pressed.connect(func(): cycle_hub_requested.emit(-1))
 	_hub_next_btn.pressed.connect(func(): cycle_hub_requested.emit(1))
-
-	_tier_1_btn.pressed.connect(func(): _select_tier(0))
-	_tier_3_btn.pressed.connect(func(): _select_tier(1))
-	_tier_7_btn.pressed.connect(func(): _select_tier(2))
 
 	for btn_cfg in [
 		[_rot_fl_btn, 0], [_rot_l_btn, 1], [_rot_r_btn, 2], [_rot_fr_btn, 3]
@@ -187,6 +233,8 @@ func _ready() -> void:
 	_cancel_launch_btn.pressed.connect(func(): launch_cancelled.emit())
 
 	_resume_btn.pressed.connect(_toggle_pause)
+	_pause_hud_layout_btn.pressed.connect(_on_pause_hud_layout_pressed)
+	_pause_voice_mode_btn.pressed.connect(_on_pause_voice_mode_pressed)
 	_pause_rematch_btn.pressed.connect(func():
 		_set_paused(false)
 		rematch_requested.emit()
@@ -203,6 +251,10 @@ func _ready() -> void:
 	_energy_ticks.draw.connect(_draw_energy_ticks)
 	_power_ticks.draw.connect(_draw_power_ticks)
 	_armor_bars_canvas.draw.connect(_draw_armor_bars)
+	for rdiv in [_rail_div_1, _rail_div_2, _rail_div_3, _rail_div_4]:
+		if rdiv != null:
+			var d_ctrl: Control = rdiv
+			d_ctrl.draw.connect(func(): _draw_rail_divider(d_ctrl))
 
 	_toast_panel.visible = false
 	_pause_overlay.visible = false
@@ -211,22 +263,39 @@ func _ready() -> void:
 	_select_mode_box.visible = true
 
 	_apply_fonts_recursive(self)
-	_rebuild_payload_grid()
 	UIThemeFX.apply_to(self, Color(0.68, 0.80, 0.96, 0.96))
 	UIThemeFX.apply_candy_pill_button(_menu_btn, Color(0.32, 0.42, 0.60))
-	UIThemeFX.apply_candy_pill_button(_next_hub_top_btn, Color(0.36, 0.54, 0.82))
 	UIThemeFX.apply_candy_pill_button(_gfx_btn, Color(0.32, 0.42, 0.60))
 	UIThemeFX.apply_candy_pill_button(_end_turn_btn, Color(0.86, 0.40, 0.14))
-	UIThemeFX.apply_candy_pill_button(_home_btn, Color(0.30, 0.54, 0.82))
 	UIThemeFX.apply_candy_pill_button(_hub_prev_btn, Color(0.32, 0.44, 0.64))
 	UIThemeFX.apply_candy_pill_button(_hub_next_btn, Color(0.32, 0.44, 0.64))
-	UIThemeFX.apply_candy_pill_button(_hold_launch_btn, Color(0.18, 0.76, 0.38))
 	UIThemeFX.apply_candy_pill_button(_cancel_launch_btn, Color(0.82, 0.20, 0.24))
-	UIThemeFX.apply_candy_pill_button(_resume_btn, Color(0.18, 0.76, 0.38))
+	UIThemeFX.apply_candy_pill_button(_pause_hud_layout_btn, Color(0.22, 0.62, 0.86))
+	UIThemeFX.apply_candy_pill_button(_pause_voice_mode_btn, Color(0.54, 0.36, 0.84))
 	UIThemeFX.apply_candy_pill_button(_pause_rematch_btn, Color(0.30, 0.54, 0.82))
 	UIThemeFX.apply_candy_pill_button(_pause_menu_btn, Color(0.82, 0.20, 0.24))
-	UIThemeFX.apply_candy_pill_button(_summary_rematch_btn, Color(0.18, 0.76, 0.38))
 	UIThemeFX.apply_candy_pill_button(_summary_menu_btn, Color(0.32, 0.44, 0.64))
+
+	var sbus := GameSession.get_settings_bus()
+	if sbus != null and not sbus.settings_changed.is_connected(_on_global_settings_changed):
+		sbus.settings_changed.connect(_on_global_settings_changed)
+	_refresh_pause_option_labels()
+
+	# Pre-seed HUD accent & active layout from GameSession so there is zero flash on frame 0
+	var init_cid: int = 0
+	var cfg_players: Variant = GameSession.match_config.get("players", [])
+	if cfg_players is Array and not (cfg_players as Array).is_empty() and (cfg_players as Array)[0] is Dictionary:
+		init_cid = posmod(int(((cfg_players as Array)[0] as Dictionary).get("color_id", 0)), LIVERY_COLORS.size())
+	_apply_hud_layout_mode(GameSession.hud_layout_mode, true)
+	_apply_local_player_theme(init_cid)
+	_rebuild_payload_grid(false, 1, 11, _local_accent)
+	call_deferred("_recenter_dock_panel")
+
+
+func _exit_tree() -> void:
+	var sbus := GameSession.get_settings_bus()
+	if sbus != null and sbus.settings_changed.is_connected(_on_global_settings_changed):
+		sbus.settings_changed.disconnect(_on_global_settings_changed)
 
 
 func _load_prototype_fonts() -> void:
@@ -256,11 +325,35 @@ func _apply_fonts_recursive(node: Node) -> void:
 		_apply_fonts_recursive(child)
 
 
+func get_available_tiers() -> Array[int]:
+	_available_tiers = _compute_available_tiers()
+	return _available_tiers.duplicate()
+
+
 func set_active_tier(tier: int) -> void:
-	var clamped: int = clampi(tier, 0, 2)
-	if clamped != _active_tier:
+	if _suppress_tier_sync:
+		return
+	_available_tiers = _compute_available_tiers()
+	if _available_tiers.is_empty():
+		return
+	var clamped: int = clampi(tier, 0, _available_tiers.size() - 1)
+	var next_cost: int = _available_tiers[clamped]
+	if clamped != _active_tier or next_cost != _active_tier_cost:
 		_active_tier = clamped
+		_active_tier_cost = next_cost
 		_deck_signature = ""
+		if _payload_scroll != null:
+			_payload_scroll.scroll_vertical = 0
+		if is_inside_tree():
+			_rebuild_payload_grid_from_last_state()
+
+
+func set_active_tier_cost(cost: int) -> void:
+	_available_tiers = _compute_available_tiers()
+	var idx: int = _available_tiers.find(cost)
+	if idx < 0:
+		return
+	_select_tier_cost(cost)
 
 
 func _clear_aim_rotation() -> void:
@@ -279,6 +372,21 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _weather_banner_timer > 0.0:
+		_weather_banner_timer = maxf(0.0, _weather_banner_timer - delta)
+		if _weather_banner_timer <= 0.0 and _weather_banner != null and _weather_banner.visible:
+			if _weather_banner_tween != null and _weather_banner_tween.is_valid():
+				_weather_banner_tween.kill()
+			_weather_banner_tween = create_tween()
+			_weather_banner_tween.tween_property(_weather_banner, "modulate:a", 0.0, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_weather_banner_tween.finished.connect(func():
+				if _weather_banner != null:
+					_weather_banner.visible = false
+				_sync_banner_toast_stack()
+			)
+	if _toast_panel != null and _toast_panel.visible:
+		_sync_banner_toast_stack()
+
 	if _toast_timer > 0.0:
 		_toast_timer = maxf(0.0, _toast_timer - delta)
 		if _toast_timer <= 0.0:
@@ -351,13 +459,18 @@ func set_unit_defs(defs: Array) -> void:
 		var utype: int = int(d.get("type", idx))
 		var cost: int = int(d.get("cost", 1))
 		var uid: String = String(d.get("id", ""))
-		if cost == 5 or uid == "capacitor" or utype == 22:
-			continue
+		var is_spike: bool = (utype == 4 or uid == "spike")
+		var is_wpn: bool = true if is_spike else bool(d.get("is_weapon", d.get("isWeapon", false)))
+		var cat_str: String = "ORDNANCE" if is_spike else String(d.get("category", "ORDNANCE" if is_wpn else "INFRA")).to_upper()
+		var desc_str: String = String(d.get("description", ""))
+		if is_spike:
+			desc_str = "Blinding starburst orb (2x in-flight LoS): 3 DMG on hit + 2 DMG 1-hop chain, or 3 DMG to both ends on power-line hit."
 		_unit_defs_by_type[utype] = {
 			"type": utype,
 			"id": uid,
 			"name": String(d.get("name", uid)),
 			"short_name": String(d.get("short_name", d.get("shortName", uid.to_upper()))),
+			"category": cat_str,
 			"cost": cost,
 			"max_hp": int(d.get("max_hp", d.get("maxHp", 1))),
 			"damage": int(d.get("damage", 0)),
@@ -365,14 +478,22 @@ func set_unit_defs(defs: Array) -> void:
 			"blast_radius": float(d.get("blast_radius", d.get("blastRadius", 0.0))),
 			"vision_radius": float(d.get("vision_radius", d.get("visionRadius", 0.0))),
 			"weight": float(d.get("weight", 1.0)),
-			"is_weapon": bool(d.get("is_weapon", d.get("isWeapon", false))),
-			"can_build_structures": bool(d.get("can_build_structures", d.get("canBuildStructures", false))),
-			"buildable": bool(d.get("buildable", utype != 0 and utype != 22)),
-			"description": String(d.get("description", "")),
+			"is_weapon": is_wpn,
+			"is_launcher": false if is_spike else bool(d.get("is_launcher", d.get("isLauncher", false))),
+			"requires_tether": false if is_spike else bool(d.get("requires_tether", d.get("requiresTether", false))),
+			"can_build_structures": false if is_spike else bool(d.get("can_build_structures", d.get("canBuildStructures", false))),
+			"buildable": bool(d.get("buildable", utype != 0)),
+			"enabled": bool(d.get("enabled", true)),
+			"description": desc_str,
 		}
+	_available_tiers = _compute_available_tiers()
+	if _available_tiers.find(_active_tier_cost) < 0 and not _available_tiers.is_empty():
+		_active_tier_cost = _available_tiers[0]
+		_active_tier = 0
+	_tier_tabs_signature = ""
 	_deck_signature = ""
 	if is_inside_tree():
-		_rebuild_payload_grid()
+		_rebuild_payload_grid_from_last_state()
 
 
 func get_sector_radar() -> SectorRadar:
@@ -382,7 +503,19 @@ func get_sector_radar() -> SectorRadar:
 func set_graphics_quality_display(ultra_sdfgi: bool) -> void:
 	_ultra_sdfgi = ultra_sdfgi
 	if _gfx_btn != null:
-		_gfx_btn.text = "ULTRA" if _ultra_sdfgi else "HIGH 4K"
+		_gfx_btn.text = "ULTRA RTX" if _ultra_sdfgi else "HIGH 4K"
+
+
+func _sync_banner_toast_stack() -> void:
+	if _toast_panel == null:
+		return
+	var toast_h: float = maxf(42.0, _toast_panel.get_combined_minimum_size().y)
+	var top_y: float = 84.0
+	if _weather_banner != null and _weather_banner.visible:
+		var wb_h: float = maxf(68.0, maxf(_weather_banner.size.y, _weather_banner.get_combined_minimum_size().y))
+		top_y = _weather_banner.offset_top + wb_h + 8.0
+	_toast_panel.offset_top = top_y
+	_toast_panel.offset_bottom = top_y + toast_h
 
 
 func show_toast(message: String, duration: float = 2.4) -> void:
@@ -391,6 +524,7 @@ func show_toast(message: String, duration: float = 2.4) -> void:
 	_toast_label.text = message
 	_toast_panel.visible = true
 	_toast_timer = duration
+	_sync_banner_toast_stack()
 
 
 func is_pointer_over_ui(screen_pos: Vector2) -> bool:
@@ -443,30 +577,28 @@ func update_hud_state(state: Dictionary) -> void:
 	var round_num: int = int(state.get("round_number", 1))
 	var phase: int = int(state.get("phase", 0))
 
-	# Dynamic team-color borders matching App.cpp topAccent & hudAccent
+	# Dynamic team-color borders & full HUD theming matching chosen player livery
 	var cur_accent := Color(0.36, 0.80, 1.0)
 	var cur_name: String = "COMMANDER"
 	if cur_turn >= 0 and cur_turn < players.size() and players[cur_turn] is Dictionary:
 		var cp: Dictionary = players[cur_turn]
 		cur_name = String(cp.get("name", "COMMANDER"))
-		var ccid: int = int(cp.get("color_id", cp.get("colorId", 0))) % LIVERY_COLORS.size()
+		var ccid: int = posmod(int(cp.get("color_id", cp.get("colorId", 0))), LIVERY_COLORS.size())
 		cur_accent = LIVERY_COLORS[ccid]["emissive"]
-	var local_prim := Color(0.05, 0.34, 0.11)
-	var local_accent := Color(0.36, 0.80, 1.0)
+	var lcid: int = 0
 	var local_fac_id: int = 0
 	var local_energy: int = 0
 	if local_id >= 0 and local_id < players.size() and players[local_id] is Dictionary:
 		var lp: Dictionary = players[local_id]
-		var lcid: int = int(lp.get("color_id", lp.get("colorId", 0))) % LIVERY_COLORS.size()
-		local_prim = LIVERY_COLORS[lcid]["primary"]
-		local_accent = LIVERY_COLORS[lcid]["emissive"]
+		lcid = posmod(int(lp.get("color_id", lp.get("colorId", 0))), LIVERY_COLORS.size())
 		local_fac_id = int(lp.get("faction_id", lp.get("factionId", 0)))
 		local_energy = int(lp.get("energy", 0))
+	_apply_local_player_theme(lcid)
+	var local_prim: Color = _local_primary
+	var local_accent: Color = _local_accent
 
 	if _top_bar_sb != null:
 		_top_bar_sb.border_color = cur_accent
-	if _console_sb != null:
-		_console_sb.border_color = local_accent
 
 	# 1. Top Bar
 	_gen_label.text = "GEN %d" % round_num
@@ -488,7 +620,9 @@ func update_hud_state(state: Dictionary) -> void:
 		_clock_label.text = "%02ds" % maxi(0, int(ceil(turn_clock)))
 		_clock_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30) if turn_clock < 10.0 else Color(0.92, 0.96, 1.0))
 
-	# 2. Right Console Header
+	_refresh_weather_hud(state.get("weather", {}))
+
+	# 2. Right Console Header — Clean Compact Wind Compass
 	var wind: Vector2 = state.get("solar_wind", Vector2.ZERO)
 	_wind_label.text = "WIND %.1f" % wind.length()
 	_wind_compass.queue_redraw()
@@ -510,10 +644,13 @@ func update_hud_state(state: Dictionary) -> void:
 
 	_hub_title_label.text = "%s (%d/%d)" % [short_name, l_rank, l_total]
 	_hub_hp_label.text = "HP %d/%d" % [hp, max_hp]
+	var hp_frac: float = float(hp) / float(maxi(1, max_hp))
+	var hp_col: Color = local_accent.lightened(0.24) if hp_frac > 0.50 else (Color(1.0, 0.76, 0.24) if hp_frac > 0.25 else Color(1.0, 0.32, 0.28))
+	_hub_hp_label.add_theme_color_override("font_color", hp_col)
 	_hub_prev_btn.disabled = launch_mode or l_total <= 1
 	_hub_next_btn.disabled = launch_mode or l_total <= 1
 	if _hub_bar_sb != null:
-		_hub_bar_sb.border_color = Color(1.0, 0.82, 0.28, 0.92) if launch_mode else Color(0.34, 0.68, 0.94, 0.85)
+		_hub_bar_sb.border_color = Color(1.0, 0.82, 0.28, 0.94) if launch_mode else local_accent.lerp(Color(0.55, 0.66, 0.82), 0.18)
 
 	var show_idx: int = sel_unit if launch_mode else (_hover_unit_type if _hover_unit_type >= 1 else l_type)
 	if _hud_preview_3d != null:
@@ -531,26 +668,29 @@ func update_hud_state(state: Dictionary) -> void:
 		_tele_hdr_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
 
 	if (launch_mode or _hover_unit_type >= 1) and not show_def.is_empty():
-		var tstat: String = "COST %dE" % int(show_def.get("cost", 1))
+		var tstat: String = "%dE" % int(show_def.get("cost", 1))
 		if int(show_def.get("damage", 0)) > 0:
 			tstat += "  |  DMG %d" % int(show_def.get("damage", 0))
-		elif int(show_def.get("max_hp", 1)) > 1:
+		if not bool(show_def.get("is_weapon", false)) and int(show_def.get("max_hp", 1)) > 1:
 			tstat += "  |  HP %d" % int(show_def.get("max_hp", 1))
 		_tele_stat_label.text = tstat
+		_tele_stat_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34) if bool(show_def.get("is_weapon", false)) else local_accent.lightened(0.28))
+		_hub_role_label.text = " "
 	else:
 		_tele_stat_label.text = "RANGE %du" % int(round(l_range))
+		_tele_stat_label.add_theme_color_override("font_color", local_accent.lightened(0.28))
+		_hub_role_label.text = "BUILD & WEAPONS HUB" if can_build else "WEAPONS ONLY LAUNCHER"
+		_hub_role_label.add_theme_color_override("font_color", local_accent.lightened(0.20) if can_build else Color(1.0, 0.72, 0.30))
 
-	_hub_role_label.text = "BUILD & WEAPONS HUB" if can_build else "WEAPONS ONLY LAUNCHER"
-	_hub_role_label.add_theme_color_override("font_color", Color(0.38, 0.94, 0.66) if can_build else Color(1.0, 0.72, 0.30))
-
-	# 4. Unlimited Energy Pool Meter (local player ONLY)
+	# 4. Unlimited Energy Pool Meter (local player ONLY, dynamically themed to chosen color)
 	var local_income: int = int(state.get("local_income", 7))
 	var over35: bool = (local_energy > 35)
 	_energy_label.text = "ENERGY POOL: %d E" % local_energy
-	_energy_label.add_theme_color_override("font_color", Color(0.42, 1.0, 0.88) if over35 else Color(1.0, 0.84, 0.30))
+	_energy_label.add_theme_color_override("font_color", local_accent.lightened(0.36) if over35 else Color(1.0, 0.86, 0.34))
 	_income_label.text = "+%dE/GEN" % local_income
+	_income_label.add_theme_color_override("font_color", local_accent.lightened(0.24))
 	_energy_bar_fill.anchor_right = clampf(float(local_energy) / 35.0, 0.0, 1.0)
-	_energy_bar_fill.color = Color(0.28, 0.96, 0.92, 0.98) if over35 else Color(0.22, 0.92, 0.60, 0.98)
+	_energy_bar_fill.color = local_accent.lightened(0.26) if over35 else local_accent
 
 	# 5. Select Mode vs Launch Mode
 	_select_mode_box.visible = not launch_mode
@@ -558,11 +698,13 @@ func update_hud_state(state: Dictionary) -> void:
 
 	if not launch_mode:
 		var only_weapons: bool = not can_build
-		var sig: String = "%d|%s|%d|%d|%s" % [_active_tier, str(only_weapons), sel_unit, local_energy, local_accent.to_html()]
+		var sig: String = "%d|%d|%s|%d|%d|%s|%s|%s" % [
+			_hud_layout_mode, _active_tier_cost, str(only_weapons), sel_unit,
+			local_energy, local_accent.to_html(), str(GameSession.geothermal_vents), str(_is_5e_enabled())
+		]
 		if sig != _deck_signature:
 			_deck_signature = sig
 			_rebuild_payload_grid(only_weapons, sel_unit, local_energy, local_accent)
-		_refresh_spec_box(_hover_unit_type if _hover_unit_type >= 1 else sel_unit, is_local_turn)
 	else:
 		_refresh_launch_mode(state, sel_unit, is_local_turn)
 
@@ -572,6 +714,279 @@ func update_hud_state(state: Dictionary) -> void:
 		_summary_overlay.visible = true
 	elif phase != 3 and _summary_overlay.visible:
 		_summary_overlay.visible = false
+
+
+func _apply_local_player_theme(color_id: int) -> void:
+	var cid: int = posmod(color_id, LIVERY_COLORS.size())
+	if cid == _local_color_id:
+		return
+	_local_color_id = cid
+	var liv: Dictionary = LIVERY_COLORS[cid]
+	_local_primary = liv["primary"]
+	_local_accent = liv["emissive"]
+
+	if _icon_recolor_mat != null:
+		var livery_mid: Color = _local_primary.lerp(_local_accent, 0.62)
+		_icon_recolor_mat.set_shader_parameter("u_livery_color", livery_mid)
+		_icon_recolor_mat.set_shader_parameter("u_emissive_color", _local_accent)
+		_icon_recolor_mat.set_shader_parameter("u_enabled", 1.0)
+
+	_sync_console_panel_colors()
+	if _aim_heading_label != null:
+		_aim_heading_label.add_theme_color_override("font_color", _local_accent.lightened(0.24))
+	if _income_label != null:
+		_income_label.add_theme_color_override("font_color", _local_accent.lightened(0.24))
+
+	var btn_col: Color = _local_primary.lerp(_local_accent, 0.72)
+	UIThemeFX.apply_candy_pill_button(_next_hub_top_btn, btn_col)
+	UIThemeFX.apply_candy_pill_button(_home_btn, btn_col)
+	UIThemeFX.apply_candy_pill_button(_hold_launch_btn, btn_col)
+	UIThemeFX.apply_candy_pill_button(_resume_btn, btn_col)
+	UIThemeFX.apply_candy_pill_button(_summary_rematch_btn, btn_col)
+
+	_deck_signature = ""
+	for rdiv in [_rail_div_1, _rail_div_2, _rail_div_3, _rail_div_4]:
+		if rdiv != null:
+			rdiv.queue_redraw()
+	if _wind_compass != null:
+		_wind_compass.queue_redraw()
+
+
+func _sync_console_panel_colors() -> void:
+	var is_rail: bool = (_hud_layout_mode == GameSession.HUD_LAYOUT_FULL_RAIL)
+	var sub_border: Color = _local_accent.lerp(Color(0.36, 0.44, 0.58), 0.34)
+	if _console_sb != null:
+		_console_sb.border_color = _local_accent
+		if is_rail:
+			_console_sb.bg_color = Color(0.032, 0.044, 0.082, 0.84).lerp(_local_primary.darkened(0.66), 0.24)
+			_console_sb.shadow_color = Color(_local_accent.r * 0.4, _local_accent.g * 0.4, _local_accent.b * 0.4, 0.24)
+		else:
+			_console_sb.bg_color = Color(0.06, 0.08, 0.14, 0.94).lerp(_local_primary.darkened(0.56), 0.30)
+	if _preview_frame_sb != null:
+		_preview_frame_sb.border_color = Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.62) if is_rail else sub_border
+	if _tele_box_sb != null:
+		_tele_box_sb.border_color = Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.58) if is_rail else sub_border
+	if _energy_bg_sb != null:
+		_energy_bg_sb.border_color = Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.52) if is_rail else sub_border
+	if _power_bg_sb != null:
+		_power_bg_sb.border_color = Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.52) if is_rail else sub_border
+	if _armed_panel_sb != null:
+		_armed_panel_sb.border_color = _local_accent.lightened(0.18)
+
+
+func _apply_hud_layout_mode(mode: int, force: bool = false) -> void:
+	var clamped: int = clampi(mode, 0, GameSession.HUD_LAYOUT_NAMES.size() - 1)
+	if not force and clamped == _hud_layout_mode:
+		return
+	_hud_layout_mode = clamped
+	var is_rail: bool = (_hud_layout_mode == GameSession.HUD_LAYOUT_FULL_RAIL)
+
+	for rdiv in [_rail_div_1, _rail_div_2, _rail_div_3, _rail_div_4]:
+		if rdiv != null:
+			rdiv.visible = is_rail
+			rdiv.queue_redraw()
+
+	if is_rail:
+		_console_sb = UIThemeFX.make_rail_panel(Color(0.032, 0.044, 0.082, 0.84), _local_accent, 14, 14.0, 14.0)
+		_hub_bar_sb = UIThemeFX.make_rail_well(Color(0.04, 0.055, 0.10, 0.72), _local_accent, 8.0, 5.0)
+		_preview_frame_sb = UIThemeFX.make_rail_well(Color(0.02, 0.03, 0.06, 0.76), _local_accent, 3.0, 3.0)
+		_tele_box_sb = UIThemeFX.make_rail_well(Color(0.03, 0.045, 0.09, 0.64), _local_accent, 8.0, 5.0)
+		_energy_bg_sb = UIThemeFX.make_rail_well(Color(0.03, 0.045, 0.09, 0.80), _local_accent, 0.0, 0.0)
+		_power_bg_sb = UIThemeFX.make_rail_well(Color(0.03, 0.045, 0.09, 0.80), _local_accent, 0.0, 0.0)
+		_armed_panel_sb = UIThemeFX.make_rail_well(Color(0.05, 0.075, 0.13, 0.82), _local_accent.lightened(0.18), 10.0, 8.0)
+
+		_console_vbox.add_theme_constant_override("separation", 13)
+		_sector_radar.custom_minimum_size = Vector2(0, 224)
+		_select_mode_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_payload_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_payload_scroll.custom_minimum_size = Vector2(310, 338)
+		_payload_grid.add_theme_constant_override("h_separation", 8)
+		_payload_grid.add_theme_constant_override("v_separation", 16)
+		_launch_mode_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_launch_mode_box.custom_minimum_size = Vector2(0, 340)
+
+		_console_panel.anchor_left = 1.0
+		_console_panel.anchor_right = 1.0
+		_console_panel.anchor_top = 0.0
+		_console_panel.anchor_bottom = 1.0
+		_console_panel.offset_left = -356.0
+		_console_panel.offset_right = -14.0
+		_console_panel.offset_top = 16.0
+		_console_panel.offset_bottom = -16.0
+		_console_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_console_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	else:
+		_console_sb = UIThemeFX.make_chamfer_panel(Color(0.08, 0.11, 0.20, 0.94), _local_accent, 10, 14.0, 12.0)
+		_hub_bar_sb = UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.95), Color(0.56, 0.68, 0.88, 0.94), 6, 8.0, 5.0)
+		_preview_frame_sb = UIThemeFX.make_recessed_well(Color(0.025, 0.04, 0.08, 0.96), Color(0.42, 0.54, 0.72, 0.88), 6, 3.0, 3.0)
+		_tele_box_sb = UIThemeFX.make_recessed_well(Color(0.035, 0.05, 0.10, 0.94), Color(0.42, 0.54, 0.72, 0.85), 6, 8.0, 5.0)
+		_energy_bg_sb = UIThemeFX.make_recessed_well(Color(0.05, 0.07, 0.13, 0.96), Color(0.42, 0.54, 0.72, 0.85), 4, 0.0, 0.0)
+		_power_bg_sb = UIThemeFX.make_recessed_well(Color(0.05, 0.07, 0.13, 0.96), Color(0.42, 0.54, 0.72, 0.85), 4, 0.0, 0.0)
+		_armed_panel_sb = UIThemeFX.make_recessed_well(Color(0.06, 0.09, 0.16, 0.96), Color(1.0, 0.82, 0.28, 0.88), 8, 12.0, 8.0)
+
+		_console_vbox.add_theme_constant_override("separation", 7)
+		_sector_radar.custom_minimum_size = Vector2(0, 168)
+		_select_mode_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_payload_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_payload_scroll.custom_minimum_size = Vector2(304, 298)
+		_payload_grid.add_theme_constant_override("h_separation", 6)
+		_payload_grid.add_theme_constant_override("v_separation", 6)
+		_launch_mode_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_launch_mode_box.custom_minimum_size = Vector2(0, 339)
+
+		_console_panel.anchor_left = 1.0
+		_console_panel.anchor_right = 1.0
+		_console_panel.anchor_top = 0.5
+		_console_panel.anchor_bottom = 0.5
+		_console_panel.offset_left = -352.0
+		_console_panel.offset_right = -18.0
+		_console_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_console_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+	_console_panel.add_theme_stylebox_override("panel", _console_sb)
+	_hub_info_panel.add_theme_stylebox_override("panel", _hub_bar_sb)
+	_preview_frame.add_theme_stylebox_override("panel", _preview_frame_sb)
+	_tele_box.add_theme_stylebox_override("panel", _tele_box_sb)
+	_energy_bar_bg.add_theme_stylebox_override("panel", _energy_bg_sb)
+	_power_bar_bg.add_theme_stylebox_override("panel", _power_bg_sb)
+	_armed_panel.add_theme_stylebox_override("panel", _armed_panel_sb)
+	_sync_console_panel_colors()
+
+	_deck_signature = ""
+	if not _last_state.is_empty():
+		var sel_l: Dictionary = _last_state.get("selected_launcher", {})
+		var can_build: bool = bool(sel_l.get("can_build_structures", sel_l.get("canBuildStructures", true)))
+		var sel_unit: int = int(_last_state.get("selected_unit_type", 1))
+		var local_id: int = int(_last_state.get("local_player_id", 0))
+		var players: Array = _last_state.get("players", [])
+		var local_energy: int = int(players[local_id].get("energy", 11)) if (local_id >= 0 and local_id < players.size() and players[local_id] is Dictionary) else 11
+		_rebuild_payload_grid(not can_build, sel_unit, local_energy, _local_accent)
+	if not is_rail:
+		call_deferred("_recenter_dock_panel")
+
+
+func _recenter_dock_panel() -> void:
+	if _hud_layout_mode != GameSession.HUD_LAYOUT_CENTERED_DOCK or _console_panel == null:
+		return
+	var h: float = maxf(640.0, _console_panel.get_combined_minimum_size().y)
+	var half_h: float = round(h * 0.5)
+	_console_panel.anchor_top = 0.5
+	_console_panel.anchor_bottom = 0.5
+	_console_panel.offset_top = -half_h
+	_console_panel.offset_bottom = half_h
+
+
+func _draw_rail_divider(div: Control) -> void:
+	var w: float = div.size.x
+	var cy: float = div.size.y * 0.5
+	if w < 16.0:
+		return
+	var neon := Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.92)
+	var mid := Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.36)
+	var tail := Color(0.55, 0.66, 0.82, 0.22)
+	# Angular chamfered neon left tick -> stepped hairline
+	div.draw_line(Vector2(0.0, cy - 1.5), Vector2(34.0, cy - 1.5), neon, 2.2, true)
+	div.draw_line(Vector2(34.0, cy - 1.5), Vector2(42.0, cy + 1.0), neon, 1.8, true)
+	div.draw_line(Vector2(42.0, cy + 1.0), Vector2(w * 0.72, cy + 1.0), mid, 1.2, true)
+	div.draw_line(Vector2(w * 0.72, cy + 1.0), Vector2(w, cy + 1.0), tail, 1.0, true)
+	div.draw_rect(Rect2(w - 10.0, cy - 1.0, 10.0, 2.5), Color(neon.r, neon.g, neon.b, 0.58), true)
+
+
+func _refresh_pause_option_labels() -> void:
+	if _pause_hud_layout_btn != null:
+		_pause_hud_layout_btn.text = "HUD LAYOUT: %s" % GameSession.get_hud_layout_name()
+	if _pause_voice_mode_btn != null:
+		_pause_voice_mode_btn.text = "ANNOUNCER AUDIO: %s" % GameSession.get_voice_mode_name()
+
+
+func _on_pause_hud_layout_pressed() -> void:
+	GameSession.cycle_hud_layout_mode()
+
+
+func _on_pause_voice_mode_pressed() -> void:
+	GameSession.cycle_voice_mode()
+
+
+func _on_global_settings_changed() -> void:
+	_refresh_pause_option_labels()
+	_unit_icon_cache.erase("15_geo")
+	_unit_icon_cache.erase("15_pool")
+	_tier_tabs_signature = ""
+	_deck_signature = ""
+	_apply_hud_layout_mode(GameSession.hud_layout_mode)
+	if is_inside_tree():
+		_rebuild_payload_grid_from_last_state()
+
+
+func _get_weather_accent(fx_kind: String) -> Color:
+	match fx_kind.to_lower():
+		"solar_flare":
+			return Color(1.00, 0.80, 0.22)
+		"meteor_shower":
+			return Color(1.00, 0.36, 0.22)
+		"cryo_geyser":
+			return Color(0.32, 0.92, 1.00)
+		"lightning_storm":
+			return Color(0.76, 0.44, 1.00)
+		"storm_squall":
+			return Color(0.98, 0.66, 0.22)
+		"seismic_quake":
+			return Color(0.96, 0.54, 0.24)
+		_:
+			return Color(1.00, 0.78, 0.28)
+
+
+func _refresh_weather_hud(weather_var: Variant) -> void:
+	var w: Dictionary = weather_var if (weather_var is Dictionary) else {}
+	var active: bool = bool(w.get("active", false))
+	if not active:
+		_last_weather_sig = ""
+		if _weather_badge != null:
+			_weather_badge.visible = false
+		if _sector_radar != null:
+			_sector_radar.set_weather_state(false)
+		return
+
+	var w_name: String = String(w.get("name", "CATACLYSM")).to_upper()
+	var w_sub: String = String(w.get("subtitle", "")).to_upper()
+	var fx_kind: String = String(w.get("fx_kind", w.get("fxKind", "solar_flare")))
+	var w_gen: int = int(w.get("generation", 0))
+	var accent: Color = _get_weather_accent(fx_kind)
+
+	if _sector_radar != null:
+		_sector_radar.set_weather_state(true, accent)
+
+	# Sleek top-bar weather status pill (hidden when weather is calm)
+	if _weather_badge != null:
+		_weather_badge.visible = true
+		if _weather_badge_sb != null:
+			_weather_badge_sb.border_color = accent
+			_weather_badge_sb.bg_color = Color(0.05, 0.06, 0.12, 0.94).lerp(accent.darkened(0.68), 0.32)
+		if _weather_badge_label != null:
+			_weather_badge_label.text = "! %s" % w_name
+			_weather_badge_label.add_theme_color_override("font_color", accent.lightened(0.16))
+
+	# Dramatic stylized top-center banner shown for ~3.5s on each newly triggered event
+	var sig: String = "%d|%s|%s" % [w_gen, w_name, fx_kind]
+	if sig != _last_weather_sig:
+		_last_weather_sig = sig
+		if _weather_banner != null:
+			if _weather_banner_sb != null:
+				_weather_banner_sb.border_color = accent
+				_weather_banner_sb.bg_color = Color(0.035, 0.05, 0.095, 0.95).lerp(accent.darkened(0.74), 0.28)
+			if _weather_banner_title != null:
+				_weather_banner_title.text = "CATACLYSM // %s" % w_name
+				_weather_banner_title.add_theme_color_override("font_color", accent.lightened(0.14))
+			if _weather_banner_sub != null:
+				_weather_banner_sub.text = w_sub if not w_sub.is_empty() else "PLANETARY ANOMALY ACTIVE THIS GENERATION"
+			if _weather_banner_tween != null and _weather_banner_tween.is_valid():
+				_weather_banner_tween.kill()
+			_weather_banner.visible = true
+			_weather_banner.modulate.a = 0.0
+			_weather_banner_timer = 3.5
+			_weather_banner_tween = create_tween()
+			_weather_banner_tween.tween_property(_weather_banner, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_sync_banner_toast_stack()
 
 
 func _refresh_turn_order_pills(order: Array, players: Array, cur_turn: int) -> void:
@@ -596,7 +1011,7 @@ func _refresh_turn_order_pills(order: Array, players: Array, cur_turn: int) -> v
 		if pid < 0 or pid >= players.size() or not (players[pid] is Dictionary):
 			continue
 		var p: Dictionary = players[pid]
-		var cid: int = int(p.get("color_id", p.get("colorId", 0))) % LIVERY_COLORS.size()
+		var cid: int = posmod(int(p.get("color_id", p.get("colorId", 0))), LIVERY_COLORS.size())
 		var liv: Dictionary = LIVERY_COLORS[cid]
 		var is_act: bool = (pid == cur_turn)
 		var is_dim: bool = (not bool(p.get("alive", true))) or bool(p.get("passed_round", p.get("passedRound", false)))
@@ -616,43 +1031,167 @@ func _refresh_turn_order_pills(order: Array, players: Array, cur_turn: int) -> v
 		_turn_order_hbox.add_child(sq)
 
 
-func _select_tier(tier: int) -> void:
-	_active_tier = clampi(tier, 0, 2)
-	_deck_signature = ""
-	tier_changed.emit(_active_tier)
+func _is_5e_enabled() -> bool:
+	if _last_state.has("enable_5e_units"):
+		return bool(_last_state["enable_5e_units"])
+	if _last_state.has("enable5eUnits"):
+		return bool(_last_state["enable5eUnits"])
+	if GameSession.match_config.has("enable_5e_units"):
+		return bool(GameSession.match_config["enable_5e_units"])
+	return GameSession.enable_5e_units
+
+
+func _is_unit_enabled_for_match(u: Dictionary) -> bool:
+	var utype: int = int(u.get("type", 0))
+	if utype == 0 or not bool(u.get("buildable", true)):
+		return false
+	if u.has("enabled") and not bool(u["enabled"]):
+		return false
+	var cost: int = int(u.get("cost", 1))
+	if cost < MIN_TIER_COST or cost > MAX_TIER_COST:
+		return false
+	if cost == 5 and not _is_5e_enabled():
+		return false
+	return true
+
+
+func _compute_available_tiers() -> Array[int]:
+	var seen_costs: Dictionary = {}
+	for utype in _unit_defs_by_type.keys():
+		var u: Dictionary = _unit_defs_by_type[utype]
+		if not _is_unit_enabled_for_match(u):
+			continue
+		var c: int = int(u.get("cost", 1))
+		seen_costs[c] = true
+	var tiers: Array[int] = []
+	for c in range(MIN_TIER_COST, MAX_TIER_COST + 1):
+		if seen_costs.has(c):
+			tiers.append(c)
+	if tiers.is_empty():
+		tiers = [1, 3, 7]
+	return tiers
+
+
+func _rebuild_payload_grid_from_last_state() -> void:
 	var sel_l: Dictionary = _last_state.get("selected_launcher", {})
 	var can_build: bool = bool(sel_l.get("can_build_structures", sel_l.get("canBuildStructures", true)))
 	var sel_unit: int = int(_last_state.get("selected_unit_type", 1))
 	var local_id: int = int(_last_state.get("local_player_id", 0))
 	var players: Array = _last_state.get("players", [])
-	var local_energy: int = 0
-	var local_accent := Color(0.36, 0.88, 1.0)
+	var local_energy: int = 11
+	var local_accent: Color = _local_accent
 	if local_id >= 0 and local_id < players.size() and players[local_id] is Dictionary:
 		local_energy = int(players[local_id].get("energy", 0))
-		var cid: int = int(players[local_id].get("color_id", 0)) % LIVERY_COLORS.size()
+		var cid: int = posmod(int(players[local_id].get("color_id", players[local_id].get("colorId", 0))), LIVERY_COLORS.size())
 		local_accent = LIVERY_COLORS[cid]["emissive"]
 	_rebuild_payload_grid(not can_build, sel_unit, local_energy, local_accent)
 
 
-func _style_tier_tab(btn: Button, active: bool) -> void:
-	btn.add_theme_stylebox_override("normal", UIThemeFX.make_rocker_segment(active, false))
-	btn.add_theme_stylebox_override("hover", UIThemeFX.make_rocker_segment(active, true))
-	btn.add_theme_stylebox_override("pressed", UIThemeFX.make_rocker_segment(true, true))
-	btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if active else Color(0.68, 0.82, 1.0))
-	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.20, 0.96))
-	btn.add_theme_constant_override("outline_size", 3)
+func _select_tier_cost(cost: int) -> void:
+	_available_tiers = _compute_available_tiers()
+	var idx: int = _available_tiers.find(cost)
+	if idx < 0:
+		if _available_tiers.is_empty():
+			return
+		idx = 0
+		cost = _available_tiers[0]
+	_active_tier = idx
+	_active_tier_cost = cost
+	_deck_signature = ""
+	if _payload_scroll != null:
+		_payload_scroll.scroll_vertical = 0
+	# Guard against WorldController's legacy 0..2 tier clamp overwriting index 3+ (e.g. 7E when 5E is enabled, or 1..9 tiers)
+	_suppress_tier_sync = true
+	tier_changed.emit(_active_tier)
+	_suppress_tier_sync = false
+	_rebuild_payload_grid_from_last_state()
+
+
+func _style_tier_tab(btn: Button, active: bool, accent: Color = Color(0.28, 0.68, 0.92, 1.0), pad_x: float = 6.0) -> void:
+	if _hud_layout_mode == GameSession.HUD_LAYOUT_FULL_RAIL:
+		btn.add_theme_stylebox_override("normal", UIThemeFX.make_rail_tab(active, false, accent, pad_x))
+		btn.add_theme_stylebox_override("hover", UIThemeFX.make_rail_tab(active, true, accent, pad_x))
+		btn.add_theme_stylebox_override("pressed", UIThemeFX.make_rail_tab(true, true, accent, pad_x))
+		btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if active else accent.lightened(0.32))
+		btn.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.08, 0.92))
+		btn.add_theme_constant_override("outline_size", 2)
+	else:
+		btn.add_theme_stylebox_override("normal", UIThemeFX.make_rocker_segment(active, false, accent, pad_x))
+		btn.add_theme_stylebox_override("hover", UIThemeFX.make_rocker_segment(active, true, accent, pad_x))
+		btn.add_theme_stylebox_override("pressed", UIThemeFX.make_rocker_segment(true, true, accent, pad_x))
+		btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if active else accent.lightened(0.42))
+		btn.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.20, 0.96))
+		btn.add_theme_constant_override("outline_size", 3)
+
+
+func _rebuild_tier_tabs(team_accent: Color) -> void:
+	_available_tiers = _compute_available_tiers()
+	var idx: int = _available_tiers.find(_active_tier_cost)
+	if idx < 0:
+		_active_tier = clampi(_active_tier, 0, maxi(0, _available_tiers.size() - 1))
+		_active_tier_cost = _available_tiers[_active_tier]
+	else:
+		_active_tier = idx
+
+	var count: int = _available_tiers.size()
+	var cols: int = maxi(1, count) if count <= 5 else ceili(float(count) / 2.0)
+	var btn_h: float = 34.0 if count <= 4 else (32.0 if count == 5 else 26.0)
+	var font_sz: int = 13 if count <= 4 else 12
+	var pad_x: float = 6.0 if cols <= 4 else 3.0
+	var compact_lbl: bool = (count >= 4)
+
+	var tiers_key := PackedStringArray()
+	for c in _available_tiers:
+		tiers_key.append(str(c))
+	var tabs_sig: String = "%d|%s" % [_hud_layout_mode, ",".join(tiers_key)]
+	if tabs_sig != _tier_tabs_signature:
+		_tier_tabs_signature = tabs_sig
+		_tier_tabs_grid.columns = cols
+		_tier_tabs_grid.add_theme_constant_override("h_separation", 5 if cols <= 4 else 4)
+		_tier_tabs_grid.add_theme_constant_override("v_separation", 4)
+		for child in _tier_tabs_grid.get_children():
+			_tier_tabs_grid.remove_child(child)
+			child.queue_free()
+		_tier_tab_buttons.clear()
+
+		for c in _available_tiers:
+			var cost_val: int = c
+			var btn := Button.new()
+			btn.name = "Tier%dBtn" % cost_val
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.clip_text = true
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.custom_minimum_size = Vector2(0.0, btn_h)
+			btn.text = ("%dE" % cost_val) if compact_lbl else ("%dE TIER" % cost_val)
+			btn.tooltip_text = "%d Energy Tier" % cost_val
+			btn.add_theme_font_size_override("font_size", font_sz)
+			if _font_bold != null:
+				btn.add_theme_font_override("font", _font_bold)
+			btn.set_meta("tier_cost", cost_val)
+			btn.pressed.connect(func(): _select_tier_cost(cost_val))
+			_tier_tabs_grid.add_child(btn)
+			_tier_tab_buttons[cost_val] = btn
+
+		if _hud_layout_mode == GameSession.HUD_LAYOUT_CENTERED_DOCK:
+			call_deferred("_recenter_dock_panel")
+
+	for c in _available_tiers:
+		var btn: Button = _tier_tab_buttons.get(c, null)
+		if btn != null:
+			_style_tier_tab(btn, c == _active_tier_cost, team_accent, pad_x)
 
 
 func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, local_energy: int = 11, team_accent: Color = Color(0.36, 0.88, 1.0)) -> void:
-	_style_tier_tab(_tier_1_btn, _active_tier == 0)
-	_style_tier_tab(_tier_3_btn, _active_tier == 1)
-	_style_tier_tab(_tier_7_btn, _active_tier == 2)
+	var is_rail: bool = (_hud_layout_mode == GameSession.HUD_LAYOUT_FULL_RAIL)
+	var tile_sz: Vector2 = PAYLOAD_TILE_SIZE_RAIL if is_rail else PAYLOAD_TILE_SIZE
+	var icon_sz: Vector2 = PAYLOAD_ICON_SIZE_RAIL if is_rail else PAYLOAD_ICON_SIZE
+	_rebuild_tier_tabs(team_accent)
 
 	for child in _payload_grid.get_children():
 		_payload_grid.remove_child(child)
 		child.queue_free()
 
-	var target_cost: int = TIER_COSTS[_active_tier]
+	var target_cost: int = _active_tier_cost
 	var shown: Array[Dictionary] = []
 	var seen: Dictionary = {}
 	for utype in PREFERRED_UNIT_ORDER:
@@ -660,18 +1199,20 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 			continue
 		seen[utype] = true
 		var u: Dictionary = _unit_defs_by_type[utype]
-		if not bool(u.get("buildable", true)):
+		if not _is_unit_enabled_for_match(u):
 			continue
 		if int(u["cost"]) != target_cost:
 			continue
 		if only_weapons and not bool(u["is_weapon"]):
 			continue
 		shown.append(u)
-	for utype in _unit_defs_by_type.keys():
+	var extra_keys: Array = _unit_defs_by_type.keys()
+	extra_keys.sort()
+	for utype in extra_keys:
 		if seen.has(utype) or int(utype) == 0:
 			continue
 		var u: Dictionary = _unit_defs_by_type[utype]
-		if not bool(u.get("buildable", true)):
+		if not _is_unit_enabled_for_match(u):
 			continue
 		if int(u["cost"]) != target_cost:
 			continue
@@ -679,52 +1220,74 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 			continue
 		shown.append(u)
 
-	var four_rows: bool = shown.size() > 9
-	var card_h: float = 84.0 if four_rows else 98.0
+	if shown.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "NO WEAPONS IN %dE TIER" % target_cost if only_weapons else "NO PAYLOADS IN %dE TIER" % target_cost
+		empty_lbl.custom_minimum_size = Vector2(294.0, 56.0)
+		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		empty_lbl.add_theme_font_size_override("font_size", 12)
+		if _font_bold != null:
+			empty_lbl.add_theme_font_override("font", _font_bold)
+		empty_lbl.add_theme_color_override("font_color", Color(0.62, 0.72, 0.86, 0.85))
+		_payload_grid.add_child(empty_lbl)
+		return
 
 	for u in shown:
 		var utype: int = int(u["type"])
 		var cost: int = int(u["cost"])
 		var afford: bool = (local_energy >= cost)
 		var sel: bool = (utype == selected_unit)
+		var is_wpn: bool = bool(u.get("is_weapon", false))
 
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, card_h)
-		btn.tooltip_text = "%s (%dE | HP %d | DMG %d | WT %.2f)\n%s" % [
-			String(u["name"]), cost, int(u["max_hp"]), int(u["damage"]), float(u["weight"]), String(u["description"])
-		]
+		btn.clip_contents = true
+		btn.scale = Vector2.ONE
+		btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		btn.custom_minimum_size = tile_sz
+		var tip_parts: PackedStringArray = ["%dE" % cost]
+		if int(u["damage"]) > 0:
+			tip_parts.append("DMG %d" % int(u["damage"]))
+		if not is_wpn and int(u["max_hp"]) > 1:
+			tip_parts.append("HP %d" % int(u["max_hp"]))
+		btn.tooltip_text = "%s (%s)" % [String(u["name"]), " | ".join(tip_parts)]
 
-		var frame_col: Color = Color(1.0, 0.86, 0.24) if sel else (team_accent if afford else Color(0.60, 0.24, 0.28))
-		var sb := UIThemeFX.make_tile_frame(frame_col, sel, false)
-		var sb_hov := UIThemeFX.make_tile_frame(frame_col, sel, true)
+		var frame_col: Color = team_accent if afford else Color(0.60, 0.24, 0.28)
+		var sb: StyleBoxFlat = UIThemeFX.make_rail_tile_frame(frame_col, sel, false) if is_rail else UIThemeFX.make_tile_frame(frame_col, sel, false)
+		var sb_hov: StyleBoxFlat = UIThemeFX.make_rail_tile_frame(frame_col, sel, true) if is_rail else UIThemeFX.make_tile_frame(frame_col, sel, true)
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", sb_hov)
 		btn.add_theme_stylebox_override("pressed", sb_hov)
+		btn.add_theme_stylebox_override("disabled", sb)
 
 		var vbox := VBoxContainer.new()
 		vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		vbox.add_theme_constant_override("separation", 0)
+		vbox.add_theme_constant_override("separation", 1 if is_rail else 0)
 		btn.add_child(vbox)
 
 		var icon_tex: Texture2D = _get_unit_icon_texture(utype)
 		if icon_tex != null:
 			var tex_rect := TextureRect.new()
-			tex_rect.custom_minimum_size = Vector2(68, 52 if four_rows else 64)
-			tex_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tex_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			tex_rect.custom_minimum_size = icon_sz
+			tex_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			tex_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			tex_rect.texture = icon_tex
+			if _icon_recolor_mat != null:
+				tex_rect.material = _icon_recolor_mat
 			tex_rect.modulate = Color(1.0, 1.0, 1.0, 1.0) if afford else Color(0.45, 0.48, 0.55, 0.72)
 			vbox.add_child(tex_rect)
 		else:
 			var icon := Control.new()
-			icon.custom_minimum_size = Vector2(36, 32 if four_rows else 38)
+			icon.custom_minimum_size = Vector2(36, 36)
+			icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var accent_col := team_accent if afford else Color(0.42, 0.44, 0.48)
 			icon.draw.connect(func(): _draw_unit_icon(icon, utype, accent_col))
@@ -733,6 +1296,7 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 		var name_lbl := Label.new()
 		name_lbl.text = String(u["short_name"])
 		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_lbl.clip_text = true
 		name_lbl.add_theme_font_size_override("font_size", 11)
 		if _font_bold != null:
 			name_lbl.add_theme_font_override("font", _font_bold)
@@ -743,6 +1307,7 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 		var cost_lbl := Label.new()
 		cost_lbl.text = "%dE" % cost
 		cost_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cost_lbl.clip_text = true
 		cost_lbl.add_theme_font_size_override("font_size", 11)
 		if _font_bold != null:
 			cost_lbl.add_theme_font_override("font", _font_bold)
@@ -750,46 +1315,72 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 		cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(cost_lbl)
 
+		var bracket_ctrl: Control = null
+		if is_rail:
+			bracket_ctrl = Control.new()
+			bracket_ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			bracket_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bracket_ctrl.set_meta("hovered", false)
+			var b_sel: bool = sel
+			var b_col: Color = frame_col.lightened(0.35) if sel else frame_col.lightened(0.18)
+			var b_ref: Control = bracket_ctrl
+			b_ref.draw.connect(func():
+				var is_h: bool = bool(b_ref.get_meta("hovered", false))
+				if not b_sel and not is_h:
+					return
+				var sz: Vector2 = b_ref.size
+				var arm: float = 11.0 if b_sel else 9.0
+				var p: float = 2.0
+				var c_draw: Color = b_col if b_sel else Color(b_col.r, b_col.g, b_col.b, 0.85)
+				var lw: float = 2.2 if b_sel else 1.7
+				# Four minimalist angular sci-fi corner brackets (zero closed box!)
+				b_ref.draw_line(Vector2(p, p + arm), Vector2(p, p), c_draw, lw)
+				b_ref.draw_line(Vector2(p, p), Vector2(p + arm, p), c_draw, lw)
+				b_ref.draw_line(Vector2(sz.x - p - arm, p), Vector2(sz.x - p, p), c_draw, lw)
+				b_ref.draw_line(Vector2(sz.x - p, p), Vector2(sz.x - p, p + arm), c_draw, lw)
+				b_ref.draw_line(Vector2(p, sz.y - p - arm), Vector2(p, sz.y - p), c_draw, lw)
+				b_ref.draw_line(Vector2(p, sz.y - p), Vector2(p + arm, sz.y - p), c_draw, lw)
+				b_ref.draw_line(Vector2(sz.x - p - arm, sz.y - p), Vector2(sz.x - p, sz.y - p), c_draw, lw)
+				b_ref.draw_line(Vector2(sz.x - p, sz.y - p - arm), Vector2(sz.x - p, sz.y - p), c_draw, lw)
+				if b_sel:
+					# Slim centered neon bottom accent bar for unmistakable selected state without a closed box
+					var bar_w: float = sz.x * 0.44
+					var bx: float = (sz.x - bar_w) * 0.5
+					b_ref.draw_rect(Rect2(bx, sz.y - 4.0, bar_w, 2.5), Color(c_draw.r, c_draw.g, c_draw.b, 0.96), true)
+			)
+			btn.add_child(bracket_ctrl)
+
 		var picked_type := utype
+		var b_ov: Control = bracket_ctrl
 		btn.pressed.connect(func(): unit_selected.emit(picked_type))
 		btn.mouse_entered.connect(func():
 			_hover_unit_type = picked_type
-			_refresh_spec_box(picked_type, bool(_last_state.get("is_local_turn", false)))
+			if b_ov != null:
+				b_ov.set_meta("hovered", true)
+				b_ov.queue_redraw()
 		)
 		btn.mouse_exited.connect(func():
 			if _hover_unit_type == picked_type:
 				_hover_unit_type = -1
+			if b_ov != null:
+				b_ov.set_meta("hovered", false)
+				b_ov.queue_redraw()
 		)
 		_payload_grid.add_child(btn)
-
-
-func _refresh_spec_box(utype: int, is_local_turn: bool) -> void:
-	if not _unit_defs_by_type.has(utype):
-		return
-	var u: Dictionary = _unit_defs_by_type[utype]
-	var spec: String = "%s  [%dE" % [String(u["name"]), int(u["cost"])]
-	if int(u["damage"]) > 0:
-		spec += " / DMG %d" % int(u["damage"])
-	if int(u["max_hp"]) > 1:
-		spec += " / HP %d" % int(u["max_hp"])
-	spec += "]"
-	_spec_title_label.text = spec
-	_spec_desc_label.text = String(u["description"])
-	_prep_hint_label.text = "CLICK A PAYLOAD TO ENTER LAUNCH MODE" if is_local_turn else "OFF-TURN PREP: CLICK TO PRE-AIM ANGLE"
-	_prep_hint_label.add_theme_color_override("font_color", Color(0.38, 0.94, 0.68) if is_local_turn else Color(0.52, 0.82, 1.0))
 
 
 func _refresh_launch_mode(state: Dictionary, sel_unit: int, is_local_turn: bool) -> void:
 	if _unit_defs_by_type.has(sel_unit):
 		var u: Dictionary = _unit_defs_by_type[sel_unit]
+		var is_wpn: bool = bool(u.get("is_weapon", false))
 		var t_str: String = "%s  [%dE" % [String(u["name"]), int(u["cost"])]
 		if int(u["damage"]) > 0:
 			t_str += " / DMG %d" % int(u["damage"])
-		if int(u["max_hp"]) > 1:
+		if not is_wpn and int(u["max_hp"]) > 1:
 			t_str += " / HP %d" % int(u["max_hp"])
 		t_str += "]"
 		_armed_title_label.text = t_str
-		_armed_desc_label.text = String(u["description"])
+		_armed_title_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34) if is_wpn else _local_accent.lightened(0.32))
 
 	var angle_rad: float = float(state.get("aim_angle_rad", 0.0))
 	var deg: int = (int(round(rad_to_deg(atan2(cos(angle_rad), -sin(angle_rad))))) % 360 + 360) % 360
@@ -799,9 +1390,9 @@ func _refresh_launch_mode(state: Dictionary, sel_unit: int, is_local_turn: bool)
 	var charging: bool = bool(state.get("charging", false))
 	var pwr_pct: int = int(round(pwr * 100.0))
 	_power_pct_label.text = "%d%%" % pwr_pct
-	_power_pct_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28) if charging else Color(0.68, 0.82, 0.96))
+	_power_pct_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28) if charging else _local_accent.lightened(0.30))
 	_power_bar_fill.anchor_right = pwr
-	_power_bar_fill.color = Color(0.22, 0.92, 0.56).lerp(Color(1.0, 0.42, 0.14), pwr)
+	_power_bar_fill.color = _local_accent.lerp(Color(1.0, 0.42, 0.14), pwr)
 
 	var blocked: bool = bool(state.get("aim_blocked", false))
 	var crossing: bool = bool(state.get("has_crossing_warn", false))
@@ -832,8 +1423,8 @@ func _refresh_launch_mode(state: Dictionary, sel_unit: int, is_local_turn: bool)
 	else:
 		_hold_launch_btn.disabled = false
 		_launch_charge_fill.visible = false
-		l_sb.bg_color = Color(0.10, 0.34, 0.22, 0.96)
-		l_sb.border_color = Color(0.36, 0.98, 0.58, 0.95)
+		l_sb.bg_color = _local_primary.lerp(Color(0.06, 0.08, 0.14), 0.18)
+		l_sb.border_color = _local_accent.lightened(0.16)
 		_hold_launch_btn.text = "HOLD TO LAUNCH\nHOLD BUTTON OR [SPACE], RELEASE TO FIRE"
 
 	_hold_launch_btn.add_theme_stylebox_override("normal", l_sb)
@@ -1090,26 +1681,42 @@ func _draw_power_ticks() -> void:
 
 
 func _get_unit_icon_texture(utype: int) -> Texture2D:
-	if _unit_icon_cache.has(utype):
-		return _unit_icon_cache[utype] as Texture2D
+	if utype == 15 and GameSession.geothermal_vents:
+		if _unit_icon_cache.has("15_geo"):
+			return _unit_icon_cache["15_geo"] as Texture2D
+		var geo_tex: Texture2D = load(COLLECTOR_GEO_ICON_PATH) as Texture2D if ResourceLoader.exists(COLLECTOR_GEO_ICON_PATH) else null
+		if geo_tex != null:
+			_unit_icon_cache["15_geo"] = geo_tex
+			return geo_tex
+	var cache_key: Variant = "15_pool" if utype == 15 else utype
+	if _unit_icon_cache.has(cache_key):
+		return _unit_icon_cache[cache_key] as Texture2D
 	var path := "res://assets/icons/units/unit_%d.png" % utype
 	var tex: Texture2D = load(path) as Texture2D if ResourceLoader.exists(path) else null
-	_unit_icon_cache[utype] = tex
+	_unit_icon_cache[cache_key] = tex
 	return tex
 
 
 func _draw_wind_compass() -> void:
 	var c: Vector2 = _wind_compass.size * 0.5
 	var r: float = minf(c.x, c.y) - 2.0
-	_wind_compass.draw_circle(c, r, Color(0.06, 0.10, 0.18, 0.95))
-	_wind_compass.draw_arc(c, r, 0.0, TAU, 32, Color(0.36, 0.78, 1.0, 0.88), 1.5, true)
-	_wind_compass.draw_line(c + Vector2(0, -r), c + Vector2(0, -r + 5.0), Color(0.82, 0.94, 1.0, 0.9), 1.5)
+	if r < 6.0:
+		return
+	_wind_compass.draw_circle(c, r, Color(0.045, 0.075, 0.14, 0.95))
+	_wind_compass.draw_arc(c, r, 0.0, TAU, 32, Color(_local_accent.r, _local_accent.g, _local_accent.b, 0.90), 1.6, true)
+	_wind_compass.draw_line(c + Vector2(0, -r), c + Vector2(0, -r + 4.5), Color(0.90, 0.95, 1.0, 0.92), 1.5)
 	var wind: Vector2 = _last_state.get("solar_wind", Vector2.ZERO)
 	if wind.length() > 0.15:
 		var wn: Vector2 = wind.normalized()
-		var tip: Vector2 = c + wn * (r * 0.72)
-		_wind_compass.draw_line(c - wn * (r * 0.32), tip, Color(1.0, 0.78, 0.28, 1.0), 2.4, true)
-		_wind_compass.draw_circle(tip, 2.8, Color(1.0, 0.88, 0.40, 1.0))
+		var perp := Vector2(-wn.y, wn.x)
+		var tail: Vector2 = c - wn * (r * 0.44)
+		var tip: Vector2 = c + wn * (r * 0.76)
+		var head_l: Vector2 = c + wn * (r * 0.24) + perp * (r * 0.28)
+		var head_r: Vector2 = c + wn * (r * 0.24) - perp * (r * 0.28)
+		_wind_compass.draw_line(tail, c + wn * (r * 0.36), Color(1.0, 0.80, 0.30, 1.0), 2.4, true)
+		_wind_compass.draw_colored_polygon(PackedVector2Array([tip, head_l, c + wn * (r * 0.34), head_r]), Color(1.0, 0.88, 0.44, 1.0))
+	else:
+		_wind_compass.draw_circle(c, 2.2, Color(0.62, 0.76, 0.92, 0.72))
 
 
 func _draw_unit_icon(canvas: Control, utype: int, accent: Color) -> void:
@@ -1130,9 +1737,12 @@ func _draw_unit_icon(canvas: Control, utype: int, accent: Color) -> void:
 			canvas.draw_line(c + Vector2(s * 0.7, s * 0.8), c + Vector2(0, -s * 0.6), st, 2.4, true)
 			canvas.draw_circle(c + Vector2(0, -s * 0.65), s * 0.32, accent)
 		4:
-			canvas.draw_line(c + Vector2(0, -s * 0.95), c + Vector2(0, s * 0.85), st, 3.4, true)
-			canvas.draw_line(c + Vector2(-s * 0.45, s * 0.85), c + Vector2(s * 0.45, s * 0.85), accent, 2.4, true)
-			canvas.draw_circle(c + Vector2(0, -s * 0.2), s * 0.24, glow)
+			canvas.draw_arc(c, s * 0.88, 0.0, TAU, 24, Color(1.0, 0.90, 0.45, 0.78), 1.5, true)
+			canvas.draw_line(c + Vector2(-s * 1.05, 0), c + Vector2(s * 1.05, 0), Color(1.0, 0.96, 0.72), 2.4, true)
+			canvas.draw_line(c + Vector2(0, -s * 1.05), c + Vector2(0, s * 1.05), Color(1.0, 0.96, 0.72), 2.4, true)
+			canvas.draw_line(c + Vector2(-s * 0.72, -s * 0.72), c + Vector2(s * 0.72, s * 0.72), glow, 1.8, true)
+			canvas.draw_line(c + Vector2(s * 0.72, -s * 0.72), c + Vector2(-s * 0.72, s * 0.72), glow, 1.8, true)
+			canvas.draw_circle(c, s * 0.40, Color(1.0, 0.99, 0.90, 1.0))
 		5:
 			canvas.draw_arc(c, s * 0.78, 0.0, TAU, 20, Color(0.35, 0.95, 0.75), 2.0, true)
 			canvas.draw_line(c + Vector2(0, s * 0.5), c + Vector2(0, -s * 0.55), glow, 2.8, true)
@@ -1207,6 +1817,11 @@ func _draw_unit_icon(canvas: Control, utype: int, accent: Color) -> void:
 			canvas.draw_line(c + Vector2(-s * 0.55, -s * 0.18), c + Vector2(s * 0.55, -s * 0.18), accent, 2.4, true)
 			canvas.draw_line(c + Vector2(-s * 0.42, s * 0.24), c + Vector2(s * 0.42, s * 0.24), accent, 2.4, true)
 			canvas.draw_circle(c + Vector2(0, -s * 0.72), s * 0.30, glow)
+		22:
+			canvas.draw_rect(Rect2(c + Vector2(-s * 0.62, -s * 0.55), Vector2(s * 1.24, s * 1.10)), st, false, 2.4)
+			canvas.draw_rect(Rect2(c + Vector2(-s * 0.40, -s * 0.30), Vector2(s * 0.80, s * 0.60)), accent, true)
+			canvas.draw_line(c + Vector2(0, -s * 0.85), c + Vector2(0, -s * 0.55), glow, 3.0, true)
+			canvas.draw_line(c + Vector2(0, s * 0.55), c + Vector2(0, s * 0.85), glow, 3.0, true)
 		23:
 			canvas.draw_arc(c, s * 0.82, 0.0, TAU, 20, Color(0.30, 0.96, 0.60), 1.8, true)
 			canvas.draw_line(c + Vector2(-s * 0.42, s * 0.12), c + Vector2(s * 0.42, s * 0.12), Color(0.30, 0.96, 0.60), 3.2, true)

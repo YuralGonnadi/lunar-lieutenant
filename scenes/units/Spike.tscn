@@ -5,13 +5,13 @@
 
 [node name="Spike" type="Node3D"]
 script = ExtResource("1_xdf82")
+unit_role = "projectile"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_lt2kq")
 
 [node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, 0)
-light_energy = 0.9
+light_energy = 2.2
 light_volumetric_fog_energy = 0.55
-omni_range = 3.2
+omni_range = 6.5
 omni_attenuation = 1.5

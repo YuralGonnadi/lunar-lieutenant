@@ -1,14 +1,24 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_4sxwi"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_aetherium.tres" id="2_rts7b"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_7hntn"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_aetherium.tres" id="2_h7dmy"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_aetherium_spinner.tres" id="3_c4xx7"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_aetherium_piston.tres" id="4_78205"]
 
 [node name="CoreAetherium" type="Node3D"]
-script = ExtResource("1_4sxwi")
+script = ExtResource("1_7hntn")
 unit_role = "core"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_rts7b")
+mesh = ExtResource("2_h7dmy")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1, 0)
+mesh = ExtResource("3_c4xx7")
+
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
+mesh = ExtResource("4_78205")
 
 [node name="Floodlamp0" type="SpotLight3D" parent="."]
 transform = Transform3D(-1, 2.7500281e-08, -8.29848e-08, 0, 0.94923544, 0.31456655, 8.742278e-08, 0.31456655, -0.94923544, 0, 0.35999998, 1.68)

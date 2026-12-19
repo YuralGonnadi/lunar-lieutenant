@@ -15,11 +15,34 @@ const CONDUIT_TUBE_EMISSIVE_SH := "res://shaders/conduit_tube_emissive.gdshader"
 const CONDUIT_TUBE_ARMOR_SH := "res://shaders/conduit_tube_armor.gdshader"
 const CONDUIT_CLAMP_EMISSIVE_SH := "res://shaders/conduit_clamp_emissive.gdshader"
 const FLARE_SHADER_PATH := "res://shaders/flare_ember.gdshader"
+const SPIKE_STARBURST_SHADER_PATH := "res://shaders/spike_starburst.gdshader"
 const UNIT_SPHERE_PATH := "res://assets/meshes/unit_sphere.tres"
+const WEATHER_ADD_COUNT: int = 64
+const WEATHER_ALPHA_COUNT: int = 48
 
 var _tether_shader: Shader = null
 var _flare_shader: Shader = null
+var _spike_starburst_shader: Shader = null
 var _sphere_mesh: Mesh = null
+var _spike_quad_mesh: QuadMesh = null
+var _spike_burst_root: Node3D = null
+var _spike_bursts: Array[Dictionary] = []
+
+# 4K Cataclysmic Weather VFX (2 single-draw-call billboard MultiMeshes + ImmediateMesh + 1 shadowless light)
+var _weather_add_mm_inst: MultiMeshInstance3D = null
+var _weather_add_mm: MultiMesh = null
+var _weather_alpha_mm_inst: MultiMeshInstance3D = null
+var _weather_alpha_mm: MultiMesh = null
+var _weather_im_inst: MeshInstance3D = null
+var _weather_im: ImmediateMesh = null
+var _weather_light: OmniLight3D = null
+var _weather_seeds: Array[Vector4] = []
+var _weather_fade: float = 0.0
+var _weather_burst_age: float = 99.0
+var _weather_last_kind: String = ""
+var _weather_strike_pts: Array[Vector3] = []
+var _weather_lines_started: bool = false
+var _last_world_size: float = 144.0
 
 # Instanced prototype energy pipes (ConduitTube + ConduitClamp MultiMeshInstance3D — 1:1 with Renderer3D.cpp)
 var _tube_mm_inst: MultiMeshInstance3D = null
@@ -49,6 +72,7 @@ var _ember_mat: ShaderMaterial = null
 # Pools for explosions and dynamic lights
 var _explosion_root: Node3D = null
 var _explosion_pool: Array[MeshInstance3D] = []
+var _explosion_shader: Shader = null
 var _explosion_used: int = 0
 
 var _light_root: Node3D = null
@@ -67,6 +91,8 @@ func _ready() -> void:
 		_tether_shader = load(TETHER_SHADER_PATH) as Shader
 	if ResourceLoader.exists(FLARE_SHADER_PATH):
 		_flare_shader = load(FLARE_SHADER_PATH) as Shader
+	if ResourceLoader.exists(SPIKE_STARBURST_SHADER_PATH):
+		_spike_starburst_shader = load(SPIKE_STARBURST_SHADER_PATH) as Shader
 	if ResourceLoader.exists(UNIT_SPHERE_PATH):
 		_sphere_mesh = load(UNIT_SPHERE_PATH) as Mesh
 	if _sphere_mesh == null:
@@ -74,12 +100,33 @@ func _ready() -> void:
 		sm.radius = 1.0
 		sm.height = 2.0
 		_sphere_mesh = sm
+	_spike_quad_mesh = QuadMesh.new()
+	_spike_quad_mesh.size = Vector2(1.0, 1.0)
 
 	_init_prototype_pipe_multimeshes()
+	_init_weather_vfx()
 
 	_explosion_root = Node3D.new()
 	_explosion_root.name = "Explosions"
 	add_child(_explosion_root)
+
+	_explosion_shader = Shader.new()
+	_explosion_shader.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_back, unshaded, fog_disabled;
+uniform vec4 u_color = vec4(1.0, 0.55, 0.16, 0.72);
+void fragment() {
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float soft_core = pow(ndv, 2.35);
+	float hot_pin = pow(ndv, 6.0) * 0.85;
+	ALBEDO = u_color.rgb * (soft_core * 1.15 + hot_pin);
+	ALPHA = clamp((soft_core + hot_pin * 0.5) * u_color.a, 0.0, 1.0);
+}
+"""
+
+	_spike_burst_root = Node3D.new()
+	_spike_burst_root.name = "SpikeBursts"
+	add_child(_spike_burst_root)
 
 	_light_root = Node3D.new()
 	_light_root.name = "DynamicLights"
@@ -251,9 +298,11 @@ func update_vfx(
 	explosions: Array,
 	beams: Array,
 	aim_state: Dictionary,
-	preview_arc_pts: Array
+	preview_arc_pts: Array,
+	vents: Array = []
 ) -> void:
 	_time_sec += delta
+	_last_world_size = world_size
 	_tube_count = 0
 	_clamp_count = 0
 	_explosion_used = 0
@@ -305,6 +354,7 @@ func update_vfx(
 	_draw_balloon_plumbs(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities)
 	_draw_beams(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, beams)
 	_draw_burning_tether_sparks(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, burning_tethers)
+	_update_spike_bursts(delta, world_size)
 	if _line_started:
 		_line_mesh.surface_end()
 		_line_started = false
@@ -319,7 +369,10 @@ func update_vfx(
 	# 5. FlareZone 20u raining ash ribbons + ground-resting glowing embers + amber light
 	_render_flare_zones(sim, cam_focus_xz, world_size, flare_zones)
 
-	# 6. Explosion shockwaves & dynamic flash lights
+	# 6. Exposed Energy Pool / Geothermal Vent bioluminescent lights (feeds SSIL/SSR)
+	_render_vent_lights(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, vents)
+
+	# 7. Explosion shockwaves & dynamic flash lights
 	_render_explosions(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, explosions)
 
 	# Hide unused pooled nodes
@@ -353,12 +406,17 @@ func _acquire_explosion_mesh() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _sphere_mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.cull_mode = BaseMaterial3D.CULL_BACK
-	mi.material_override = mat
+	if _explosion_shader != null:
+		var smat := ShaderMaterial.new()
+		smat.shader = _explosion_shader
+		mi.material_override = smat
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_BACK
+		mi.material_override = mat
 	_explosion_root.add_child(mi)
 	_explosion_pool.append(mi)
 	_explosion_used += 1
@@ -373,44 +431,148 @@ func _acquire_light() -> OmniLight3D:
 		return l
 	var l := OmniLight3D.new()
 	l.shadow_enabled = false
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 42.0
+	l.distance_fade_length = 16.0
+	l.light_volumetric_fog_energy = 0.75
 	_light_root.add_child(l)
 	_light_pool.append(l)
 	_light_used += 1
 	return l
 
 
+func _is_geothermal_vents() -> bool:
+	var gs := get_node_or_null("/root/GameSession")
+	return gs != null and bool(gs.get("geothermal_vents"))
+
+
+func _render_vent_lights(
+	sim: Node,
+	cam_focus_xz: Vector2,
+	world_size: float,
+	viewer_id: int,
+	fog_enabled: bool,
+	vents: Array
+) -> void:
+	if vents.is_empty():
+		return
+	var is_geo: bool = _is_geothermal_vents()
+	var placed: int = 0
+	for vi in range(vents.size()):
+		if placed >= 8:
+			break
+		var v: Dictionary = vents[vi]
+		var vp: Vector2 = v.get("pos", Vector2.ZERO)
+		var vx: float = vp.x
+		var vz: float = vp.y
+		if fog_enabled and sim.get_visibility_at(viewer_id, vx, vz) < 0.35:
+			continue
+		var rel: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, Vector2(vx, vz), world_size)
+		if absf(rel.x) > 54.0 or absf(rel.y) > 54.0:
+			continue
+		var surf_y: float = sim.get_liquid_surface(vx, vz)
+		var pulse: float = 0.84 + 0.16 * sin(_time_sec * 1.9 + float(vi) * 1.7)
+		var l := _acquire_light()
+		l.global_position = Vector3(cam_focus_xz.x + rel.x, surf_y + 1.35, cam_focus_xz.y + rel.y)
+		l.light_color = Color(1.0, 0.44, 0.14) if is_geo else Color(0.62, 0.24, 1.0)
+		l.light_energy = (2.4 if is_geo else 2.1) * pulse
+		l.omni_range = 9.5
+		l.omni_attenuation = 1.35
+		placed += 1
+
+
 func _collect_bridges(sim: Node, entities: Array) -> Array:
 	var out: Array = []
+	var is_geo: bool = _is_geothermal_vents()
 	for e in entities:
 		if not e.get("alive", false) or int(e.get("type", 0)) != 3:
 			continue
 		var eid: int = int(e.get("id", -1))
 		var pos_xz: Vector2 = e.get("pos_xz", Vector2.ZERO)
 		var base_y: float = float(e.get("y", 0.0))
-		var floating: bool = (sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08)
+		var floating: bool = sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or (not is_geo and sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08)
 		var bob: float = sin(_time_sec * 1.85 + float(eid) * 1.1) * 0.042 if floating else 0.0
 		var surface_y: float = (sim.get_liquid_surface(pos_xz.x, pos_xz.y) if floating else base_y) + bob
 		out.append({"pos_xz": pos_xz, "deck_y": surface_y + 0.30})
 	return out
 
 
+func _entity_bob_info(sim: Node, ent: Dictionary) -> Dictionary:
+	var ut: int = int(ent.get("type", 0))
+	var eid: int = int(ent.get("id", -1))
+	var pos_xz: Vector2 = ent.get("pos_xz", Vector2.ZERO)
+	var is_geo: bool = _is_geothermal_vents()
+	if ut == 15: # Collector: floats on Energy Pool, or stays firmly anchored on rock in Geothermal Vents mode
+		if not is_geo and (int(ent.get("linked_vent_idx", -1)) >= 0 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.10):
+			return {
+				"floating": true,
+				"bob_y": sin(_time_sec * 2.2 + float(eid) * 1.3) * 0.065,
+				"rot_x": sin(_time_sec * 1.5 + float(eid)) * 0.035,
+				"rot_z": cos(_time_sec * 1.3 + float(eid) * 0.7) * 0.035,
+				"port_rad": 0.90,
+			}
+	elif ut == 3: # Bridge floating on blue water (or Energy Pool when not in Geothermal mode)
+		if sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or (not is_geo and sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08):
+			return {
+				"floating": true,
+				"bob_y": sin(_time_sec * 1.85 + float(eid) * 1.1) * 0.042,
+				"rot_x": sin(_time_sec * 1.25 + float(eid)) * 0.02,
+				"rot_z": cos(_time_sec * 1.10 + float(eid) * 0.9) * 0.02,
+				"port_rad": 1.10,
+			}
+	return {"floating": false, "bob_y": 0.0, "rot_x": 0.0, "rot_z": 0.0, "port_rad": 0.0}
+
+
+func _port_bob_offset(bob: Dictionary, dir_from_center_xz: Vector2) -> float:
+	if not bool(bob.get("floating", false)):
+		return 0.0
+	var r: float = float(bob.get("port_rad", 0.0))
+	var ox: float = dir_from_center_xz.x * r
+	var oz: float = dir_from_center_xz.y * r
+	var rx: float = float(bob.get("rot_x", 0.0))
+	var rz: float = float(bob.get("rot_z", 0.0))
+	# Small-angle Y displacement from Collector/Bridge pitch (rot_x) & roll (rot_z) at pipe dock port
+	return float(bob.get("bob_y", 0.0)) + oz * rx - ox * rz
+
+
+func _liquid_buoyancy_at(sim: Node, wx: float, wz: float) -> Vector2:
+	# Returns Vector2(float_mask [0..1], buoyant_y_offset); in Geothermal mode only blue water floats pipes
+	var liq_d: float = sim.get_water_depth(wx, wz) if _is_geothermal_vents() else maxf(sim.get_pool_depth(wx, wz), sim.get_water_depth(wx, wz))
+	var float_mask: float = smoothstep(0.04, 0.24, liq_d)
+	if float_mask <= 0.001:
+		return Vector2.ZERO
+	var wave1: float = sin(_time_sec * 2.1 + wx * 0.65 + wz * 0.45) * 0.048
+	var wave2: float = cos(_time_sec * 1.55 - wx * 0.38 + wz * 0.72) * 0.024
+	var buoy_y: float = (0.03 + wave1 + wave2) * float_mask
+	return Vector2(float_mask, buoy_y)
+
+
 func _tether_surface_y(sim: Node, wx: float, wz: float, bridges: Array, world_size: float, base_offset: float) -> float:
 	# Sample center + small cross-slope halo so tubes never clip into side-hills or 2u terrain grid chords
 	var h0: float = sim.get_liquid_surface(wx, wz)
-	var r_pad: float = 0.42
-	var h1: float = sim.get_liquid_surface(wx + r_pad, wz)
-	var h2: float = sim.get_liquid_surface(wx - r_pad, wz)
-	var h3: float = sim.get_liquid_surface(wx, wz + r_pad)
-	var h4: float = sim.get_liquid_surface(wx, wz - r_pad)
-	var wy: float = maxf(h0, maxf(maxf(h1, h2), maxf(h3, h4)) - 0.08) + base_offset
-	if bridges.is_empty():
-		return wy
-	var pt := Vector2(wx, wz)
-	for br in bridges:
-		var d: float = GameSession.wrap_delta_2d(br["pos_xz"], pt, world_size).length()
-		if d < 3.45:
-			var w: float = smoothstep(3.45, 2.35, d)
-			wy = maxf(wy, lerpf(wy, float(br["deck_y"]), w))
+	var liq_d: float = sim.get_water_depth(wx, wz) if _is_geothermal_vents() else maxf(sim.get_pool_depth(wx, wz), sim.get_water_depth(wx, wz))
+	var open_liq: float = smoothstep(0.10, 0.30, liq_d)
+	var wy: float = h0 + base_offset
+	if open_liq < 0.99:
+		var r_pad: float = 0.42
+		var h1: float = sim.get_liquid_surface(wx + r_pad, wz)
+		var h2: float = sim.get_liquid_surface(wx - r_pad, wz)
+		var h3: float = sim.get_liquid_surface(wx, wz + r_pad)
+		var h4: float = sim.get_liquid_surface(wx, wz - r_pad)
+		var land_y: float = maxf(h0, maxf(maxf(h1, h2), maxf(h3, h4)) - 0.08) + base_offset
+		wy = lerpf(land_y, wy, open_liq)
+	var on_bridge: float = 0.0
+	if not bridges.is_empty():
+		var pt := Vector2(wx, wz)
+		for br in bridges:
+			var d: float = GameSession.wrap_delta_2d(br["pos_xz"], pt, world_size).length()
+			if d < 3.45:
+				var w: float = smoothstep(3.45, 2.35, d)
+				on_bridge = maxf(on_bridge, w)
+				wy = maxf(wy, lerpf(wy, float(br["deck_y"]), w))
+	# Add gentle buoyant wave when spanning open energy/water (suppressed over rigid bridge decks)
+	var buoy: Vector2 = _liquid_buoyancy_at(sim, wx, wz)
+	wy += buoy.y * (1.0 - on_bridge)
 	return wy
 
 
@@ -463,6 +625,17 @@ func _render_tether_conduits(
 			   sim.get_visibility_at(viewer_id, mid_xz.x, mid_xz.y) < 0.28:
 				continue
 
+		var par_bob: Dictionary = _entity_bob_info(sim, par)
+		var child_bob: Dictionary = _entity_bob_info(sim, e)
+		var par_floating: bool = bool(par_bob.get("floating", false))
+		var child_floating: bool = bool(child_bob.get("floating", false))
+		var dir_pe_n: Vector2 = delta_pe / cable_len
+		var par_port_bob: float = _port_bob_offset(par_bob, dir_pe_n)
+		var child_port_bob: float = _port_bob_offset(child_bob, -dir_pe_n)
+		var par_port_y: float = sim.get_liquid_surface(p_pos.x, p_pos.y) + 0.22 + par_port_bob if par_floating else 0.0
+		var child_port_y: float = sim.get_liquid_surface(e_pos.x, e_pos.y) + 0.22 + child_port_bob if child_floating else 0.0
+		var flex_frac: float = clampf(3.2 / maxf(cable_len, 1.0), 0.14, 0.55)
+
 		var segs: int = clampi(int(ceil(cable_len * 2.2)), 18, 60)
 		var pts: Array[Vector3] = []
 		pts.resize(segs + 1)
@@ -471,6 +644,13 @@ func _render_tether_conduits(
 			var wx: float = p_pos.x + delta_pe.x * t
 			var wz: float = p_pos.y + delta_pe.y * t
 			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.22)
+			# Smoothly couple floating endpoints (Collectors/Bridges) so pipe flexes in lockstep with their port
+			if par_floating and t < flex_frac:
+				var w_p: float = smoothstep(flex_frac, 0.0, t)
+				wy = lerpf(wy, par_port_y, w_p)
+			if child_floating and t > (1.0 - flex_frac):
+				var w_c: float = smoothstep(1.0 - flex_frac, 1.0, t)
+				wy = lerpf(wy, child_port_y, w_c)
 			pts[i] = Vector3(cam_focus_xz.x + rel_p.x + delta_pe.x * t, wy, cam_focus_xz.y + rel_p.y + delta_pe.y * t)
 
 		var cols := _get_player_colors(players, owner_id)
@@ -520,9 +700,9 @@ func _render_tether_conduits(
 			var d1: float = (float(i + 1) / float(segs)) * cable_len
 			_push_tube_segment(Transform3D(basis, a), flow_col, flow_boost, d0, d1, flow_speed, flags_mode)
 
-		# Pass B: Armored ConduitClamp junction collars & anchor docks
+		# Pass B: Armored ConduitClamp junction collars & anchor docks (pitched along local pipe tangent)
 		var seg_yaw: float = atan2(delta_pe.x, delta_pe.y)
-		var clamp_basis := Basis.from_euler(Vector3(0.0, seg_yaw, 0.0))
+		var fallback_clamp_basis := Basis.from_euler(Vector3(0.0, seg_yaw, 0.0))
 		var clamp_step: int = maxi(3, segs / 4)
 		var emped_f: float = 1.0 if emped else 0.0
 		for i in range(1, segs):
@@ -533,6 +713,15 @@ func _render_tether_conduits(
 			if fog_enabled and not allied:
 				if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * t, p_pos.y + delta_pe.y * t) < 0.28:
 					continue
+			var tang: Vector3 = pts[i + 1] - pts[i - 1]
+			var clamp_basis: Basis = fallback_clamp_basis
+			if tang.length_squared() > 0.0001:
+				var fwd: Vector3 = tang.normalized()
+				var right_c: Vector3 = Vector3.UP.cross(fwd)
+				if right_c.length_squared() > 0.0001:
+					right_c = right_c.normalized()
+					var up_c: Vector3 = fwd.cross(right_c).normalized()
+					clamp_basis = Basis(right_c, up_c, fwd)
 			var dist_along: float = t * cable_len
 			var cyc: float = fposmod((dist_along + _time_sec * flow_speed) / 3.8, 1.0)
 			var p_wave: float = smoothstep(0.02, 0.12, cyc) * exp(-maxf(cyc - 0.12, 0.0) * 5.0)
@@ -998,7 +1187,19 @@ func _draw_beams(
 		var fade: float = clampf(1.0 - float(b.get("age", 0.0)) / maxf(0.01, float(b.get("duration", 0.2))), 0.0, 1.0)
 		var col: Color = b.get("color", Color(0.4, 0.9, 1.0))
 		col.a = fade
-		_draw_line_seg(_line_mesh, p_a, p_b, col, col)
+		var is_electric: bool = (col.r > 0.85 and col.g > 0.78) or (col.b > 0.72 and absf(p_a.y - p_b.y) > 4.0)
+		if is_electric and fade > 0.05:
+			var arc_c := Color(0.94, 0.99, 1.0, fade)
+			var cyan_c := Color(col.r * 0.75 + 0.15, col.g * 0.85 + 0.12, 1.0, fade * 0.92)
+			_draw_electric_arc(_line_mesh, p_a, p_b, arc_c, p_a.x * 3.1 + p_b.z * 2.7, world_size)
+			_draw_electric_arc(_line_mesh, p_a, p_b, cyan_c, p_a.z * 4.3 - p_b.x * 1.9 + 5.0, world_size)
+			if absf(p_a.y - p_b.y) > 4.0:
+				# Forked branch on sky-to-ground lightning bolts
+				var mid_pt: Vector3 = p_a.lerp(p_b, 0.48)
+				var fork_end: Vector3 = p_b + Vector3(2.4, 1.5, -1.8)
+				_draw_electric_arc(_line_mesh, mid_pt, fork_end, cyan_c, p_a.x * 5.7 + 9.0, world_size)
+		else:
+			_draw_line_seg(_line_mesh, p_a, p_b, col, col)
 
 
 func _render_flare_zones(sim: Node, cam_focus_xz: Vector2, world_size: float, flare_zones: Array) -> void:
@@ -1130,12 +1331,614 @@ func _render_explosions(
 		var mi := _acquire_explosion_mesh()
 		mi.global_position = Vector3(cam_focus_xz.x + rel.x, pos.y, cam_focus_xz.y + rel.y)
 		mi.scale = Vector3.ONE * rad
-		var mat := mi.material_override as StandardMaterial3D
-		if mat != null:
-			mat.albedo_color = Color(col.r * 1.8, col.g * 1.8, col.b * 1.8, fade * 0.72)
+		if mi.material_override is ShaderMaterial:
+			(mi.material_override as ShaderMaterial).set_shader_parameter("u_color", Color(col.r * 1.6, col.g * 1.6, col.b * 1.6, fade * 0.72))
+		elif mi.material_override is StandardMaterial3D:
+			(mi.material_override as StandardMaterial3D).albedo_color = Color(col.r * 1.8, col.g * 1.8, col.b * 1.8, fade * 0.72)
 
 		var light := _acquire_light()
 		light.global_position = Vector3(cam_focus_xz.x + rel.x, pos.y + 1.5, cam_focus_xz.y + rel.y)
 		light.light_color = col
 		light.light_energy = fade * 5.2
 		light.omni_range = maxf(6.0, float(ex.get("radius", 2.0)) * 3.2)
+
+
+## Creates a Precision 4K Sci-Fi Solar Flare orb for in-flight Spike projectiles.
+func create_spike_orb_visual() -> Node3D:
+	var root_n := Node3D.new()
+	root_n.name = "SpikeOrbVisual"
+
+	# 1. Camera-facing additive 4K solar flare (tight white-cyan core + razor anamorphic streak + prism rings)
+	var flare := MeshInstance3D.new()
+	flare.name = "StarburstFlare"
+	flare.mesh = _spike_quad_mesh if _spike_quad_mesh != null else QuadMesh.new()
+	flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flare.scale = Vector3(6.2, 4.2, 1.0)
+	if _spike_starburst_shader != null:
+		var smat := ShaderMaterial.new()
+		smat.shader = _spike_starburst_shader
+		smat.set_shader_parameter("u_intensity", 2.85)
+		smat.set_shader_parameter("u_flash_alpha", 1.0)
+		smat.set_shader_parameter("u_spin_speed", 0.95)
+		smat.set_shader_parameter("u_burst_expand", 0.0)
+		smat.set_shader_parameter("u_seed", fmod(absf(float(root_n.get_instance_id()) * 0.317), 10.0))
+		flare.material_override = smat
+	root_n.add_child(flare)
+
+	# 2. Tight incandescent electric white-cyan star nucleus
+	var core := MeshInstance3D.new()
+	core.name = "CoreOrb"
+	core.mesh = _sphere_mesh
+	core.scale = Vector3.ONE * 0.26
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cmat := StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.albedo_color = Color(2.8, 3.6, 4.0, 1.0)
+	core.material_override = cmat
+	root_n.add_child(core)
+
+	# 3. Crackling high-voltage blue-white plasma tendrils whipping off the orb in flight
+	var arcs_im := ImmediateMesh.new()
+	var arcs := MeshInstance3D.new()
+	arcs.name = "CrackleArcs"
+	arcs.mesh = arcs_im
+	arcs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var amat := StandardMaterial3D.new()
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	amat.vertex_color_use_as_albedo = true
+	amat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	amat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	amat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	arcs.material_override = amat
+	root_n.add_child(arcs)
+
+	# 4. Crisp electric white-cyan OmniLight3D illuminating terrain below (shadowless for 4K 120FPS+)
+	var light := OmniLight3D.new()
+	light.name = "SolarLight"
+	light.light_color = Color(0.76, 0.95, 1.0)
+	light.light_energy = 7.2
+	light.omni_range = 24.0
+	light.omni_attenuation = 1.15
+	light.light_volumetric_fog_energy = 1.65
+	light.shadow_enabled = false
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 72.0
+	light.distance_fade_length = 24.0
+	root_n.add_child(light)
+
+	return root_n
+
+
+## Animates an in-flight Spike orb created by create_spike_orb_visual().
+func update_spike_orb_visual(node: Node3D, _dt: float, time_sec: float = -1.0) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var t: float = time_sec if time_sec >= 0.0 else _time_sec
+	var strobe: float = 0.85 + 0.15 * sin(t * 26.0) * cos(t * 14.3)
+	var pulse: float = 0.92 + 0.12 * sin(t * 12.5)
+
+	var flare := node.get_node_or_null("StarburstFlare") as MeshInstance3D
+	if flare != null:
+		var sx: float = 6.0 * pulse + 0.85 * strobe
+		var sy: float = 4.0 * pulse + 0.45 * strobe
+		flare.scale = Vector3(sx, sy, 1.0)
+
+	var core := node.get_node_or_null("CoreOrb") as MeshInstance3D
+	if core != null:
+		core.scale = Vector3.ONE * (0.24 + 0.05 * strobe)
+
+	var light := node.get_node_or_null("SolarLight") as OmniLight3D
+	if light != null:
+		light.light_energy = 6.2 + 2.6 * strobe
+
+	var arcs := node.get_node_or_null("CrackleArcs") as MeshInstance3D
+	if arcs != null and arcs.mesh is ImmediateMesh:
+		var im := arcs.mesh as ImmediateMesh
+		im.clear_surfaces()
+		im.surface_begin(Mesh.PRIMITIVE_LINES)
+		var col_mid := Color(0.92, 0.99, 1.0, 1.0)
+		var col_tip := Color(0.28, 0.78, 1.0, 0.95)
+		for k in range(6):
+			var seed_k: float = float(k) * 1.93 + floor(t * 24.0) * 0.71
+			var az: float = fmod(seed_k * 2.39996 + t * 4.2, TAU)
+			var el: float = sin(seed_k * 3.17 + t * 5.6) * 0.90
+			var reach: float = 1.05 + 0.65 * absf(sin(seed_k * 4.1 + t * 9.5))
+			var dir := Vector3(cos(az) * cos(el), sin(el), sin(az) * cos(el)).normalized()
+			var ref := Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT
+			var u_ax := dir.cross(ref).normalized()
+			var v_ax := u_ax.cross(dir).normalized()
+			var prev := Vector3.ZERO
+			for s in range(1, 6):
+				var frac: float = float(s) / 5.0
+				var jit: float = sin(frac * PI) * 0.28
+				var j1: float = sin(seed_k * 13.7 + float(s) * 5.3 + t * 42.0) * jit
+				var j2: float = cos(seed_k * 17.1 - float(s) * 7.1 + t * 35.0) * jit
+				var cur := dir * (reach * frac) + u_ax * j1 + v_ax * j2
+				var c0 := col_mid.lerp(col_tip, float(s - 1) / 5.0)
+				var c1 := col_mid.lerp(col_tip, frac)
+				im.surface_set_color(c0); im.surface_add_vertex(prev)
+				im.surface_set_color(c1); im.surface_add_vertex(cur)
+				prev = cur
+		im.surface_end()
+
+
+## Spawns a Precision 4K blinding white-cyan solar flash detonation + expanding optical shock-ring + chain bolts.
+func spawn_spike_impact_burst(world_pos: Vector3, chain_targets: Array = []) -> void:
+	if _spike_burst_root == null:
+		return
+	var flare := MeshInstance3D.new()
+	flare.mesh = _spike_quad_mesh if _spike_quad_mesh != null else QuadMesh.new()
+	flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flare.scale = Vector3(3.2, 2.4, 1.0)
+	var smat: ShaderMaterial = null
+	if _spike_starburst_shader != null:
+		smat = ShaderMaterial.new()
+		smat.shader = _spike_starburst_shader
+		smat.set_shader_parameter("u_intensity", 4.2)
+		smat.set_shader_parameter("u_flash_alpha", 1.0)
+		smat.set_shader_parameter("u_spin_speed", 2.2)
+		smat.set_shader_parameter("u_burst_expand", 0.10)
+		smat.set_shader_parameter("u_seed", fmod(_time_sec * 3.7, 10.0))
+		flare.material_override = smat
+	_spike_burst_root.add_child(flare)
+	flare.global_position = world_pos + Vector3(0.0, 0.55, 0.0)
+
+	_spike_bursts.append({
+		"node": flare,
+		"mat": smat,
+		"pos": world_pos + Vector3(0.0, 0.55, 0.0),
+		"targets": chain_targets.duplicate(),
+		"age": 0.0,
+		"duration": 0.55,
+	})
+
+
+func _update_spike_bursts(delta: float, world_size: float) -> void:
+	if _spike_bursts.is_empty():
+		return
+	var keep: Array[Dictionary] = []
+	for b in _spike_bursts:
+		var age: float = float(b["age"]) + delta
+		var dur: float = float(b["duration"])
+		var node := b["node"] as MeshInstance3D
+		if age >= dur or node == null or not is_instance_valid(node):
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+			continue
+		b["age"] = age
+		var t: float = clampf(age / dur, 0.0, 1.0)
+		var env: float = sin(minf(t * 2.8, 1.0) * PI * 0.5) * pow(1.0 - t, 1.35)
+		var sc: float = lerpf(2.8, 12.2, pow(t, 0.42)) * (1.0 - t * 0.22)
+		node.scale = Vector3(maxf(0.2, sc * 1.25), maxf(0.2, sc), 1.0)
+		var smat := b["mat"] as ShaderMaterial
+		if smat != null:
+			smat.set_shader_parameter("u_flash_alpha", clampf(env * 1.45, 0.0, 1.0))
+			smat.set_shader_parameter("u_burst_expand", clampf(0.10 + t * 0.82, 0.10, 0.90))
+
+		var origin: Vector3 = b["pos"]
+		var light := _acquire_light()
+		light.global_position = origin + Vector3(0.0, 1.4, 0.0)
+		light.light_color = Color(0.76, 0.95, 1.0)
+		light.light_energy = 13.5 * env
+		light.omni_range = 28.0
+		light.omni_attenuation = 1.10
+
+		var targets: Array = b["targets"]
+		if t < 0.72 and not targets.is_empty():
+			var arc_col := Color(0.92, 0.99, 1.0, clampf((1.0 - t / 0.72) * 1.2, 0.0, 1.0))
+			var cyan_col := Color(0.32, 0.84, 1.0, arc_col.a * 0.90)
+			for idx in range(targets.size()):
+				var tgt := targets[idx] as Vector3
+				_draw_electric_arc(_line_mesh, origin, tgt, arc_col, float(idx) * 3.7 + age * 8.0, world_size)
+				_draw_electric_arc(_line_mesh, origin, tgt, cyan_col, float(idx) * 5.1 - age * 6.0, world_size)
+		keep.append(b)
+	_spike_bursts = keep
+
+
+func _make_soft_puff_texture() -> ImageTexture:
+	const SZ: int = 64
+	var img := Image.create(SZ, SZ, false, Image.FORMAT_RGBA8)
+	var half: float = float(SZ) * 0.5
+	for y in range(SZ):
+		var dy: float = (float(y) + 0.5 - half) / half
+		for x in range(SZ):
+			var dx: float = (float(x) + 0.5 - half) / half
+			var r: float = sqrt(dx * dx + dy * dy)
+			var a: float = clampf(pow(maxf(0.0, 1.0 - r), 2.15), 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	return ImageTexture.create_from_image(img)
+
+
+func _init_weather_vfx() -> void:
+	var puff_tex := _make_soft_puff_texture()
+
+	# 1. Additive soft billboard pool (solar embers, meteor heads, cryo-geyser vapor, lightning coronas)
+	var add_quad := QuadMesh.new()
+	add_quad.size = Vector2(1.0, 1.0)
+	var add_mat := StandardMaterial3D.new()
+	add_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	add_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	add_mat.billboard_keep_scale = true
+	add_mat.vertex_color_use_as_albedo = true
+	add_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	add_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	add_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	add_mat.albedo_texture = puff_tex
+	add_quad.material = add_mat
+
+	_weather_add_mm = MultiMesh.new()
+	_weather_add_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_weather_add_mm.use_colors = true
+	_weather_add_mm.mesh = add_quad
+	_weather_add_mm.instance_count = WEATHER_ADD_COUNT
+	_weather_add_mm.visible_instance_count = 0
+
+	_weather_add_mm_inst = MultiMeshInstance3D.new()
+	_weather_add_mm_inst.name = "WeatherAddMM"
+	_weather_add_mm_inst.multimesh = _weather_add_mm
+	_weather_add_mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_weather_add_mm_inst.custom_aabb = AABB(Vector3(-400.0, -32.0, -400.0), Vector3(800.0, 96.0, 800.0))
+	add_child(_weather_add_mm_inst)
+
+	# 2. Alpha-blended soft volumetric cloud/dust pool (storm_squall clouds, seismic dust puffs)
+	var alpha_quad := QuadMesh.new()
+	alpha_quad.size = Vector2(1.0, 1.0)
+	var alpha_mat := StandardMaterial3D.new()
+	alpha_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	alpha_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	alpha_mat.billboard_keep_scale = true
+	alpha_mat.vertex_color_use_as_albedo = true
+	alpha_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	alpha_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	alpha_mat.albedo_texture = puff_tex
+	alpha_quad.material = alpha_mat
+
+	_weather_alpha_mm = MultiMesh.new()
+	_weather_alpha_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_weather_alpha_mm.use_colors = true
+	_weather_alpha_mm.mesh = alpha_quad
+	_weather_alpha_mm.instance_count = WEATHER_ALPHA_COUNT
+	_weather_alpha_mm.visible_instance_count = 0
+
+	_weather_alpha_mm_inst = MultiMeshInstance3D.new()
+	_weather_alpha_mm_inst.name = "WeatherAlphaMM"
+	_weather_alpha_mm_inst.multimesh = _weather_alpha_mm
+	_weather_alpha_mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_weather_alpha_mm_inst.custom_aabb = AABB(Vector3(-400.0, -32.0, -400.0), Vector3(800.0, 96.0, 800.0))
+	add_child(_weather_alpha_mm_inst)
+
+	# 3. Additive line layer for meteor trails, sky-to-ground lightning bolts, quake rings & geyser filaments
+	_weather_im = ImmediateMesh.new()
+	var w_lmat := StandardMaterial3D.new()
+	w_lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	w_lmat.vertex_color_use_as_albedo = true
+	w_lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	w_lmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	w_lmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_weather_im_inst = MeshInstance3D.new()
+	_weather_im_inst.name = "WeatherLines"
+	_weather_im_inst.mesh = _weather_im
+	_weather_im_inst.material_override = w_lmat
+	_weather_im_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_weather_im_inst)
+
+	# 4. Shadowless atmospheric flash/wash light (1 light total for 4K 120FPS+)
+	_weather_light = OmniLight3D.new()
+	_weather_light.name = "WeatherSkyLight"
+	_weather_light.shadow_enabled = false
+	_weather_light.omni_range = 68.0
+	_weather_light.omni_attenuation = 0.78
+	_weather_light.light_energy = 0.0
+	_weather_light.visible = false
+	add_child(_weather_light)
+
+	_weather_seeds.clear()
+	for i in range(WEATHER_ADD_COUNT):
+		var fi: float = float(i)
+		_weather_seeds.append(Vector4(
+			fmod(fi * 0.6180339887, 1.0),
+			fmod(fi * 0.7548776662, 1.0),
+			fmod(fi * 0.3819660113 + 0.23, 1.0),
+			0.65 + fmod(fi * 0.4321, 1.0) * 0.75
+		))
+
+
+func _parse_strike_points(raw_pts: Array) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for p in raw_pts:
+		if p is Vector3:
+			out.append(p as Vector3)
+		elif p is Vector2:
+			var v2 := p as Vector2
+			out.append(Vector3(v2.x, 0.5, v2.y))
+	return out
+
+
+func _wrap_weather_pos(world_pt: Vector3, focus_world: Vector3) -> Vector3:
+	var rel: Vector2 = GameSession.wrap_delta_2d(Vector2(focus_world.x, focus_world.z), Vector2(world_pt.x, world_pt.z), _last_world_size)
+	return Vector3(focus_world.x + rel.x, world_pt.y, focus_world.z + rel.y)
+
+
+func _weather_line(a: Vector3, b: Vector3, ca: Color, cb: Color) -> void:
+	if not _weather_lines_started:
+		_weather_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		_weather_lines_started = true
+	_weather_im.surface_set_color(ca); _weather_im.surface_add_vertex(a)
+	_weather_im.surface_set_color(cb); _weather_im.surface_add_vertex(b)
+
+
+func _weather_ring(center: Vector3, radius: float, col: Color, segs: int = 24) -> void:
+	for s in range(segs):
+		var a0: float = (float(s) / float(segs)) * TAU
+		var a1: float = (float(s + 1) / float(segs)) * TAU
+		var p0 := center + Vector3(cos(a0) * radius, 0.0, sin(a0) * radius)
+		var p1 := center + Vector3(cos(a1) * radius, 0.0, sin(a1) * radius)
+		_weather_line(p0, p1, col, col)
+
+
+func _weather_bolt(a: Vector3, b: Vector3, col: Color, seed_v: float, t: float, amp: float = 1.35) -> void:
+	var d: Vector3 = b - a
+	var dlen: float = d.length()
+	if dlen < 0.1:
+		return
+	var dir: Vector3 = d / dlen
+	var ref: Vector3 = Vector3.RIGHT if absf(dir.y) > 0.9 else Vector3.UP
+	var u_ax: Vector3 = dir.cross(ref).normalized()
+	var v_ax: Vector3 = u_ax.cross(dir).normalized()
+	var prev: Vector3 = a
+	var steps: int = 10
+	for s in range(1, steps + 1):
+		var frac: float = float(s) / float(steps)
+		var env: float = sin(frac * PI)
+		var j1: float = sin(t * 42.0 + float(s) * 6.7 + seed_v) * amp * env
+		var j2: float = cos(t * 35.0 - float(s) * 9.3 + seed_v * 1.4) * amp * env
+		var cur: Vector3 = a.lerp(b, frac) + u_ax * j1 + v_ax * j2
+		_weather_line(prev, cur, col, col)
+		prev = cur
+
+
+## Called once when a new cataclysmic weather event activates on a generation boundary.
+func trigger_weather_event(weather: Dictionary) -> void:
+	if weather.is_empty() or not bool(weather.get("active", false)):
+		return
+	_weather_last_kind = str(weather.get("fx_kind", "solar_flare"))
+	_weather_strike_pts = _parse_strike_points(weather.get("strike_points", []))
+	_weather_burst_age = 0.0
+	_weather_fade = maxf(_weather_fade, 0.35)
+
+
+## Called every frame to animate active 4K cataclysmic weather VFX (cleanly fades out when inactive).
+func update_cataclysmic_weather(weather: Dictionary, focus_world: Vector3, dt: float, time_sec: float = -1.0, biome_id: int = 0) -> void:
+	if _weather_add_mm == null or _weather_alpha_mm == null or _weather_im == null:
+		return
+	var is_active: bool = not weather.is_empty() and bool(weather.get("active", false))
+	var t: float = time_sec if time_sec >= 0.0 else _time_sec
+	if is_active:
+		var incoming_kind: String = str(weather.get("fx_kind", _weather_last_kind))
+		if not incoming_kind.is_empty():
+			_weather_last_kind = incoming_kind
+		var raw_pts: Array = weather.get("strike_points", [])
+		if not raw_pts.is_empty():
+			_weather_strike_pts = _parse_strike_points(raw_pts)
+		_weather_fade = minf(1.0, _weather_fade + dt * 1.8)
+	else:
+		_weather_fade = maxf(0.0, _weather_fade - dt * 1.4)
+
+	_weather_burst_age += dt
+	_weather_im.clear_surfaces()
+
+	if _weather_fade <= 0.005 or _weather_last_kind.is_empty():
+		_weather_add_mm.visible_instance_count = 0
+		_weather_alpha_mm.visible_instance_count = 0
+		if _weather_light != null:
+			_weather_light.visible = false
+		return
+
+	var add_used: int = 0
+	var alpha_used: int = 0
+	_weather_lines_started = false
+	var span: float = 52.0
+	var half_span: float = span * 0.5
+	var burst_env: float = clampf(1.0 - _weather_burst_age / 2.6, 0.0, 1.0)
+	var kind: String = _weather_last_kind
+
+	# Prepare local wrapped strike positions (fallback to scenic offsets around focus if empty)
+	var strikes: Array[Vector3] = []
+	for sp in _weather_strike_pts:
+		strikes.append(_wrap_weather_pos(sp, focus_world))
+	if strikes.is_empty():
+		strikes.append(focus_world + Vector3(-7.0, 0.6, -5.0))
+		strikes.append(focus_world + Vector3(8.5, 0.6, 4.5))
+		strikes.append(focus_world + Vector3(-3.0, 0.6, 9.0))
+
+	if kind == "solar_flare":
+		# Golden-white coronal sky wash + shimmering floating golden solar plasma embers
+		var pulse: float = 0.78 + 0.22 * sin(t * 2.6) + 0.55 * burst_env
+		if _weather_light != null:
+			_weather_light.visible = true
+			_weather_light.global_position = focus_world + Vector3(10.0, 22.0, -8.0)
+			_weather_light.light_color = Color(1.0, 0.80, 0.36)
+			_weather_light.light_energy = 3.2 * pulse * _weather_fade
+		for i in range(48):
+			var sd: Vector4 = _weather_seeds[i]
+			var px: float = focus_world.x + (sd.x - 0.5) * span + sin(t * 0.9 * sd.w + float(i)) * 2.2
+			var pz: float = focus_world.z + (sd.z - 0.5) * span + cos(t * 0.75 * sd.w + float(i) * 1.3) * 2.2
+			var py: float = focus_world.y + 0.8 + fposmod(sd.y * 11.0 + t * (0.9 * sd.w), 11.0)
+			var tw: float = 0.55 + 0.45 * sin(t * 4.2 + float(i) * 2.1)
+			var sc: float = (0.38 + 0.52 * sd.w) * (0.8 + 0.4 * burst_env)
+			var col := Color(1.0, 0.84, 0.38).lerp(Color(1.0, 0.97, 0.82), tw * 0.6)
+			_weather_add_mm.set_instance_transform(add_used, Transform3D(Basis().scaled(Vector3.ONE * sc), Vector3(px, py, pz)))
+			_weather_add_mm.set_instance_color(add_used, Color(col.r, col.g, col.b, (0.34 + 0.36 * tw) * _weather_fade))
+			add_used += 1
+		if burst_env > 0.05:
+			var r_flare: float = lerpf(4.0, 26.0, 1.0 - burst_env)
+			_weather_ring(focus_world + Vector3(0.0, 3.5, 0.0), r_flare, Color(1.0, 0.86, 0.42, burst_env * 0.65), 32)
+
+	elif kind == "meteor_shower":
+		# Fiery diagonal incandescent meteor streaks onto strike_points + glowing impact ember rings
+		var flash_e: float = 0.0
+		var flash_pos: Vector3 = focus_world + Vector3(0.0, 12.0, 0.0)
+		var meteor_cnt: int = mini(strikes.size(), 5)
+		for m in range(meteor_cnt):
+			var tgt: Vector3 = strikes[m]
+			var cyc: float = fposmod(t * 0.52 + float(m) * 0.23, 1.0)
+			var start_p: Vector3 = tgt + Vector3(-16.0, 26.0, -11.0)
+			if cyc < 0.52:
+				var fall_u: float = cyc / 0.52
+				var head: Vector3 = start_p.lerp(tgt, fall_u)
+				var tail: Vector3 = start_p.lerp(tgt, maxf(0.0, fall_u - 0.24))
+				var c_head := Color(1.0, 0.94, 0.72, _weather_fade)
+				var c_tail := Color(1.0, 0.36, 0.06, 0.0)
+				_weather_line(head, tail, c_head, c_tail)
+				_weather_line(head + Vector3(0.14, 0.0, 0.0), tail + Vector3(0.05, 0.15, 0.0), Color(1.0, 0.62, 0.16, _weather_fade * 0.8), c_tail)
+				if add_used < WEATHER_ADD_COUNT:
+					_weather_add_mm.set_instance_transform(add_used, Transform3D(Basis().scaled(Vector3.ONE * 2.1), head))
+					_weather_add_mm.set_instance_color(add_used, Color(1.0, 0.76, 0.28, 0.92 * _weather_fade))
+					add_used += 1
+			else:
+				var imp_u: float = (cyc - 0.52) / 0.48
+				var imp_fade: float = (1.0 - imp_u) * _weather_fade
+				var r_imp: float = lerpf(0.6, 5.2, pow(imp_u, 0.55))
+				_weather_ring(tgt + Vector3(0.0, 0.35, 0.0), r_imp, Color(1.0, 0.56, 0.14, imp_fade * 0.85), 20)
+				if add_used < WEATHER_ADD_COUNT:
+					var sc_b: float = lerpf(3.4, 0.6, imp_u)
+					_weather_add_mm.set_instance_transform(add_used, Transform3D(Basis().scaled(Vector3.ONE * sc_b), tgt + Vector3(0.0, 0.8, 0.0)))
+					_weather_add_mm.set_instance_color(add_used, Color(1.0, 0.64, 0.20, imp_fade * 0.85))
+					add_used += 1
+				if imp_fade * 5.5 > flash_e:
+					flash_e = imp_fade * 5.5
+					flash_pos = tgt + Vector3(0.0, 3.5, 0.0)
+		if _weather_light != null:
+			_weather_light.visible = flash_e > 0.05
+			_weather_light.global_position = flash_pos
+			_weather_light.light_color = Color(1.0, 0.58, 0.18)
+			_weather_light.light_energy = flash_e
+
+	elif kind == "storm_squall":
+		# Soft billowing volumetric dust/frost/mist clouds (biome-tinted, ZERO rigid sticks)
+		var cloud_col := Color(0.76, 0.82, 0.90) # Luna/rocky mist
+		if biome_id == 1: # Mars rust dust
+			cloud_col = Color(0.86, 0.48, 0.30)
+		elif biome_id == 3 or biome_id == 6 or biome_id == 9: # Titan/Io/Venus amber-copper mist
+			cloud_col = Color(0.88, 0.66, 0.36)
+		elif biome_id == 2 or biome_id == 4 or biome_id == 7 or biome_id == 12: # Europa/Triton/Enceladus/Pluto cryo frost
+			cloud_col = Color(0.66, 0.88, 1.0)
+		for i in range(44):
+			var sd: Vector4 = _weather_seeds[i]
+			var drift_x: float = fposmod(sd.x * span + t * (4.6 * sd.w) - focus_world.x + half_span, span) - half_span
+			var drift_z: float = fposmod(sd.z * span + t * (2.4 * sd.w) - focus_world.z + half_span, span) - half_span
+			var py: float = focus_world.y + 1.8 + sd.y * 6.5 + sin(t * 1.1 + float(i)) * 0.55
+			var edge: float = (1.0 - smoothstep(half_span * 0.68, half_span, absf(drift_x))) * (1.0 - smoothstep(half_span * 0.68, half_span, absf(drift_z)))
+			var sc: float = lerpf(5.8, 11.5, sd.w - 0.65)
+			var a: float = (0.11 + 0.09 * sin(t * 1.6 + float(i))) * edge * _weather_fade
+			_weather_alpha_mm.set_instance_transform(alpha_used, Transform3D(Basis().scaled(Vector3.ONE * sc), Vector3(focus_world.x + drift_x, py, focus_world.z + drift_z)))
+			_weather_alpha_mm.set_instance_color(alpha_used, Color(cloud_col.r, cloud_col.g, cloud_col.b, a))
+			alpha_used += 1
+		if _weather_light != null:
+			_weather_light.visible = true
+			_weather_light.global_position = focus_world + Vector3(0.0, 18.0, 0.0)
+			_weather_light.light_color = cloud_col
+			_weather_light.light_energy = 1.25 * _weather_fade
+
+	elif kind == "lightning_storm":
+		# Dramatic high-voltage jagged forked sky-to-ground lightning bolts onto strike_points + sky flash
+		var flash_e: float = 0.0
+		var flash_pos: Vector3 = focus_world + Vector3(0.0, 16.0, 0.0)
+		var bolt_cnt: int = mini(strikes.size(), 4)
+		for b in range(bolt_cnt):
+			var tgt: Vector3 = strikes[b]
+			var cyc: float = fposmod(t * 0.78 + float(b) * 0.27, 1.0)
+			if cyc < 0.42:
+				var snap: float = (1.0 - cyc / 0.42) * _weather_fade
+				var sky_top: Vector3 = tgt + Vector3(sin(float(b) * 2.1) * 3.5, 26.0, cos(float(b) * 1.7) * 3.5)
+				_weather_bolt(sky_top, tgt, Color(0.95, 0.98, 1.0, snap), float(b) * 7.3 + floor(t * 16.0), t, 1.65)
+				_weather_bolt(sky_top + Vector3(0.18, 0.0, 0.12), tgt, Color(0.54, 0.78, 1.0, snap * 0.90), float(b) * 11.1 + floor(t * 16.0) + 3.0, t, 2.25)
+				# Dual forked side branches
+				var mid_p1: Vector3 = sky_top.lerp(tgt, 0.42)
+				var mid_p2: Vector3 = sky_top.lerp(tgt, 0.64)
+				_weather_bolt(mid_p1, tgt + Vector3(3.4, 2.2, -2.6), Color(0.56, 0.78, 1.0, snap * 0.72), float(b) * 5.5, t, 1.35)
+				_weather_bolt(mid_p2, tgt + Vector3(-2.8, 1.6, 2.4), Color(0.68, 0.56, 1.0, snap * 0.65), float(b) * 8.9, t, 1.15)
+				_weather_ring(tgt + Vector3(0.0, 0.35, 0.0), lerpf(0.8, 4.2, cyc / 0.42), Color(0.65, 0.88, 1.0, snap * 0.8), 18)
+				if add_used < WEATHER_ADD_COUNT:
+					_weather_add_mm.set_instance_transform(add_used, Transform3D(Basis().scaled(Vector3.ONE * 3.8 * snap), tgt + Vector3(0.0, 0.9, 0.0)))
+					_weather_add_mm.set_instance_color(add_used, Color(0.70, 0.88, 1.0, snap * 0.95))
+					add_used += 1
+				if snap * 8.5 > flash_e:
+					flash_e = snap * 8.5
+					flash_pos = tgt + Vector3(0.0, 12.0, 0.0)
+		if _weather_light != null:
+			_weather_light.visible = flash_e > 0.05
+			_weather_light.global_position = flash_pos
+			_weather_light.light_color = Color(0.68, 0.84, 1.0)
+			_weather_light.light_energy = flash_e
+
+	elif kind == "seismic_quake":
+		# Expanding dusty ground-fracture shockwave rings + rising regolith dust puffs
+		var quake_cnt: int = mini(strikes.size(), 4)
+		for q in range(quake_cnt):
+			var ctr: Vector3 = strikes[q]
+			var cyc: float = fposmod(t * 0.65 + float(q) * 0.27, 1.0)
+			var r_q: float = lerpf(1.2, 9.5, cyc)
+			var q_a: float = (1.0 - cyc) * 0.75 * _weather_fade
+			_weather_ring(ctr + Vector3(0.0, 0.28, 0.0), r_q, Color(1.0, 0.72, 0.42, q_a), 24)
+			_weather_ring(ctr + Vector3(0.0, 0.28, 0.0), r_q * 0.62, Color(0.88, 0.56, 0.30, q_a * 0.6), 18)
+			for p in range(8):
+				if alpha_used >= WEATHER_ALPHA_COUNT:
+					break
+				var ang: float = (float(p) / 8.0) * TAU + float(q) * 1.1
+				var px: float = ctr.x + cos(ang) * r_q * 0.75
+				var pz: float = ctr.z + sin(ang) * r_q * 0.75
+				var py: float = ctr.y + 0.4 + cyc * 3.4
+				var sc_d: float = lerpf(1.8, 4.8, cyc)
+				_weather_alpha_mm.set_instance_transform(alpha_used, Transform3D(Basis().scaled(Vector3.ONE * sc_d), Vector3(px, py, pz)))
+				_weather_alpha_mm.set_instance_color(alpha_used, Color(0.58, 0.54, 0.50, (1.0 - cyc) * 0.24 * _weather_fade))
+				alpha_used += 1
+		if _weather_light != null:
+			_weather_light.visible = true
+			_weather_light.global_position = focus_world + Vector3(0.0, 8.0, 0.0)
+			_weather_light.light_color = Color(1.0, 0.64, 0.34)
+			_weather_light.light_energy = (1.1 + 0.5 * absf(sin(t * 14.0))) * _weather_fade
+
+	elif kind == "cryo_geyser":
+		# Tall luminous icy-cyan / violet plasma-vapor geyser columns erupting skyward from strike_points
+		var gey_cnt: int = mini(strikes.size(), 3)
+		for g in range(gey_cnt):
+			var base_p: Vector3 = strikes[g]
+			var pulse_g: float = 0.85 + 0.15 * sin(t * 3.4 + float(g) * 1.9)
+			var col_h: float = 13.5 * pulse_g
+			# Luminous vertical core filaments
+			for f in range(3):
+				var fa: float = t * 2.4 + float(f) * (TAU / 3.0) + float(g)
+				var off_b := Vector3(cos(fa) * 0.45, 0.2, sin(fa) * 0.45)
+				var off_t := Vector3(cos(fa + 1.2) * 1.15, col_h, sin(fa + 1.2) * 1.15)
+				_weather_line(base_p + off_b, base_p + off_t, Color(0.52, 0.94, 1.0, 0.82 * _weather_fade), Color(0.62, 0.44, 1.0, 0.0))
+			# Shimmering concentric mist rings rising up the column
+			for r_idx in range(3):
+				var ru: float = fposmod(t * 0.55 + float(r_idx) / 3.0 + float(g) * 0.19, 1.0)
+				var ry: float = base_p.y + 0.5 + ru * col_h * 0.85
+				var rad_r: float = lerpf(0.95, 2.85, ru)
+				_weather_ring(Vector3(base_p.x, ry, base_p.z), rad_r, Color(0.44, 0.92, 1.0, sin(ru * PI) * 0.72 * _weather_fade), 20)
+			# Rising glowing vapor plumes stacked along the geyser column
+			for k in range(16):
+				if add_used >= WEATHER_ADD_COUNT:
+					break
+				var ku: float = fposmod(t * 0.72 + float(k) / 16.0 + float(g) * 0.31, 1.0)
+				var ang_k: float = float(k) * 2.39996 + t * 1.8
+				var spread: float = lerpf(0.28, 2.2, pow(ku, 1.4))
+				var p_pos := Vector3(base_p.x + cos(ang_k) * spread, base_p.y + 0.4 + ku * col_h, base_p.z + sin(ang_k) * spread)
+				var sc_p: float = lerpf(1.3, 4.2, ku)
+				var p_col := Color(0.38, 0.94, 1.0).lerp(Color(0.64, 0.36, 1.0), ku * 0.7)
+				_weather_add_mm.set_instance_transform(add_used, Transform3D(Basis().scaled(Vector3.ONE * sc_p), p_pos))
+				_weather_add_mm.set_instance_color(add_used, Color(p_col.r, p_col.g, p_col.b, sin(ku * PI) * 0.52 * _weather_fade))
+				add_used += 1
+		if _weather_light != null:
+			_weather_light.visible = true
+			_weather_light.global_position = strikes[0] + Vector3(0.0, 7.5, 0.0)
+			_weather_light.light_color = Color(0.42, 0.88, 1.0)
+			_weather_light.light_energy = (3.4 + 0.8 * sin(t * 3.8)) * _weather_fade
+
+	if _weather_lines_started:
+		_weather_im.surface_end()
+		_weather_lines_started = false
+	_weather_add_mm.visible_instance_count = add_used
+	_weather_alpha_mm.visible_instance_count = alpha_used

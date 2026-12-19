@@ -46,6 +46,73 @@ void GameData::initBiomesAndColors() {
         {"MAGENTA", {0.44f, 0.08f, 0.30f}, {0.82f, 0.22f, 0.58f}, {0.18f, 0.03f, 0.12f}},
         {"SILVER",  {0.34f, 0.37f, 0.42f}, {0.66f, 0.72f, 0.80f}, {0.15f, 0.17f, 0.20f}},
     };
+    initWeatherCatalog();
+}
+
+void GameData::initWeatherCatalog() {
+    // 24 distinct scientifically grounded cataclysmic weather events across 6 FX archetypes
+    _weatherCatalog = {
+        { 0, "SOLAR_FLARE",        "SOLAR FLARE",             "+2E SURGE • OUTER STRUCTURE STRESS",   "solar_flare"},
+        { 1, "CORONAL_CME",        "CORONAL MASS EJECTION",   "+2E SURGE • SOLAR RADIATION WASH",     "solar_flare"},
+        { 2, "MICROMETEOR_SHOWER", "MICROMETEOR SHOWER",      "ORBITAL IMPACTS • CRATER STRIKES",     "meteor_shower"},
+        { 3, "DEBRIS_BOMBARDMENT", "ORBITAL DEBRIS FALL",     "FALLING EJECTA • 2 DMG IMPACTS",       "meteor_shower"},
+        { 4, "MAGMA_PLUME",        "VOLCANIC MAGMA PLUME",    "MOLTEN BOMBS • CRATER STRIKES",        "meteor_shower"},
+        { 5, "ICE_METEOR_FALL",    "RING-ICE BOMBARDMENT",    "FROZEN IMPACTS • CRATER STRIKES",      "meteor_shower"},
+        { 6, "LUNAR_QUAKE",        "MOONQUAKE TREMOR",        "CRUSTAL TREMOR • STRUCTURAL STRESS",   "seismic_quake"},
+        { 7, "SEISMIC_QUAKE",      "TECTONIC QUAKE",          "FAULT SHIFT • STRUCTURAL STRESS",      "seismic_quake"},
+        { 8, "ICE_QUAKE",          "CRYO-ICE QUAKE",          "GLACIAL FRACTURE • STRUCTURAL STRESS", "seismic_quake"},
+        { 9, "TIDAL_SHEAR",        "TIDAL GRAVITY SHEAR",     "ORBITAL FLEX • STRUCTURAL STRESS",     "seismic_quake"},
+        {10, "VOLCANIC_TREMOR",    "CALDERA TREMOR",          "MAGMA SURGE • STRUCTURAL STRESS",      "seismic_quake"},
+        {11, "DUST_CYCLONE",       "DUST CYCLONE",            "GALE WIND SURGE • VISIBILITY HAZE",    "storm_squall"},
+        {12, "NITROGEN_SQUALL",    "NITROGEN FROST SQUALL",   "CRYO WIND SURGE • FROST HAZE",         "storm_squall"},
+        {13, "METHANE_MONSOON",    "HYDROCARBON MONSOON",     "HEAVY GALE • METHANE SQUALL",          "storm_squall"},
+        {14, "ACID_SQUALL",        "SULFURIC ACID SQUALL",    "CORROSIVE GALE • DENSE HAZE",          "storm_squall"},
+        {15, "SULFUR_ASHFALL",     "SULFUR ASHFALL SQUALL",   "VOLCANIC GALE • ASH CLOUD",            "storm_squall"},
+        {16, "ION_STORM",          "ELECTROSTATIC ION STORM", "HIGH-VOLTAGE BOLTS • HIGHLAND STRIKES","lightning_storm"},
+        {17, "JOVIAN_RADIATION",   "JOVIAN RADIATION SURGE",  "MAGNETOSPHERE ARCS • HIGHLAND STRIKES","lightning_storm"},
+        {18, "PLASMA_TORUS",       "PLASMA TORUS DISCHARGE",  "ORBITAL LIGHTNING • 2 DMG STRIKES",    "lightning_storm"},
+        {19, "METHANE_LIGHTNING",  "METHANE SUPER-LIGHTNING", "HIGH-VOLTAGE BOLTS • HIGHLAND STRIKES","lightning_storm"},
+        {20, "CRYO_GEYSER",        "CRYO-GEYSER ERUPTION",    "VENT PLUMES • +2E POOL SURGE",         "cryo_geyser"},
+        {21, "THERMAL_VENT",       "THERMAL VENT SURGE",      "GEOTHERMAL PLUMES • +2E POOL SURGE",   "cryo_geyser"},
+        {22, "PLASMA_VENT",        "REGOLITH PLASMA VENT",    "ENERGY OUTGASSING • +2E POOL SURGE",   "cryo_geyser"},
+        {23, "SUBLIMATION_JET",    "NITROGEN GEYSER JET",     "CRYO-VENT ERUPTION • +2E POOL SURGE",  "cryo_geyser"},
+    };
+
+    // Exactly 6 unique, scientifically fitting weather events per planet/biome (0..14).
+    // Solar Flares (0, 1) appear ONLY on inner worlds (Luna 0, Mars 1, Mercury 8, Phobos 11)
+    // and are STRICTLY excluded from outer worlds (Europa, Titan, Triton, Miranda, Io, Enceladus, Callisto, Pluto, Ceres, Oberon).
+    _biomeWeatherPools = {
+        /* 0: LUNA      */ { 0,  2,  6, 16, 22,  3},
+        /* 1: MARS      */ { 0, 11,  2,  7, 16, 21},
+        /* 2: EUROPA    */ {20,  8, 17,  9,  5, 18},
+        /* 3: TITAN     */ {13, 19, 11, 20,  7,  5},
+        /* 4: TRITON    */ {12, 23, 20,  8,  9,  5},
+        /* 5: MIRANDA   */ { 9,  8,  2, 20,  5, 16},
+        /* 6: IO        */ { 4, 15, 10, 17, 18, 21},
+        /* 7: ENCELADUS */ {20,  8,  9,  5, 18, 23},
+        /* 8: MERCURY   */ { 0,  1,  2,  7, 21, 16},
+        /* 9: VENUS     */ {14, 11, 10,  4, 16, 21},
+        /*10: CALLISTO  */ { 2, 17,  8,  3, 20, 18},
+        /*11: PHOBOS    */ { 0,  2,  3,  9, 16, 22},
+        /*12: PLUTO     */ {12, 23,  8,  5, 20,  3},
+        /*13: CERES     */ { 2, 20,  7, 22,  3, 16},
+        /*14: OBERON    */ { 8,  9,  5, 23,  2, 12},
+    };
+}
+
+std::vector<WeatherEventDef> GameData::weatherPoolForBiome(int biomeId) const {
+    if (_weatherCatalog.empty() || _biomeWeatherPools.empty()) {
+        const_cast<GameData*>(this)->initWeatherCatalog();
+    }
+    int idx = clampi(biomeId, 0, static_cast<int>(_biomeWeatherPools.size()) - 1);
+    std::vector<WeatherEventDef> out;
+    out.reserve(6);
+    for (int eid : _biomeWeatherPools[static_cast<size_t>(idx)]) {
+        if (eid >= 0 && eid < static_cast<int>(_weatherCatalog.size())) {
+            out.push_back(_weatherCatalog[static_cast<size_t>(eid)]);
+        }
+    }
+    return out;
 }
 
 void GameData::loadDefaults() {
@@ -60,7 +127,7 @@ void GameData::loadDefaults() {
         {UnitType::Shell,       "shell",        "Artillery Bomb",   "BOMB",      UnitCategory::Ordnance, 1, 1,  0.0f, 2.20f, 3, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "1E explosive bomb (3 dmg + deep crater)."},
         {UnitType::Repair,      "repair",       "Repair Charge",    "REPAIR",    UnitCategory::Infra,    1, 1,  0.0f, 2.60f, 0, 0,  0.0f, 2.60f, 0.90f, false, false, false, false, "Restores +2 Armor to friendly units in radius."},
         {UnitType::Bridge,      "bridge",       "Water Bridge",     "BRIDGE",    UnitCategory::Infra,    1, 1,  0.0f, 1.50f, 0, 0, 10.0f, 3.20f, 0.85f, false, false, false, false, "1E untethered 1-Armor iron platform that lands in water so pipes can cross."},
-        {UnitType::Spike,       "spike",        "Anchor Spike",     "SPIKE",     UnitCategory::Ordnance, 3, 2,  0.0f, 1.20f, 1, 0, 10.0f, 0.0f,  1.00f, false, false, true,  true,  "Deals 1 dmg on impact and anchors tether."},
+        {UnitType::Spike,       "spike",        "Solar Spike",      "SPIKE",     UnitCategory::Ordnance, 3, 1,  0.0f, 2.20f, 3, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "Blinding 2x-LoS light orb: 3 dmg on hit + 2 dmg to 1-hop tethered units, or 3 dmg to both ends of a power line."},
         {UnitType::Reclaim,     "reclaim",      "Reclaim Beacon",   "RECLAIM",   UnitCategory::Infra,    3, 1,  0.0f, 1.75f, 0, 0,  0.0f, 1.75f, 0.90f, false, false, false, false, "Salvages friendly unit Armor into Energy."},
         {UnitType::Mine,        "mine",         "Proximity Mine",   "MINE",      UnitCategory::Ordnance, 3, 1,  0.0f, 2.25f, 2, 0,  6.0f, 2.25f, 0.90f, false, false, true,  false, "Scatters 3 stealth proximity mines (2 dmg each)."},
         {UnitType::Cluster,     "cluster",      "Cluster Bomb",     "CLUSTER",   UnitCategory::Ordnance, 1, 1,  0.0f, 1.30f, 1, 0,  0.0f, 0.0f,  0.90f, false, false, true,  false, "Splits into 5 scouting pellets (1 dmg each, tiny dent)."},
@@ -72,15 +139,15 @@ void GameData::loadDefaults() {
         {UnitType::Missile,     "missile",      "Guided Missile",   "MISSILE",   UnitCategory::Ordnance, 3, 1,  0.0f, 2.90f, 4, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "Precision terminal-homing rocket (4 dmg)."},
         {UnitType::Virus,       "virus",        "Virus Pod",        "VIRUS",     UnitCategory::Ordnance, 7, 1,  0.0f, 2.40f, 1, 0,  0.0f, 2.40f, 1.12f, false, false, true,  false, "Deals 1 dmg once, disables 1 turn, then spreads & clears itself."},
         {UnitType::Collector,   "collector",    "Energy Collector", "COLLECTOR", UnitCategory::Infra,    7, 5,  0.0f,10.50f, 3, 3, 14.0f, 4.5f,  1.25f, false, false, false, true,  "+3E/gen on pool (+1E off). Violent 10.5u blast when powered."},
-        {UnitType::Shield,      "shield",       "Shield Generator", "SHIELD",    UnitCategory::Defense,  7, 3,  0.0f, 1.50f, 1, 0, 14.0f, 10.5f, 1.18f, false, false, false, true,  "Deflector dome frying incoming enemy fire & pods."},
+        {UnitType::Shield,      "shield",       "Shield Generator", "SHIELD",    UnitCategory::Defense,  7, 4,  0.0f, 1.50f, 1, 0, 14.0f, 10.5f, 1.18f, false, false, false, true,  "4-Armor deflector dome frying incoming enemy fire & pods."},
         {UnitType::Cannon,      "cannon",       "Offense Hub",      "OFFENSE",   UnitCategory::Ordnance, 7, 3, 46.8f, 1.75f, 1, 0, 18.0f, 0.0f,  1.25f, true,  false, false, true,  "Heavy artillery hub (46.8u range, weapons only)."},
         {UnitType::Hub,         "hub",          "Auxiliary Hub",    "HUB",       UnitCategory::Infra,    7, 5, 26.0f, 7.50f, 3, 0, 20.0f, 0.0f,  1.25f, true,  true,  false, true,  "5-Armor secondary hub. Explodes violently if lost."},
         {UnitType::Flare,       "flare",        "Flare Shell",      "FLARE",     UnitCategory::Ordnance, 1, 1,  0.0f, 0.80f, 0, 0, 20.0f, 20.0f, 0.5714f,false,false, true,  false, "Rocket-boosted (+75% range) flare showering glowing embers over 20u (shared vision)."},
         {UnitType::Thumper,     "thumper",      "Seismic Thumper",  "THUMPER",   UnitCategory::Ordnance, 1, 1,  0.0f, 3.00f, 1, 0,  0.0f, 3.00f, 0.90f, false, false, true,  false, "1-dmg shockwave clearing mines & triggering water waves."},
         {UnitType::Pylon,       "pylon",        "Tesla Pylon",      "TESLA",     UnitCategory::Defense,  1, 4,  0.0f, 1.25f, 0, 0, 12.0f, 8.0f,  1.00f, false, false, false, true,  "4-Armor magnetic decoy pulling weapons & Crawlers within 8u."},
         {UnitType::Capacitor,   "capacitor",    "Capacitor Node",   "CAPACITOR", UnitCategory::Infra,    5, 3,  0.0f, 2.25f, 3, 0, 12.0f, 0.0f,  1.18f, false, false, false, true,  "Stores +1E/gen to redeem later; volatile scaled blast if lost."},
-        {UnitType::DroneBay,    "drone_bay",    "Repair Drone Bay", "DRONE BAY", UnitCategory::Infra,    3, 1,  0.0f, 1.25f, 0, 0, 12.0f, 10.0f, 1.00f, false, false, false, true,  "1-Armor auto-repair pad healing +1 HP/gen within 10u."},
-        {UnitType::BunkerBuster,"bunker_buster","Subterranean Tsar","TSAR",      UnitCategory::Ordnance, 7, 1,  0.0f, 1.60f, 5, 0,  0.0f, 0.0f,  1.12f, false, false, true,  false, "Launches underground on an inverse arc, erupting where it breaches the surface (5 dmg)."},
+        {UnitType::DroneBay,    "drone_bay",    "Repair Drone Bay", "DRONE BAY", UnitCategory::Infra,    3, 2,  0.0f, 1.25f, 0, 0, 12.0f, 10.0f, 1.00f, false, false, false, true,  "2-Armor auto-repair pad healing +1 HP/gen within 10u."},
+        {UnitType::BunkerBuster,"bunker_buster","Subterranean Tsar","TSAR",      UnitCategory::Ordnance, 7, 1,  0.0f, 1.60f, 3, 0,  0.0f, 0.0f,  1.12f, false, false, true,  false, "Launches underground on an inverse arc, erupting where it breaches the surface (3 dmg)."},
         {UnitType::Leech,       "leech",        "Siphon Leech",     "LEECH",     UnitCategory::Ordnance, 7, 1,  0.0f, 2.25f, 1, 0,  0.0f, 2.25f, 1.12f, false, false, true,  false, "Latches onto enemy Collector/Hub stealing 2E/gen for 2 gens."},
         {UnitType::MortarHub,   "mortar_hub",   "Siege Mortar Hub", "MORTAR",    UnitCategory::Ordnance, 7, 4, 39.0f, 2.25f, 2, 0, 20.0f, 0.0f,  1.25f, true,  false, false, true,  "4-Armor steep-arc weapons hub (39u range, 2x projectile vision)."},
     };

@@ -51,11 +51,234 @@ const AI_SKILL_NAMES: Array[String] = [
 	"CADET", "CAPTAIN", "ADMIRAL", "PHANTOM"
 ]
 
+const HUD_LAYOUT_CENTERED_DOCK: int = 0
+const HUD_LAYOUT_FULL_RAIL: int = 1
+const HUD_LAYOUT_NAMES: Array[String] = [
+	"CENTERED DOCK", "FULL STYLIZED RAIL"
+]
+
+const VOICE_MODE_COMMS: int = 0
+const VOICE_MODE_CHIMES: int = 1
+const VOICE_MODE_NAMES: Array[String] = [
+	"COMMS VOICES", "TACTICAL CHIMES"
+]
+
+const SETTINGS_PATH: String = "user://ll_settings.cfg"
+
+class _SettingsBus extends RefCounted:
+	signal settings_changed()
+
+static var _settings_bus: _SettingsBus = _SettingsBus.new()
+static var _settings_loaded: bool = false
+
 static var match_config: Dictionary = {}
 static var ultra_sdfgi: bool = false
 static var master_volume: float = 0.85
 static var sfx_volume: float = 0.85
+static var hud_layout_mode: int = HUD_LAYOUT_CENTERED_DOCK
+static var voice_mode: int = VOICE_MODE_COMMS
+static var geothermal_vents: bool = false
+static var enable_5e_units: bool = false
 static var _native_res_applied: bool = false
+
+
+static func get_settings_bus() -> _SettingsBus:
+	return _settings_bus
+
+
+static func load_settings() -> void:
+	if _settings_loaded:
+		return
+	_settings_loaded = true
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	hud_layout_mode = clampi(int(cfg.get_value("ui", "hud_layout_mode", HUD_LAYOUT_CENTERED_DOCK)), 0, HUD_LAYOUT_NAMES.size() - 1)
+	voice_mode = clampi(int(cfg.get_value("audio", "voice_mode", VOICE_MODE_COMMS)), 0, VOICE_MODE_NAMES.size() - 1)
+	ultra_sdfgi = bool(cfg.get_value("graphics", "ultra_sdfgi", ultra_sdfgi))
+	master_volume = clampf(float(cfg.get_value("audio", "master_volume", master_volume)), 0.0, 1.5)
+	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", sfx_volume)), 0.0, 1.5)
+	geothermal_vents = bool(cfg.get_value("gameplay", "geothermal_vents", false))
+	enable_5e_units = bool(cfg.get_value("gameplay", "enable_5e_units", false))
+
+
+static func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("ui", "hud_layout_mode", hud_layout_mode)
+	cfg.set_value("audio", "voice_mode", voice_mode)
+	cfg.set_value("graphics", "ultra_sdfgi", ultra_sdfgi)
+	cfg.set_value("audio", "master_volume", master_volume)
+	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("gameplay", "geothermal_vents", geothermal_vents)
+	cfg.set_value("gameplay", "enable_5e_units", enable_5e_units)
+	cfg.save(SETTINGS_PATH)
+
+
+static func set_hud_layout_mode(mode: int) -> void:
+	load_settings()
+	var clamped: int = clampi(mode, 0, HUD_LAYOUT_NAMES.size() - 1)
+	if clamped == hud_layout_mode:
+		return
+	hud_layout_mode = clamped
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func cycle_hud_layout_mode() -> int:
+	load_settings()
+	set_hud_layout_mode((hud_layout_mode + 1) % HUD_LAYOUT_NAMES.size())
+	return hud_layout_mode
+
+
+static func set_voice_mode(mode: int) -> void:
+	load_settings()
+	var clamped: int = clampi(mode, 0, VOICE_MODE_NAMES.size() - 1)
+	if clamped == voice_mode:
+		return
+	voice_mode = clamped
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func cycle_voice_mode() -> int:
+	load_settings()
+	set_voice_mode((voice_mode + 1) % VOICE_MODE_NAMES.size())
+	return voice_mode
+
+
+static func get_hud_layout_name() -> String:
+	load_settings()
+	return HUD_LAYOUT_NAMES[clampi(hud_layout_mode, 0, HUD_LAYOUT_NAMES.size() - 1)]
+
+
+static func get_voice_mode_name() -> String:
+	load_settings()
+	return VOICE_MODE_NAMES[clampi(voice_mode, 0, VOICE_MODE_NAMES.size() - 1)]
+
+
+static func set_geothermal_vents(enabled: bool) -> void:
+	load_settings()
+	if enabled == geothermal_vents:
+		return
+	geothermal_vents = enabled
+	if not match_config.is_empty():
+		match_config["geothermal_vents"] = geothermal_vents
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_geothermal_vents() -> bool:
+	load_settings()
+	set_geothermal_vents(not geothermal_vents)
+	return geothermal_vents
+
+
+static func get_energy_source_name() -> String:
+	load_settings()
+	return "GEOTHERMAL" if geothermal_vents else "POOLS"
+
+
+static func set_enable_5e_units(enabled: bool) -> void:
+	load_settings()
+	if enabled == enable_5e_units:
+		return
+	enable_5e_units = enabled
+	if not match_config.is_empty():
+		match_config["enable_5e_units"] = enable_5e_units
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_enable_5e_units() -> bool:
+	load_settings()
+	set_enable_5e_units(not enable_5e_units)
+	return enable_5e_units
+
+
+static func get_5e_units_label() -> String:
+	load_settings()
+	return "ON" if enable_5e_units else "OFF"
+
+
+class _SceneFadeCurtain extends CanvasLayer:
+	var fade_rect: ColorRect = null
+	var transitioning: bool = false
+
+	func _init() -> void:
+		name = "GlobalFadeCurtain"
+		layer = 128
+		visible = false
+		fade_rect = ColorRect.new()
+		fade_rect.name = "FadeRect"
+		fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+		fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(fade_rect)
+
+	func run_transition(scene_path: String, fade_out_sec: float = 0.28, fade_in_sec: float = 0.28) -> void:
+		if transitioning:
+			return
+		var tree := get_tree()
+		if tree == null:
+			return
+		transitioning = true
+		visible = true
+		fade_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+		fade_rect.color = Color(0.0, 0.0, 0.0, fade_rect.color.a)
+
+		if fade_out_sec > 0.0 and fade_rect.color.a < 0.999:
+			var tw_out := create_tween()
+			tw_out.tween_property(fade_rect, "color:a", 1.0, fade_out_sec).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+			await tw_out.finished
+
+		# Guarantee at least 2 fully rendered opaque solid-black frames before synchronous scene load
+		fade_rect.color = Color(0.0, 0.0, 0.0, 1.0)
+		await tree.process_frame
+		await tree.process_frame
+
+		var err: Error = tree.change_scene_to_file(scene_path)
+		if err == OK:
+			# Let the newly loaded scene run _ready() and render its initial frame behind the curtain
+			await tree.process_frame
+			await tree.process_frame
+
+		if fade_in_sec > 0.0:
+			var tw_in := create_tween()
+			tw_in.tween_property(fade_rect, "color:a", 0.0, fade_in_sec).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			await tw_in.finished
+
+		fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+		fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		visible = false
+		transitioning = false
+
+
+static func ensure_fade_curtain(tree: SceneTree) -> CanvasLayer:
+	if tree == null or tree.root == null:
+		return null
+	var existing := tree.root.get_node_or_null("GlobalFadeCurtain") as _SceneFadeCurtain
+	if existing != null and is_instance_valid(existing):
+		return existing
+	var curtain := _SceneFadeCurtain.new()
+	tree.root.add_child(curtain)
+	return curtain
+
+
+static func is_transitioning(tree: SceneTree) -> bool:
+	if tree == null or tree.root == null:
+		return false
+	var existing := tree.root.get_node_or_null("GlobalFadeCurtain") as _SceneFadeCurtain
+	return existing != null and is_instance_valid(existing) and existing.transitioning
+
+
+static func transition_to_scene(tree: SceneTree, scene_path: String, fade_out_sec: float = 0.28, fade_in_sec: float = 0.28) -> void:
+	if tree == null:
+		return
+	var curtain := ensure_fade_curtain(tree) as _SceneFadeCurtain
+	if curtain == null:
+		tree.change_scene_to_file(scene_path)
+		return
+	curtain.run_transition(scene_path, fade_out_sec, fade_in_sec)
 
 
 static func apply_native_display_resolution() -> void:
@@ -79,12 +302,19 @@ static func apply_native_display_resolution() -> void:
 
 
 static func ensure_config() -> Dictionary:
+	load_settings()
 	if match_config.is_empty():
 		match_config = get_default_config()
+	else:
+		if not match_config.has("enable_5e_units"):
+			match_config["enable_5e_units"] = enable_5e_units
+		if not match_config.has("geothermal_vents"):
+			match_config["geothermal_vents"] = geothermal_vents
 	return match_config
 
 
 static func get_default_config() -> Dictionary:
+	load_settings()
 	return {
 		"seed": 40812,
 		"biome_id": 0,
@@ -94,6 +324,8 @@ static func get_default_config() -> Dictionary:
 		"turn_time_sec": 60,
 		"fog_enabled": true,
 		"treaty_rounds": 0,
+		"enable_5e_units": enable_5e_units,
+		"geothermal_vents": geothermal_vents,
 		"players": [
 			{
 				"name": "LIEUTENANT",

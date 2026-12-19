@@ -1,14 +1,24 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_bixr8"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks.tres" id="2_j4r3o"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_5trbm"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks.tres" id="2_cin5h"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks_spinner.tres" id="3_66dba"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks_piston.tres" id="4_pxnqt"]
 
 [node name="CoreIronworks" type="Node3D"]
-script = ExtResource("1_bixr8")
+script = ExtResource("1_5trbm")
 unit_role = "core"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_j4r3o")
+mesh = ExtResource("2_cin5h")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.18, 0)
+mesh = ExtResource("3_66dba")
+
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
+mesh = ExtResource("4_pxnqt")
 
 [node name="Floodlamp0" type="SpotLight3D" parent="."]
 transform = Transform3D(-1, 2.9154368e-08, -8.241823e-08, 0, 0.9427547, 0.3334871, 8.742278e-08, 0.3334871, -0.9427547, 0, 0.62, 1.68)

@@ -37,7 +37,7 @@ public:
     std::vector<HeliumVent> vents;
     std::vector<Vec2> spawnPoints;
 
-    void generate(uint32_t newSeed, int biome, float sizeWorld = 96.0f, const std::string& name = "", int mapArchetype = 0);
+    void generate(uint32_t newSeed, int biome, float sizeWorld = 96.0f, const std::string& name = "", int mapArchetype = 0, bool geothermalVents = false);
     void resetDamage();
 
     float cellSize() const { return worldSize / static_cast<float>(GRID); }
