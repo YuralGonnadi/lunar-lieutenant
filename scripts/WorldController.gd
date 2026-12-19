@@ -1021,28 +1021,7 @@ func _process(delta: float) -> void:
 		aim_state, preview_pts, _cached_vents
 	)
 
-	# Cataclysmic Weather VFX, camera tremor & bridge audio cues
-	var weather: Dictionary = ms.get("weather", {})
-	var biome_id: int = int(ms.get("biome_id", _current_biome_id))
-	var focus_y: float = sim.get_liquid_surface(camera.focus_xz.x, camera.focus_xz.y)
-	var focus_world := Vector3(camera.focus_xz.x, focus_y, camera.focus_xz.y)
-	if bool(weather.get("active", false)):
-		var w_sig: String = "%d|%d" % [int(weather.get("generation", 0)), int(weather.get("id", -1))]
-		if w_sig != _last_weather_sig:
-			_last_weather_sig = w_sig
-			var fx_kind: String = str(weather.get("fx_kind", ""))
-			if vfx != null and vfx.has_method("trigger_weather_event"):
-				vfx.trigger_weather_event(weather)
-			if fx_kind == "seismic_quake":
-				camera.add_shake(0.68)
-			elif fx_kind == "meteor_shower":
-				camera.add_shake(0.55)
-			elif fx_kind == "lightning_storm" or fx_kind == "cryo_geyser":
-				camera.add_shake(0.32)
-			if audio != null and audio.has_method("play_weather_event"):
-				audio.play_weather_event(fx_kind)
-	if vfx != null and vfx.has_method("update_cataclysmic_weather"):
-		vfx.update_cataclysmic_weather(weather, focus_world, dt, _time_sec, biome_id)
+	# Weather events removed for rework.
 
 	# Sync HUD & Sector Radar
 	_sync_hud(ms, players, entities, flare_zones, valid_launchers, local_pid, is_local_turn, terrain_dirty)
@@ -1383,7 +1362,7 @@ func _sync_hud(
 			"turn_clock": float(ms.get("turn_clock", 0.0)),
 			"turn_time_sec": int(ms.get("turn_time_sec", 60)),
 			"solar_wind": ms.get("solar_wind", Vector2.ZERO),
-			"weather": ms.get("weather", {}),
+			"weather": {},
 			"generation_turn_order": ms.get("turn_order", []),
 			"players": players,
 			"local_income": est_income,

@@ -2412,19 +2412,8 @@ void GameState::beginNewRound() {
     ++roundNumber;
     updateWind();
 
-    // Cataclysmic Weather lifecycle: expire previous 1-gen event, then trigger on 3-5 gen randomized cadence
-    if (weather.active) {
-        weather.turnsRemaining -= 1;
-        if (weather.turnsRemaining <= 0) {
-            weather.active = false;
-            weather.strikePoints.clear();
-        }
-    }
-    if (roundNumber >= weather.nextWeatherGen) {
-        triggerWeatherEvent(-1);
-        XorShift64 wCadRng(static_cast<uint64_t>(config.seed) ^ (static_cast<uint64_t>(roundNumber) * 0x517CC1B727220A95ULL));
-        weather.nextWeatherGen = roundNumber + 3 + wCadRng.rangeInt(0, 2); // Next cataclysm in 3-5 generations
-    }
+    // Weather events removed for rework.
+    weather = WeatherState{};
 
     // Rotate generation lead player cleanly to next alive commander
     int nPlayers = static_cast<int>(players.size());
