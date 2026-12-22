@@ -531,7 +531,7 @@ Vec3 GameState::computeLaunchVelocityForEntity(const Entity* e, float aimAngleRa
     float sin2e = std::max(0.32f, std::sin(2.0f * elevRad));
     float targetDist = isMortar ? baseTargetDist : (baseTargetDist * lerpf(1.0f, sin2e, 0.55f));
     float speed = std::sqrt(targetDist * GRAVITY / sin2e);
-    float horiz = speed * std::cos(elevRad) * (isFlare ? 1.75f : 1.0f);
+    float horiz = speed * std::cos(elevRad) * (isFlare ? 2.625f : 1.0f);
     float vert  = speed * std::sin(elevRad);
     return {std::cos(aimAngleRad) * horiz, vert, std::sin(aimAngleRad) * horiz};
 }
@@ -1354,7 +1354,7 @@ void GameState::stepProjectiles(float dt) {
                 continue;
             }
 
-            // Item #5: Flare Rocket (+75% range, same flight time) -> brief nose-up apex -> mid-air burst into raining ashes/embers
+            // Flare Rocket (1.5x boosted range -> natural arc -> RCS flip + retro-brake -> booster zip-up -> big orange sky burst)
             if (p.type == UnitType::Flare) {
                 if (!p.flareHovering) {
                     p.vel.x += solarWind.x * WIND_ACCEL_SCALE * subDt;
@@ -1364,24 +1364,39 @@ void GameState::stepProjectiles(float dt) {
                     p.pos.x = wrapCoord(p.pos.x, terrain.worldSize);
                     p.pos.z = wrapCoord(p.pos.z, terrain.worldSize);
                     Vec2 p2{p.pos.x, p.pos.z};
-                    if ((p.vel.y <= 0.4f && p.age >= 0.35f) || wrapDist2D(p2, p.targetXZ, terrain.worldSize) <= 1.5f) {
+                    if ((p.vel.y <= -1.8f && p.age >= 0.45f) || wrapDist2D(p2, p.targetXZ, terrain.worldSize) <= 1.8f) {
                         p.flareHovering = true;
                         p.flareHoverTimer = 0.0f;
                     }
                 } else {
+                    float prevT = p.flareHoverTimer;
                     p.flareHoverTimer += subDt;
-                    p.vel.x = lerpf(p.vel.x, 0.0f, 7.0f * subDt);
-                    p.vel.z = lerpf(p.vel.z, 0.0f, 7.0f * subDt);
-                    p.vel.y = lerpf(p.vel.y, 0.30f, 8.0f * subDt);
+                    if (p.flareHoverTimer < 0.90f) {
+                        // Phase A: Side thrusters gently flip upright + bottom booster smoothly retro-brakes velocity
+                        p.vel.x = lerpf(p.vel.x, 0.0f, 3.0f * subDt);
+                        p.vel.z = lerpf(p.vel.z, 0.0f, 3.0f * subDt);
+                        p.vel.y = lerpf(p.vel.y, 0.4f, 3.2f * subDt);
+                        if (p.flareHoverTimer >= 0.25f && std::floor(prevT * 14.0f) != std::floor(p.flareHoverTimer * 14.0f)) {
+                            spawnParticles(p.pos + Vec3{0.0f, -0.85f, 0.0f}, {1.0f, 0.56f, 0.18f}, 3, 2.2f);
+                        }
+                    } else {
+                        // Phase B: Full booster burn — zip straight up into the sky!
+                        p.vel.x = lerpf(p.vel.x, 0.0f, 10.0f * subDt);
+                        p.vel.z = lerpf(p.vel.z, 0.0f, 10.0f * subDt);
+                        p.vel.y = lerpf(p.vel.y, 22.0f, 10.0f * subDt);
+                        if (std::floor(prevT * 24.0f) != std::floor(p.flareHoverTimer * 24.0f)) {
+                            spawnParticles(p.pos + Vec3{0.0f, -1.05f, 0.0f}, {1.0f, 0.46f, 0.12f}, 5, 3.8f);
+                        }
+                    }
                     p.pos += p.vel * subDt;
                     p.pos.x = wrapCoord(p.pos.x, terrain.worldSize);
                     p.pos.z = wrapCoord(p.pos.z, terrain.worldSize);
-                    if (p.flareHoverTimer >= 0.30f) {
+                    if (p.flareHoverTimer >= 1.38f) {
                         p.alive = false;
                         Vec2 h2{p.pos.x, p.pos.z};
                         flareZones.push_back({h2, terrain.liquidSurfaceAt(h2.x, h2.y), 20.0f, p.ownerId, 2, 0.0f});
-                        explosions.push_back({p.pos, 2.25f, 0.0f, 0.75f, {1.0f, 0.78f, 0.28f}});
-                        spawnParticles(p.pos, {1.0f, 0.68f, 0.20f}, 36, 7.5f);
+                        explosions.push_back({p.pos, 4.8f, 0.0f, 1.15f, {1.0f, 0.44f, 0.12f}});
+                        spawnParticles(p.pos, {1.0f, 0.48f, 0.14f}, 72, 13.0f);
                         pendingAudio.push_back({"ui_deploy", "", p.ownerId});
                         break;
                     }

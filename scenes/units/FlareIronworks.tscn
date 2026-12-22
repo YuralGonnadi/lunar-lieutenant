@@ -1,17 +1,122 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=11 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_wl4jn"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks.tres" id="2_b6k1b"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_seq2s"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks.tres" id="2_du5l6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks_core.tres" id="3_inwi4"]
+[ext_resource type="Shader" path="res://shaders/thruster_plume.gdshader" id="4_fm4uy"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_kcvgs"]
+render_priority = 0
+shader = ExtResource("4_fm4uy")
+shader_parameter/core_color = Color(0.92, 0.98, 1, 0.9)
+shader_parameter/tip_color = Color(0.56, 0.8, 0.96, 0)
+shader_parameter/plume_height = 0.58
+shader_parameter/intensity = 1.85
+shader_parameter/flow_speed = 11.0
+shader_parameter/edge_power = 1.55
+shader_parameter/tip_falloff = 1.85
+shader_parameter/mach_strength = 0.0
+shader_parameter/noise_scale = 6.5
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_awx3y"]
+material = SubResource("ShaderMaterial_kcvgs")
+top_radius = 0.014
+bottom_radius = 0.105
+height = 0.58
+radial_segments = 16
+rings = 6
+cap_top = false
+cap_bottom = false
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_aahwp"]
+render_priority = 0
+shader = ExtResource("4_fm4uy")
+shader_parameter/core_color = Color(1, 0.72, 0.22, 0.95)
+shader_parameter/tip_color = Color(1, 0.24, 0.03, 0)
+shader_parameter/plume_height = 1.25
+shader_parameter/intensity = 2.6
+shader_parameter/flow_speed = 16.0
+shader_parameter/edge_power = 1.45
+shader_parameter/tip_falloff = 1.65
+shader_parameter/mach_strength = 0.5
+shader_parameter/noise_scale = 5.2
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_iqgaf"]
+material = SubResource("ShaderMaterial_aahwp")
+top_radius = 0.098
+bottom_radius = 0.032
+height = 1.25
+radial_segments = 16
+rings = 8
+cap_top = false
+cap_bottom = false
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wu1l7"]
+render_priority = 0
+shader = ExtResource("4_fm4uy")
+shader_parameter/core_color = Color(1, 0.98, 0.85, 1)
+shader_parameter/tip_color = Color(1, 0.62, 0.16, 0)
+shader_parameter/plume_height = 0.72
+shader_parameter/intensity = 3.4
+shader_parameter/flow_speed = 20.0
+shader_parameter/edge_power = 1.25
+shader_parameter/tip_falloff = 1.45
+shader_parameter/mach_strength = 0.75
+shader_parameter/noise_scale = 6.0
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_dynd5"]
+material = SubResource("ShaderMaterial_wu1l7")
+top_radius = 0.056
+bottom_radius = 0.012
+height = 0.72
+radial_segments = 14
+rings = 6
+cap_top = false
+cap_bottom = false
 
 [node name="FlareIronworks" type="Node3D"]
-script = ExtResource("1_wl4jn")
+script = ExtResource("1_seq2s")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_b6k1b")
+mesh = ExtResource("2_du5l6")
 
-[node name="CalibratedGlow" type="OmniLight3D" parent="."]
-light_energy = 2.3
-light_volumetric_fog_energy = 0.5
-omni_range = 6.8
-omni_attenuation = 1.45
+[node name="FlareCore" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_inwi4")
+
+[node name="RcsJets" type="Node3D" parent="."]
+visible = false
+
+[node name="RcsPivotTop" type="Node3D" parent="RcsJets"]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0.35, 0.178)
+
+[node name="RcsJetTop" type="MeshInstance3D" parent="RcsJets/RcsPivotTop"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.29, 0)
+mesh = SubResource("CylinderMesh_awx3y")
+
+[node name="RcsPivotBot" type="Node3D" parent="RcsJets"]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, -0.05, -0.162)
+
+[node name="RcsJetBot" type="MeshInstance3D" parent="RcsJets/RcsPivotBot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.29, 0)
+mesh = SubResource("CylinderMesh_awx3y")
+
+[node name="BoosterFlame" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.185, 0)
+visible = false
+
+[node name="FlameOuter" type="MeshInstance3D" parent="BoosterFlame"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.625, 0)
+mesh = SubResource("CylinderMesh_iqgaf")
+
+[node name="FlameInner" type="MeshInstance3D" parent="BoosterFlame"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.36, 0)
+mesh = SubResource("CylinderMesh_dynd5")
+
+[node name="FlareBurnLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+light_color = Color(1, 0.4, 0.14, 1)
+light_energy = 0.85
+omni_range = 3.0
+omni_attenuation = 1.5

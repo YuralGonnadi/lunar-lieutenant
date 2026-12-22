@@ -46,7 +46,7 @@ void BotAI::solveWindCompensatedShot(const GameState& gs, const Entity& launcher
                                      float noiseStd, XorShift64& rng, float& outAngleRad, float& outPower01,
                                      UnitType payloadType) {
     const UnitDef& pDef = GameData::instance().unit(payloadType);
-    float weightScale = (payloadType == UnitType::Flare) ? 1.75f
+    float weightScale = (payloadType == UnitType::Flare) ? 2.625f
                         : clampf(1.0f / std::max(0.45f, pDef.weight), 0.72f, 1.60f);
     float maxRange = GameData::instance().unit(launcher.type).launchRange * weightScale;
     float ws = gs.terrain.worldSize;

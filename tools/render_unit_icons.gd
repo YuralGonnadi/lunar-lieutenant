@@ -232,7 +232,7 @@ func _strip_lights(node: Node) -> void:
 		if c is Light3D:
 			c.visible = false
 		if c is MeshInstance3D:
-			if not (c.name in ["Mesh", "AnimSpinner", "AnimTurret", "AnimPiston"]):
+			if not (c.name in ["Mesh", "AnimSpinner", "AnimTurret", "AnimPiston", "FlareCore"]):
 				c.visible = false
 		_strip_lights(c)
 

@@ -783,9 +783,8 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			_searchlight_pivot.rotate_y(searchlight_speed * dt)
 		_animate_functional_parts(dt, active)
 		if unit_role == "projectile" and _mesh_instance != null:
-			if _c_proj_ut == 1: # Bomb & Cluster mini-bomb orbs tumble/spin cleanly in flight
-				_mesh_instance.rotate_y(11.0 * dt)
-				_mesh_instance.rotate_x(6.8 * dt)
+			if _c_proj_ut == 1: # Fin-stabilized artillery warhead: clean axial rifling spin along flight axis (no end-over-end tumble)
+				_mesh_instance.rotate_y(5.5 * dt)
 			elif _c_proj_ut == 7: # Cluster triangular capsule spins around its axis before splitting
 				_mesh_instance.rotate_y(9.0 * dt)
 

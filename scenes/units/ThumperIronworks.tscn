@@ -7,9 +7,17 @@
 [node name="ThumperIronworks" type="Node3D"]
 script = ExtResource("1_ufnsc")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_wcf5s")
 
 [node name="AnimPiston" type="MeshInstance3D" parent="."]
 mesh = ExtResource("3_4i0si")
+
+[node name="DomeInteriorLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 0)
+light_energy = 1.25
+light_volumetric_fog_energy = 0.35
+omni_range = 3.2
+omni_attenuation = 1.45

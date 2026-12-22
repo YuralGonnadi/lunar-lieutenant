@@ -6,6 +6,7 @@
 [node name="BombIronworks" type="Node3D"]
 script = ExtResource("1_74bay")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_5pu7f")

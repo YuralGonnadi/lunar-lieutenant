@@ -102,6 +102,9 @@ var _entity_types: Dictionary = {} # entity_id -> unit_type (for live Geothermal
 var _proj_nodes: Dictionary = {}   # proj_id -> Node3D (UnitVisual)
 var _spike_proj_pos: Dictionary = {} # proj_id -> last world-space Vector3 for Spike impact starburst
 var _repair_proj_state: Dictionary = {} # proj_id -> crawl/jetpack tracking + bot-swarm detonation info
+var _flare_ejected: Dictionary = {} # proj_id -> {pos: Vector3, hover_t: float}
+var _falling_casings: Array = [] # [{node: MeshInstance3D, vel: Vector3, ang_vel: Vector3, age: float, landed: bool}]
+var _flare_burst_lights: Array = [] # [{light: OmniLight3D, age: float, max_age: float, peak_energy: float}]
 var _unit_defs_by_type: Dictionary = {}
 
 # Match & aiming state
@@ -569,6 +572,17 @@ func _clear_visual_nodes() -> void:
 	_proj_nodes.clear()
 	_spike_proj_pos.clear()
 	_repair_proj_state.clear()
+	_flare_ejected.clear()
+	for fc in _falling_casings:
+		var fn: Node = fc.get("node")
+		if is_instance_valid(fn):
+			fn.queue_free()
+	_falling_casings.clear()
+	for fl in _flare_burst_lights:
+		var ln: Node = fl.get("light")
+		if is_instance_valid(ln):
+			ln.queue_free()
+	_flare_burst_lights.clear()
 
 
 func _get_local_human_id(ms: Dictionary, players: Array) -> int:
@@ -1487,7 +1501,7 @@ func _process(delta: float) -> void:
 	var beams: Array = _cached_beams
 
 	_sync_entities(dt, entities, players, ws, viewer_id, viewer_team, fog_enabled, state_changed, terrain_dirty)
-	if not projectiles.is_empty() or not _proj_nodes.is_empty():
+	if not projectiles.is_empty() or not _proj_nodes.is_empty() or not _falling_casings.is_empty() or not _flare_burst_lights.is_empty():
 		_sync_projectiles(dt, projectiles, players, ws, viewer_id, viewer_team, fog_enabled)
 	if not projectiles.is_empty() or _cam_saved_active:
 		_update_other_turn_camera(dt, projectiles, players, local_pid, viewer_id, viewer_team, fog_enabled)
@@ -1985,7 +1999,102 @@ func _sync_projectiles(
 			var z_ax: Vector3 = right_ax.cross(fwd).normalized()
 			var is_pellet: bool = bool(p.get("is_cluster_pellet", false))
 			var sc_mult: float = 0.56 if is_aa else (0.68 if is_pellet else 1.18)
-			node.basis = Basis(right_ax, fwd, z_ax).scaled(Vector3.ONE * sc_mult)
+			if ut == 19:
+				var f_age: float = float(p.get("age", 0.0))
+				# Track pure flight-plane right axis so pitch-up flip has ZERO corkscrew twist!
+				if not _flare_ejected.has(pid) and f_age >= 0.20:
+					_flare_ejected[pid] = {
+						"pos": node.global_position,
+						"hover_t": 0.0,
+						"ejected": true,
+						"flight_right": right_ax,
+						"flip_start_basis": Basis(right_ax, fwd, z_ax),
+						"flip_captured": false,
+					}
+					var casing_mi := node.get_node_or_null("Mesh") as MeshInstance3D
+					if casing_mi != null and casing_mi.mesh != null:
+						var drop := MeshInstance3D.new()
+						drop.mesh = casing_mi.mesh
+						projectiles_root.add_child(drop)
+						drop.global_transform = casing_mi.global_transform
+						casing_mi.visible = false
+						var back_v := -vel.normalized() * 2.2 if vel.length_squared() > 0.01 else Vector3(1.2, 0.0, 0.8)
+						_falling_casings.append({
+							"node": drop,
+							"vel": Vector3(back_v.x + vel.x * 0.25, maxf(-1.0, vel.y * 0.25), back_v.z + vel.z * 0.25),
+							"ang_vel": Vector3(4.8, 3.2, -3.9),
+							"age": 0.0,
+							"landed": false,
+						})
+				if flare_hover:
+					if not _flare_ejected.has(pid):
+						_flare_ejected[pid] = {
+							"pos": node.global_position,
+							"hover_t": 0.0,
+							"ejected": false,
+							"flight_right": right_ax,
+							"flip_start_basis": node.basis.orthonormalized(),
+							"flip_captured": true,
+						}
+					var fe: Dictionary = _flare_ejected[pid]
+					fe["pos"] = node.global_position
+					if not bool(fe.get("flip_captured", false)):
+						var cur_b: Basis = node.basis.orthonormalized()
+						fe["flip_start_basis"] = cur_b
+						fe["flight_right"] = cur_b.x.normalized()
+						fe["flip_captured"] = true
+					var ht: float = float(fe.get("hover_t", 0.0)) + dt
+					fe["hover_t"] = ht
+					# Pure pitch-plane upright basis preserving exact flight_right (+X) -> zero roll/yaw twist!
+					var fr: Vector3 = (fe.get("flight_right", Vector3.RIGHT) as Vector3).normalized()
+					var up_z: Vector3 = fr.cross(Vector3.UP).normalized()
+					var up_basis := Basis(fr, Vector3.UP, up_z)
+					var start_b: Basis = fe.get("flip_start_basis", up_basis)
+					# Smooth eased pitch-up over 0.65s (matches RCS jet firing!)
+					var flip_u: float = clampf(ht / 0.65, 0.0, 1.0)
+					var ease_u: float = flip_u * flip_u * (3.0 - 2.0 * flip_u)
+					var q0: Quaternion = start_b.orthonormalized().get_rotation_quaternion()
+					var q1: Quaternion = up_basis.orthonormalized().get_rotation_quaternion()
+					node.basis = Basis(q0.slerp(q1, ease_u)).scaled(Vector3.ONE * sc_mult)
+
+					# Animate welded RCS cold-gas pitch-plane jets (fade in smoothly, taper cleanly as upright completes)
+					var rcs_n := node.get_node_or_null("RcsJets") as Node3D
+					if rcs_n != null:
+						var rcs_env: float = sin(clampf(flip_u, 0.0, 1.0) * PI)
+						rcs_n.visible = (flip_u < 0.98 and rcs_env > 0.05)
+						if rcs_n.visible:
+							var rcs_len: float = clampf(0.35 + 0.85 * rcs_env, 0.25, 1.15)
+							var rcs_rad: float = 0.72 + 0.35 * rcs_env
+							for piv_name in ["RcsPivotTop", "RcsPivotBot"]:
+								var piv := rcs_n.get_node_or_null(piv_name) as Node3D
+								if piv != null:
+									piv.scale = Vector3(rcs_rad, rcs_len, rcs_rad)
+
+					# Animate bottom rocket booster flame inside machined engine bell:
+					# gentle ignition for retro-braking (0.22s..0.90s), then full roaring burn for zip-up (0.90s..1.38s)!
+					var boost_n := node.get_node_or_null("BoosterFlame") as Node3D
+					if boost_n != null:
+						boost_n.visible = (ht >= 0.22)
+						if boost_n.visible:
+							var ign_ramp: float = clampf((ht - 0.22) / 0.22, 0.0, 1.0)
+							var zip_ramp: float = clampf((ht - 0.88) / 0.14, 0.0, 1.0)
+							var len_sc: float = lerpf(0.75 * ign_ramp, 1.85, zip_ramp)
+							var rad_sc: float = lerpf(0.82 * ign_ramp, 1.22, zip_ramp)
+							boost_n.scale = Vector3(maxf(0.25, rad_sc), maxf(0.25, len_sc), maxf(0.25, rad_sc))
+
+					var f_light := node.get_node_or_null("FlareBurnLight") as OmniLight3D
+					if f_light != null:
+						var zip_k: float = clampf((ht - 0.88) / 0.14, 0.0, 1.0)
+						f_light.light_energy = lerpf(1.4, 3.4, zip_k)
+						f_light.omni_range = lerpf(6.0, 13.0, zip_k)
+				else:
+					node.basis = Basis(right_ax, fwd, z_ax).scaled(Vector3.ONE * sc_mult)
+					if _flare_ejected.has(pid):
+						var fe_fly: Dictionary = _flare_ejected[pid]
+						fe_fly["pos"] = node.global_position
+						fe_fly["flight_right"] = right_ax
+			else:
+				node.basis = Basis(right_ax, fwd, z_ax).scaled(Vector3.ONE * sc_mult)
 
 		if node.has_method("update_visual"):
 			node.update_visual(p, dt)
@@ -2051,10 +2160,71 @@ func _sync_projectiles(
 					if d_xz.length() <= 4.4:
 						targets.append(enode.global_position + Vector3(0.0, 0.52, 0.0))
 				vfx.spawn_repair_bot_swarm(imp_w, r_col, targets)
+		if _flare_ejected.has(pid):
+			var fe_end: Dictionary = _flare_ejected[pid]
+			var f_pos: Vector3 = fe_end.get("pos", Vector3.ZERO)
+			_flare_ejected.erase(pid)
+			if vfx != null and vfx.has_method("spawn_explosion"):
+				vfx.spawn_explosion(f_pos, 4.6, Color(1.0, 0.42, 0.10))
+			# High-altitude warm orange illumination flash casting clear orange light onto the lunar ground
+			var burst_l := OmniLight3D.new()
+			burst_l.light_color = Color(1.0, 0.46, 0.12)
+			burst_l.light_energy = 9.5
+			burst_l.omni_range = 38.0
+			burst_l.omni_attenuation = 0.78
+			burst_l.shadow_enabled = false
+			projectiles_root.add_child(burst_l)
+			burst_l.global_position = f_pos
+			_flare_burst_lights.append({
+				"light": burst_l,
+				"age": 0.0,
+				"max_age": 3.5,
+				"peak_energy": 9.5,
+			})
 		var n: Node = _proj_nodes[pid]
 		if is_instance_valid(n):
 			n.queue_free()
 		_proj_nodes.erase(pid)
+
+	# Fade high-altitude flare burst ground-illumination lights
+	for i in range(_flare_burst_lights.size() - 1, -1, -1):
+		var fl: Dictionary = _flare_burst_lights[i]
+		var ln := fl.get("light") as OmniLight3D
+		var age: float = float(fl.get("age", 0.0)) + dt
+		var max_age: float = float(fl.get("max_age", 3.5))
+		fl["age"] = age
+		if ln == null or not is_instance_valid(ln) or age >= max_age:
+			if is_instance_valid(ln):
+				ln.queue_free()
+			_flare_burst_lights.remove_at(i)
+			continue
+		var k: float = 1.0 - clampf(age / max_age, 0.0, 1.0)
+		ln.light_energy = float(fl.get("peak_energy", 9.5)) * (k * k)
+
+	# Step ejected falling flare casings down to the lunar surface
+	for i in range(_falling_casings.size() - 1, -1, -1):
+		var fc: Dictionary = _falling_casings[i]
+		var fn := fc.get("node") as MeshInstance3D
+		var age: float = float(fc.get("age", 0.0)) + dt
+		fc["age"] = age
+		if fn == null or not is_instance_valid(fn) or age > 4.0:
+			if is_instance_valid(fn):
+				fn.queue_free()
+			_falling_casings.remove_at(i)
+			continue
+		if not bool(fc.get("landed", false)):
+			var fvel: Vector3 = fc["vel"]
+			fvel.y -= 14.0 * dt
+			fc["vel"] = fvel
+			fn.global_position += fvel * dt
+			var av: Vector3 = fc["ang_vel"]
+			fn.rotate_x(av.x * dt)
+			fn.rotate_y(av.y * dt)
+			fn.rotate_z(av.z * dt)
+			var ground_y: float = sim.get_terrain_height(fn.global_position.x, fn.global_position.z) + 0.14
+			if fn.global_position.y <= ground_y:
+				fn.global_position.y = ground_y
+				fc["landed"] = true
 
 
 func _update_other_turn_camera(
