@@ -16,12 +16,20 @@ signal graphics_quality_toggled(ultra_sdfgi: bool)
 signal rematch_requested()
 signal return_to_menu_requested()
 signal pause_toggled(paused: bool)
+signal redeem_capacitor_requested(entity_id: int)
+signal hotseat_handoff_confirmed()
 
 const FONT_DISPLAY_PATH := "res://assets/fonts/RussoOne-Regular.ttf"
 const FONT_BOLD_PATH := "res://assets/fonts/ChakraPetch-Bold.ttf"
 const FONT_SEMI_PATH := "res://assets/fonts/ChakraPetch-SemiBold.ttf"
 const ICON_RECOLOR_SHADER_PATH := "res://shaders/ui_icon_recolor.gdshader"
 const COLLECTOR_GEO_ICON_PATH := "res://assets/icons/units/unit_collector_geo.png"
+const HUB_FACTION_ICON_PATHS: Array[String] = [
+	"res://assets/icons/units/unit_18_ironworks.png",
+	"res://assets/icons/units/unit_18.png",
+	"res://assets/icons/units/unit_18.png",
+	"res://assets/icons/units/unit_18.png",
+]
 
 # Preferred display order across dynamic 1E..9E tiers: Weapons grouped cleanly first, then Utility/Buildings
 # (dynamic cost discovery 1..9 from LLSimBridge.get_unit_defs(); 5E Capacitor gated by enable_5e_units)
@@ -84,6 +92,7 @@ var _power_bg_sb: StyleBoxFlat = null
 var _armed_panel_sb: StyleBoxFlat = null
 var _icon_recolor_mat: ShaderMaterial = null
 var _local_color_id: int = -1
+var _local_faction_id: int = 0
 var _local_primary: Color = Color(0.08, 0.20, 0.48)
 var _local_accent: Color = Color(0.36, 0.80, 1.0)
 var _hud_layout_mode: int = -1
@@ -92,6 +101,44 @@ var _weather_banner_sb: StyleBoxFlat = null
 var _last_weather_sig: String = ""
 var _weather_banner_timer: float = 0.0
 var _weather_banner_tween: Tween = null
+var _redeem_cap_btn: Button = null
+var _redeemable_cap_id: int = -1
+var _handoff_overlay: PanelContainer = null
+var _handoff_title_lbl: Label = null
+var _handoff_sub_lbl: Label = null
+var _handoff_btn: Button = null
+var _handoff_panel_sb: StyleBoxFlat = null
+var _launch_sb_cache: Dictionary = {}
+var _launch_sb_state: String = ""
+
+# Per-widget dirty-check caches to eliminate redundant Label/StyleBox/CanvasItem churn on idle frames
+var _hud_last_round: int = -1
+var _hud_last_treaty_vis: int = -1
+var _hud_last_treaty_rem: int = -1
+var _hud_last_cur_turn: int = -1
+var _hud_last_cur_name: String = ""
+var _hud_last_cur_ccid: int = -1
+var _hud_last_clock_vis: int = -1
+var _hud_last_clock_sec: int = -1
+var _hud_last_clock_urgent: int = -1
+var _hud_last_wind: Vector2 = Vector2(-9999.0, -9999.0)
+var _hud_last_local_turn: int = -1
+var _hud_last_hub_title_key: String = ""
+var _hud_last_hub_hp_key: String = ""
+var _hud_last_hub_nav_dis: int = -1
+var _hud_last_hub_border_key: int = -1
+var _hud_last_preview_key: String = ""
+var _hud_last_tele_key: String = ""
+var _hud_last_energy: int = -1
+var _hud_last_energy_cid: int = -1
+var _hud_last_income: int = -1
+var _hud_last_launch_mode: int = -1
+var _hud_last_cap_vis: int = -1
+var _hud_last_cap_e: int = -1
+var _hud_last_rematch_locked: int = -1
+var _hud_last_pills_ver: int = -2
+var _hud_last_launch_panel_key: String = ""
+var _hud_last_deck_key: Array = []
 
 @onready var _armor_bars_canvas: Control = %ArmorBarsCanvas
 @onready var _top_bar_panel: PanelContainer = %TopBarPanel
@@ -171,7 +218,10 @@ var _weather_banner_tween: Tween = null
 @onready var _resume_btn: Button = %ResumeBtn
 @onready var _pause_hud_layout_btn: Button = %PauseHudLayoutBtn
 @onready var _pause_voice_mode_btn: Button = %PauseVoiceModeBtn
+@onready var _pause_health_bars_btn: Button = %PauseHealthBarsBtn
+@onready var _pause_rebind_health_btn: Button = %PauseRebindHealthBtn
 @onready var _pause_rematch_btn: Button = %PauseRematchBtn
+var _pause_rebinding_health_key: bool = false
 @onready var _pause_menu_btn: Button = %PauseMenuBtn
 @onready var _summary_overlay: Control = %SummaryOverlay
 @onready var _summary_header: Label = %SummaryHeaderLabel
@@ -235,6 +285,8 @@ func _ready() -> void:
 	_resume_btn.pressed.connect(_toggle_pause)
 	_pause_hud_layout_btn.pressed.connect(_on_pause_hud_layout_pressed)
 	_pause_voice_mode_btn.pressed.connect(_on_pause_voice_mode_pressed)
+	_pause_health_bars_btn.pressed.connect(_on_pause_health_bars_pressed)
+	_pause_rebind_health_btn.pressed.connect(_on_pause_rebind_health_pressed)
 	_pause_rematch_btn.pressed.connect(func():
 		_set_paused(false)
 		rematch_requested.emit()
@@ -272,6 +324,8 @@ func _ready() -> void:
 	UIThemeFX.apply_candy_pill_button(_cancel_launch_btn, Color(0.82, 0.20, 0.24))
 	UIThemeFX.apply_candy_pill_button(_pause_hud_layout_btn, Color(0.22, 0.62, 0.86))
 	UIThemeFX.apply_candy_pill_button(_pause_voice_mode_btn, Color(0.54, 0.36, 0.84))
+	UIThemeFX.apply_candy_pill_button(_pause_health_bars_btn, Color(0.18, 0.72, 0.56))
+	UIThemeFX.apply_candy_pill_button(_pause_rebind_health_btn, Color(0.30, 0.48, 0.76))
 	UIThemeFX.apply_candy_pill_button(_pause_rematch_btn, Color(0.30, 0.54, 0.82))
 	UIThemeFX.apply_candy_pill_button(_pause_menu_btn, Color(0.82, 0.20, 0.24))
 	UIThemeFX.apply_candy_pill_button(_summary_menu_btn, Color(0.32, 0.44, 0.64))
@@ -288,8 +342,158 @@ func _ready() -> void:
 		init_cid = posmod(int(((cfg_players as Array)[0] as Dictionary).get("color_id", 0)), LIVERY_COLORS.size())
 	_apply_hud_layout_mode(GameSession.hud_layout_mode, true)
 	_apply_local_player_theme(init_cid)
+	_init_launch_button_styles()
+	_build_capacitor_redeem_button()
+	_build_hotseat_handoff_overlay()
 	_rebuild_payload_grid(false, 1, 11, _local_accent)
 	call_deferred("_recenter_dock_panel")
+
+
+func _build_capacitor_redeem_button() -> void:
+	if _select_mode_box == null or _redeem_cap_btn != null:
+		return
+	_redeem_cap_btn = Button.new()
+	_redeem_cap_btn.name = "RedeemCapacitorBtn"
+	_redeem_cap_btn.custom_minimum_size = Vector2(0, 34)
+	_redeem_cap_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_redeem_cap_btn.focus_mode = Control.FOCUS_NONE
+	_redeem_cap_btn.visible = false
+	_redeem_cap_btn.text = "REDEEM CAPACITOR (+0E) [R]"
+	_redeem_cap_btn.add_theme_font_size_override("font_size", 13)
+	if _font_bold != null:
+		_redeem_cap_btn.add_theme_font_override("font", _font_bold)
+	UIThemeFX.apply_candy_pill_button(_redeem_cap_btn, Color(0.16, 0.72, 0.56))
+	_redeem_cap_btn.pressed.connect(func():
+		if _redeemable_cap_id >= 0:
+			redeem_capacitor_requested.emit(_redeemable_cap_id)
+	)
+	_select_mode_box.add_child(_redeem_cap_btn)
+	_select_mode_box.move_child(_redeem_cap_btn, 0)
+
+
+func _build_hotseat_handoff_overlay() -> void:
+	if _handoff_overlay != null:
+		return
+	_handoff_overlay = PanelContainer.new()
+	_handoff_overlay.name = "HotseatHandoffOverlay"
+	_handoff_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_handoff_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_handoff_overlay.visible = false
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.025, 0.035, 0.065, 1.0)
+	_handoff_overlay.add_theme_stylebox_override("panel", bg_sb)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_handoff_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(540, 230)
+	_handoff_panel_sb = UIThemeFX.make_chamfer_panel(Color(0.06, 0.09, 0.16, 0.98), Color(0.36, 0.80, 1.0, 0.96), 12, 28.0, 24.0)
+	card.add_theme_stylebox_override("panel", _handoff_panel_sb)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 16)
+	card.add_child(vb)
+
+	_handoff_title_lbl = Label.new()
+	_handoff_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_handoff_title_lbl.text = "HAND CONTROLS TO NEXT COMMANDER"
+	_handoff_title_lbl.add_theme_font_size_override("font_size", 26)
+	if _font_display != null:
+		_handoff_title_lbl.add_theme_font_override("font", _font_display)
+	vb.add_child(_handoff_title_lbl)
+
+	_handoff_sub_lbl = Label.new()
+	_handoff_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_handoff_sub_lbl.text = "FOG OF WAR PRIVACY SHIELD ACTIVE  //  CONFIRM WHEN READY"
+	_handoff_sub_lbl.add_theme_font_size_override("font_size", 14)
+	if _font_semi != null:
+		_handoff_sub_lbl.add_theme_font_override("font", _font_semi)
+	_handoff_sub_lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96))
+	vb.add_child(_handoff_sub_lbl)
+
+	_handoff_btn = Button.new()
+	_handoff_btn.custom_minimum_size = Vector2(320, 52)
+	_handoff_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_handoff_btn.focus_mode = Control.FOCUS_NONE
+	_handoff_btn.text = "CONTINUE  [SPACE / CLICK]"
+	_handoff_btn.add_theme_font_size_override("font_size", 18)
+	if _font_display != null:
+		_handoff_btn.add_theme_font_override("font", _font_display)
+	UIThemeFX.apply_candy_pill_button(_handoff_btn, Color(0.18, 0.62, 0.88))
+	_handoff_btn.pressed.connect(func():
+		hide_hotseat_handoff()
+		hotseat_handoff_confirmed.emit()
+	)
+	vb.add_child(_handoff_btn)
+
+	add_child(_handoff_overlay)
+
+
+func _make_launch_sb_pair(bg: Color, border: Color) -> Dictionary:
+	var n_sb := StyleBoxFlat.new()
+	n_sb.set_border_width_all(2)
+	n_sb.set_corner_radius_all(10)
+	n_sb.bg_color = bg
+	n_sb.border_color = border
+	var h_sb := n_sb.duplicate() as StyleBoxFlat
+	h_sb.bg_color = bg.lightened(0.08)
+	return {"normal": n_sb, "hover": h_sb}
+
+
+func _init_launch_button_styles() -> void:
+	_launch_sb_cache = {
+		"blocked": _make_launch_sb_pair(Color(0.34, 0.08, 0.10, 0.96), Color(0.96, 0.28, 0.26, 0.98)),
+		"waiting": _make_launch_sb_pair(Color(0.10, 0.14, 0.22, 0.92), Color(0.36, 0.52, 0.74, 0.85)),
+		"charging": _make_launch_sb_pair(Color(0.34, 0.14, 0.05, 0.98), Color(1.0, 0.82, 0.22, 1.0)),
+		"ready": _make_launch_sb_pair(_local_primary.lerp(Color(0.06, 0.08, 0.14), 0.18), _local_accent.lightened(0.16)),
+	}
+	_launch_sb_state = ""
+
+
+func _input(event: InputEvent) -> void:
+	if not _pause_rebinding_health_key:
+		return
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo:
+			if ke.keycode != KEY_ESCAPE:
+				GameSession.set_hotkey("toggle_health_bars", ke.keycode)
+			_pause_rebinding_health_key = false
+			_refresh_pause_option_labels()
+			get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _handoff_overlay != null and _handoff_overlay.visible:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var kc: int = (event as InputEventKey).keycode
+			if kc == KEY_SPACE or kc == KEY_ENTER or kc == KEY_KP_ENTER:
+				hide_hotseat_handoff()
+				hotseat_handoff_confirmed.emit()
+				get_viewport().set_input_as_handled()
+
+
+func show_hotseat_handoff(player_name: String, player_color: Color) -> void:
+	if _handoff_overlay == null:
+		_build_hotseat_handoff_overlay()
+	if _handoff_title_lbl != null:
+		_handoff_title_lbl.text = "HAND CONTROLS TO %s" % player_name.to_upper()
+		_handoff_title_lbl.add_theme_color_override("font_color", player_color.lightened(0.15))
+	if _handoff_panel_sb != null:
+		_handoff_panel_sb.border_color = player_color
+	if _handoff_btn != null:
+		UIThemeFX.apply_candy_pill_button(_handoff_btn, player_color)
+	if _handoff_overlay != null:
+		_handoff_overlay.visible = true
+
+
+func hide_hotseat_handoff() -> void:
+	if _handoff_overlay != null:
+		_handoff_overlay.visible = false
 
 
 func _exit_tree() -> void:
@@ -503,7 +707,7 @@ func get_sector_radar() -> SectorRadar:
 func set_graphics_quality_display(ultra_sdfgi: bool) -> void:
 	_ultra_sdfgi = ultra_sdfgi
 	if _gfx_btn != null:
-		_gfx_btn.text = "ULTRA RTX" if _ultra_sdfgi else "HIGH 4K"
+		_gfx_btn.text = "ULTRA" if _ultra_sdfgi else "HIGH"
 
 
 func _sync_banner_toast_stack() -> void:
@@ -528,6 +732,8 @@ func show_toast(message: String, duration: float = 2.4) -> void:
 
 
 func is_pointer_over_ui(screen_pos: Vector2) -> bool:
+	if _handoff_overlay != null and _handoff_overlay.visible:
+		return true
 	if _pause_overlay.visible or _summary_overlay.visible:
 		return true
 	if _top_bar_panel.get_global_rect().has_point(screen_pos):
@@ -535,6 +741,11 @@ func is_pointer_over_ui(screen_pos: Vector2) -> bool:
 	if _console_panel.get_global_rect().has_point(screen_pos):
 		return true
 	return false
+
+
+func set_radar_shared_textures(hf_tex: ImageTexture, liq_tex: ImageTexture) -> void:
+	if _sector_radar != null and _sector_radar.has_method("set_shared_textures"):
+		_sector_radar.set_shared_textures(hf_tex, liq_tex)
 
 
 func update_radar(
@@ -551,13 +762,14 @@ func update_radar(
 	cam_yaw_rad: float,
 	cam_distance: float,
 	fog_enabled: bool = true,
-	terrain_dirty: bool = false
+	terrain_dirty: bool = false,
+	state_version: int = -1
 ) -> void:
 	if _sector_radar != null:
 		_sector_radar.update_radar_data(
 			terrain_hf_img, liquid_img, entities, flare_zones, vents,
 			players, viewer_id, world_size, biome_id, cam_focus_xz,
-			cam_yaw_rad, cam_distance, fog_enabled, terrain_dirty
+			cam_yaw_rad, cam_distance, fog_enabled, terrain_dirty, state_version
 		)
 
 
@@ -566,9 +778,11 @@ func update_hud_state(state: Dictionary) -> void:
 	if not is_node_ready():
 		return
 
-	# 0. Floating 3D Armor/HP Bars
-	_armor_bars = state.get("armor_bars", [])
-	_armor_bars_canvas.queue_redraw()
+	# 0. Floating 3D Armor/HP Bars (only redraw when camera/entities/selection changed)
+	var bars_dirty: bool = bool(state.get("armor_bars_dirty", true))
+	if bars_dirty:
+		_armor_bars = state.get("armor_bars", [])
+		_armor_bars_canvas.queue_redraw()
 
 	var players: Array = state.get("players", [])
 	var cur_turn: int = int(state.get("current_turn_player", 0))
@@ -576,57 +790,94 @@ func update_hud_state(state: Dictionary) -> void:
 	var is_local_turn: bool = bool(state.get("is_local_turn", false))
 	var round_num: int = int(state.get("round_number", 1))
 	var phase: int = int(state.get("phase", 0))
+	var state_ver: int = int(state.get("state_version", -1))
 
 	# Dynamic team-color borders & full HUD theming matching chosen player livery
+	var cur_ccid: int = 0
 	var cur_accent := Color(0.36, 0.80, 1.0)
 	var cur_name: String = "COMMANDER"
 	if cur_turn >= 0 and cur_turn < players.size() and players[cur_turn] is Dictionary:
 		var cp: Dictionary = players[cur_turn]
 		cur_name = String(cp.get("name", "COMMANDER"))
-		var ccid: int = posmod(int(cp.get("color_id", cp.get("colorId", 0))), LIVERY_COLORS.size())
-		cur_accent = LIVERY_COLORS[ccid]["emissive"]
+		cur_ccid = posmod(int(cp.get("color_id", 0)), LIVERY_COLORS.size())
+		cur_accent = LIVERY_COLORS[cur_ccid]["emissive"]
 	var lcid: int = 0
 	var local_fac_id: int = 0
 	var local_energy: int = 0
 	if local_id >= 0 and local_id < players.size() and players[local_id] is Dictionary:
 		var lp: Dictionary = players[local_id]
-		lcid = posmod(int(lp.get("color_id", lp.get("colorId", 0))), LIVERY_COLORS.size())
-		local_fac_id = int(lp.get("faction_id", lp.get("factionId", 0)))
+		lcid = posmod(int(lp.get("color_id", 0)), LIVERY_COLORS.size())
+		local_fac_id = int(lp.get("faction_id", 0))
 		local_energy = int(lp.get("energy", 0))
+	_local_faction_id = local_fac_id
 	_apply_local_player_theme(lcid)
 	var local_prim: Color = _local_primary
 	var local_accent: Color = _local_accent
 
-	if _top_bar_sb != null:
-		_top_bar_sb.border_color = cur_accent
-
 	# 1. Top Bar
-	_gen_label.text = "GEN %d" % round_num
+	if cur_ccid != _hud_last_cur_ccid:
+		_hud_last_cur_ccid = cur_ccid
+		if _top_bar_sb != null:
+			_top_bar_sb.border_color = cur_accent
+		_turn_banner_label.add_theme_color_override("font_color", cur_accent)
+
+	if round_num != _hud_last_round:
+		_hud_last_round = round_num
+		_gen_label.text = "GEN %d" % round_num
+
 	var treaty_active: bool = bool(state.get("treaty_active", false))
 	var treaty_rem: int = int(state.get("treaty_remaining", 0))
-	_treaty_badge.visible = treaty_active and treaty_rem > 0
-	if _treaty_badge.visible:
+	var treaty_vis: bool = treaty_active and treaty_rem > 0
+	var treaty_vis_i: int = 1 if treaty_vis else 0
+	if treaty_vis_i != _hud_last_treaty_vis:
+		_hud_last_treaty_vis = treaty_vis_i
+		_treaty_badge.visible = treaty_vis
+	if treaty_vis and treaty_rem != _hud_last_treaty_rem:
+		_hud_last_treaty_rem = treaty_rem
 		_treaty_label.text = "TREATY: %d GEN" % treaty_rem
 
-	_refresh_turn_order_pills(state.get("generation_turn_order", []), players, cur_turn)
+	if state_ver < 0 or state_ver != _hud_last_pills_ver or cur_turn != _hud_last_cur_turn:
+		_hud_last_pills_ver = state_ver
+		_hud_last_cur_turn = cur_turn
+		_refresh_turn_order_pills(state.get("generation_turn_order", []), players, cur_turn)
 
-	_turn_banner_label.text = "%s'S TURN" % cur_name
-	_turn_banner_label.add_theme_color_override("font_color", cur_accent)
+	if cur_name != _hud_last_cur_name:
+		_hud_last_cur_name = cur_name
+		_turn_banner_label.text = "%s'S TURN" % cur_name
 
 	var turn_time_sec: int = int(state.get("turn_time_sec", 0))
 	var turn_clock: float = float(state.get("turn_clock", 0.0))
-	_clock_label.visible = (turn_time_sec > 0)
-	if _clock_label.visible:
-		_clock_label.text = "%02ds" % maxi(0, int(ceil(turn_clock)))
-		_clock_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30) if turn_clock < 10.0 else Color(0.92, 0.96, 1.0))
+	var clock_vis: bool = (turn_time_sec > 0)
+	var clock_vis_i: int = 1 if clock_vis else 0
+	if clock_vis_i != _hud_last_clock_vis:
+		_hud_last_clock_vis = clock_vis_i
+		_clock_label.visible = clock_vis
+	if clock_vis:
+		var clk_sec: int = maxi(0, int(ceil(turn_clock)))
+		if clk_sec != _hud_last_clock_sec:
+			_hud_last_clock_sec = clk_sec
+			_clock_label.text = "%02ds" % clk_sec
+		var clk_urg: int = 1 if turn_clock < 10.0 else 0
+		if clk_urg != _hud_last_clock_urgent:
+			_hud_last_clock_urgent = clk_urg
+			_clock_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30) if clk_urg == 1 else Color(0.92, 0.96, 1.0))
 
-	_refresh_weather_hud(state.get("weather", {}))
+	var weather_var: Variant = state.get("weather", null)
+	if weather_var is Dictionary and not (weather_var as Dictionary).is_empty():
+		_refresh_weather_hud(weather_var)
+	elif not _last_weather_sig.is_empty():
+		_refresh_weather_hud({})
 
 	# 2. Right Console Header — Clean Compact Wind Compass
 	var wind: Vector2 = state.get("solar_wind", Vector2.ZERO)
-	_wind_label.text = "WIND %.1f" % wind.length()
-	_wind_compass.queue_redraw()
-	_end_turn_btn.disabled = not is_local_turn
+	if wind.distance_squared_to(_hud_last_wind) > 1e-6:
+		_hud_last_wind = wind
+		_wind_label.text = "WIND %.1f" % wind.length()
+		_wind_compass.queue_redraw()
+	var local_turn_i: int = 1 if is_local_turn else 0
+	if local_turn_i != _hud_last_local_turn:
+		_hud_last_local_turn = local_turn_i
+		_end_turn_btn.disabled = not is_local_turn
 
 	# 3. Compact Inline Hub Switcher + Slim 72px Live 3D Preview & Telemetry Strip
 	var sel_l: Dictionary = state.get("selected_launcher", {})
@@ -635,75 +886,134 @@ func update_hud_state(state: Dictionary) -> void:
 	var launch_mode: bool = bool(state.get("launch_mode", false))
 	var sel_unit: int = int(state.get("selected_unit_type", 1))
 	var l_type: int = int(sel_l.get("type", 0))
-	var short_name: String = String(sel_l.get("short_name", sel_l.get("shortName", "CORE HUB")))
+	var short_name: String = String(sel_l.get("short_name", "CORE HUB"))
 	var full_name: String = String(sel_l.get("name", "Command Hub"))
 	var hp: int = int(sel_l.get("hp", 5))
-	var max_hp: int = int(sel_l.get("max_hp", sel_l.get("maxHp", 5)))
-	var can_build: bool = bool(sel_l.get("can_build_structures", sel_l.get("canBuildStructures", true)))
-	var l_range: float = float(sel_l.get("launch_range", sel_l.get("launchRange", 26.0)))
+	var max_hp: int = int(sel_l.get("max_hp", 5))
+	var can_build: bool = bool(sel_l.get("can_build_structures", true))
+	var l_range: float = float(sel_l.get("launch_range", 26.0))
 
-	_hub_title_label.text = "%s (%d/%d)" % [short_name, l_rank, l_total]
-	_hub_hp_label.text = "HP %d/%d" % [hp, max_hp]
-	var hp_frac: float = float(hp) / float(maxi(1, max_hp))
-	var hp_col: Color = local_accent.lightened(0.24) if hp_frac > 0.50 else (Color(1.0, 0.76, 0.24) if hp_frac > 0.25 else Color(1.0, 0.32, 0.28))
-	_hub_hp_label.add_theme_color_override("font_color", hp_col)
-	_hub_prev_btn.disabled = launch_mode or l_total <= 1
-	_hub_next_btn.disabled = launch_mode or l_total <= 1
-	if _hub_bar_sb != null:
-		_hub_bar_sb.border_color = Color(1.0, 0.82, 0.28, 0.94) if launch_mode else local_accent.lerp(Color(0.55, 0.66, 0.82), 0.18)
+	var hub_title_key: String = "%s|%d|%d" % [short_name, l_rank, l_total]
+	if hub_title_key != _hud_last_hub_title_key:
+		_hud_last_hub_title_key = hub_title_key
+		_hub_title_label.text = "%s (%d/%d)" % [short_name, l_rank, l_total]
+
+	var hub_hp_key: String = "%d|%d|%d" % [hp, max_hp, _local_color_id]
+	if hub_hp_key != _hud_last_hub_hp_key:
+		_hud_last_hub_hp_key = hub_hp_key
+		_hub_hp_label.text = "HP %d/%d" % [hp, max_hp]
+		var hp_frac: float = float(hp) / float(maxi(1, max_hp))
+		var hp_col: Color = local_accent.lightened(0.24) if hp_frac > 0.50 else (Color(1.0, 0.76, 0.24) if hp_frac > 0.25 else Color(1.0, 0.32, 0.28))
+		_hub_hp_label.add_theme_color_override("font_color", hp_col)
+
+	var hub_nav_dis: int = 1 if (launch_mode or l_total <= 1) else 0
+	if hub_nav_dis != _hud_last_hub_nav_dis:
+		_hud_last_hub_nav_dis = hub_nav_dis
+		_hub_prev_btn.disabled = (hub_nav_dis == 1)
+		_hub_next_btn.disabled = (hub_nav_dis == 1)
+
+	var hub_border_key: int = (100 if launch_mode else 0) + _local_color_id
+	if hub_border_key != _hud_last_hub_border_key:
+		_hud_last_hub_border_key = hub_border_key
+		if _hub_bar_sb != null:
+			_hub_bar_sb.border_color = Color(1.0, 0.82, 0.28, 0.94) if launch_mode else local_accent.lerp(Color(0.55, 0.66, 0.82), 0.18)
 
 	var show_idx: int = sel_unit if launch_mode else (_hover_unit_type if _hover_unit_type >= 1 else l_type)
-	if _hud_preview_3d != null:
-		_hud_preview_3d.set_preview_unit(show_idx, local_fac_id, local_prim)
+	var prev_key: String = "%d|%d|%d" % [show_idx, local_fac_id, _local_color_id]
+	if prev_key != _hud_last_preview_key:
+		_hud_last_preview_key = prev_key
+		if _hud_preview_3d != null:
+			_hud_preview_3d.set_preview_unit(show_idx, local_fac_id, local_prim)
 
-	var show_def: Dictionary = _unit_defs_by_type.get(show_idx, {})
-	if launch_mode:
-		_tele_hdr_label.text = "ARMED: %s" % String(show_def.get("short_name", "BOMB"))
-		_tele_hdr_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28))
-	elif _hover_unit_type >= 1 and not show_def.is_empty():
-		_tele_hdr_label.text = String(show_def.get("name", full_name))
-		_tele_hdr_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
-	else:
-		_tele_hdr_label.text = full_name
-		_tele_hdr_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+	var tele_key: String = "%d|%d|%d|%s|%d|%d|%d" % [1 if launch_mode else 0, show_idx, _hover_unit_type, full_name, int(round(l_range)), 1 if can_build else 0, _local_color_id]
+	if tele_key != _hud_last_tele_key:
+		_hud_last_tele_key = tele_key
+		var show_def: Dictionary = _unit_defs_by_type.get(show_idx, {})
+		if launch_mode:
+			_tele_hdr_label.text = "ARMED: %s" % String(show_def.get("short_name", "BOMB"))
+			_tele_hdr_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28))
+		elif _hover_unit_type >= 1 and not show_def.is_empty():
+			_tele_hdr_label.text = String(show_def.get("name", full_name))
+			_tele_hdr_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+		else:
+			_tele_hdr_label.text = full_name
+			_tele_hdr_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
 
-	if (launch_mode or _hover_unit_type >= 1) and not show_def.is_empty():
-		var tstat: String = "%dE" % int(show_def.get("cost", 1))
-		if int(show_def.get("damage", 0)) > 0:
-			tstat += "  |  DMG %d" % int(show_def.get("damage", 0))
-		if not bool(show_def.get("is_weapon", false)) and int(show_def.get("max_hp", 1)) > 1:
-			tstat += "  |  HP %d" % int(show_def.get("max_hp", 1))
-		_tele_stat_label.text = tstat
-		_tele_stat_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34) if bool(show_def.get("is_weapon", false)) else local_accent.lightened(0.28))
-		_hub_role_label.text = " "
-	else:
-		_tele_stat_label.text = "RANGE %du" % int(round(l_range))
-		_tele_stat_label.add_theme_color_override("font_color", local_accent.lightened(0.28))
-		_hub_role_label.text = "BUILD & WEAPONS HUB" if can_build else "WEAPONS ONLY LAUNCHER"
-		_hub_role_label.add_theme_color_override("font_color", local_accent.lightened(0.20) if can_build else Color(1.0, 0.72, 0.30))
+		if (launch_mode or _hover_unit_type >= 1) and not show_def.is_empty():
+			var tstat: String = "%dE" % int(show_def.get("cost", 1))
+			if int(show_def.get("damage", 0)) > 0:
+				tstat += "  |  DMG %d" % int(show_def.get("damage", 0))
+			if not bool(show_def.get("is_weapon", false)) and int(show_def.get("max_hp", 1)) > 1:
+				tstat += "  |  HP %d" % int(show_def.get("max_hp", 1))
+			_tele_stat_label.text = tstat
+			_tele_stat_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34) if bool(show_def.get("is_weapon", false)) else local_accent.lightened(0.28))
+			_hub_role_label.text = " "
+		else:
+			_tele_stat_label.text = "RANGE %du" % int(round(l_range))
+			_tele_stat_label.add_theme_color_override("font_color", local_accent.lightened(0.28))
+			_hub_role_label.text = "BUILD & WEAPONS HUB" if can_build else "WEAPONS ONLY LAUNCHER"
+			_hub_role_label.add_theme_color_override("font_color", local_accent.lightened(0.20) if can_build else Color(1.0, 0.72, 0.30))
 
 	# 4. Unlimited Energy Pool Meter (local player ONLY, dynamically themed to chosen color)
 	var local_income: int = int(state.get("local_income", 7))
-	var over35: bool = (local_energy > 35)
-	_energy_label.text = "ENERGY POOL: %d E" % local_energy
-	_energy_label.add_theme_color_override("font_color", local_accent.lightened(0.36) if over35 else Color(1.0, 0.86, 0.34))
-	_income_label.text = "+%dE/GEN" % local_income
-	_income_label.add_theme_color_override("font_color", local_accent.lightened(0.24))
-	_energy_bar_fill.anchor_right = clampf(float(local_energy) / 35.0, 0.0, 1.0)
-	_energy_bar_fill.color = local_accent.lightened(0.26) if over35 else local_accent
+	if local_energy != _hud_last_energy or _local_color_id != _hud_last_energy_cid:
+		_hud_last_energy = local_energy
+		_hud_last_energy_cid = _local_color_id
+		var over35: bool = (local_energy > 35)
+		_energy_label.text = "ENERGY POOL: %d E" % local_energy
+		_energy_label.add_theme_color_override("font_color", local_accent.lightened(0.36) if over35 else Color(1.0, 0.86, 0.34))
+		_energy_bar_fill.anchor_right = clampf(float(local_energy) / 35.0, 0.0, 1.0)
+		_energy_bar_fill.color = local_accent.lightened(0.26) if over35 else local_accent
+		_income_label.add_theme_color_override("font_color", local_accent.lightened(0.24))
+	if local_income != _hud_last_income:
+		_hud_last_income = local_income
+		_income_label.text = "+%dE/GEN" % local_income
 
-	# 5. Select Mode vs Launch Mode
-	_select_mode_box.visible = not launch_mode
-	_launch_mode_box.visible = launch_mode
+	# 5. Select Mode vs Launch Mode + Capacitor Redeem & Online Rematch Gating
+	var lm_i: int = 1 if launch_mode else 0
+	if lm_i != _hud_last_launch_mode:
+		_hud_last_launch_mode = lm_i
+		_select_mode_box.visible = not launch_mode
+		_launch_mode_box.visible = launch_mode
+
+	var cap_id: int = int(state.get("redeemable_capacitor_id", -1))
+	var cap_e: int = int(state.get("redeemable_capacitor_energy", 0))
+	var show_cap: bool = is_local_turn and not launch_mode and phase == 0 and _is_5e_enabled() and cap_id >= 0 and cap_e > 0
+	_redeemable_cap_id = cap_id if show_cap else -1
+	if _redeem_cap_btn != null:
+		var cap_vis_i: int = 1 if show_cap else 0
+		if cap_vis_i != _hud_last_cap_vis:
+			_hud_last_cap_vis = cap_vis_i
+			_redeem_cap_btn.visible = show_cap
+		if show_cap and cap_e != _hud_last_cap_e:
+			_hud_last_cap_e = cap_e
+			_redeem_cap_btn.text = "REDEEM CAPACITOR (+%dE) [R]" % cap_e
+
+	var is_online: bool = bool(state.get("is_online", false))
+	var is_host: bool = bool(state.get("is_host", true))
+	var rematch_locked: int = 1 if (is_online and not is_host) else 0
+	if _pause_rematch_btn != null and rematch_locked != _hud_last_rematch_locked:
+		_hud_last_rematch_locked = rematch_locked
+		_pause_rematch_btn.disabled = (rematch_locked == 1)
+		_pause_rematch_btn.text = "HOST CONTROLS REMATCH" if rematch_locked == 1 else "REMATCH"
 
 	if not launch_mode:
 		var only_weapons: bool = not can_build
-		var sig: String = "%d|%d|%s|%d|%d|%s|%s|%s" % [
-			_hud_layout_mode, _active_tier_cost, str(only_weapons), sel_unit,
-			local_energy, local_accent.to_html(), str(GameSession.geothermal_vents), str(_is_5e_enabled())
-		]
-		if sig != _deck_signature:
-			_deck_signature = sig
+		var geo_i: int = 1 if GameSession.geothermal_vents else 0
+		var e5_i: int = 1 if _is_5e_enabled() else 0
+		var ow_i: int = 1 if only_weapons else 0
+		if _deck_signature.is_empty() or _hud_last_deck_key.size() != 9 \
+			or _hud_last_deck_key[0] != _hud_layout_mode \
+			or _hud_last_deck_key[1] != _active_tier_cost \
+			or _hud_last_deck_key[2] != ow_i \
+			or _hud_last_deck_key[3] != sel_unit \
+			or _hud_last_deck_key[4] != local_energy \
+			or _hud_last_deck_key[5] != _local_color_id \
+			or _hud_last_deck_key[6] != geo_i \
+			or _hud_last_deck_key[7] != e5_i \
+			or _hud_last_deck_key[8] != _local_faction_id:
+			_hud_last_deck_key = [_hud_layout_mode, _active_tier_cost, ow_i, sel_unit, local_energy, _local_color_id, geo_i, e5_i, _local_faction_id]
+			_deck_signature = "valid"
 			_rebuild_payload_grid(only_weapons, sel_unit, local_energy, local_accent)
 	else:
 		_refresh_launch_mode(state, sel_unit, is_local_turn)
@@ -743,6 +1053,16 @@ func _apply_local_player_theme(color_id: int) -> void:
 	UIThemeFX.apply_candy_pill_button(_hold_launch_btn, btn_col)
 	UIThemeFX.apply_candy_pill_button(_resume_btn, btn_col)
 	UIThemeFX.apply_candy_pill_button(_summary_rematch_btn, btn_col)
+
+	if _launch_sb_cache.has("ready"):
+		var ready_pair: Dictionary = _launch_sb_cache["ready"]
+		var r_bg: Color = _local_primary.lerp(Color(0.06, 0.08, 0.14), 0.18)
+		var r_brd: Color = _local_accent.lightened(0.16)
+		(ready_pair["normal"] as StyleBoxFlat).bg_color = r_bg
+		(ready_pair["normal"] as StyleBoxFlat).border_color = r_brd
+		(ready_pair["hover"] as StyleBoxFlat).bg_color = r_bg.lightened(0.08)
+		(ready_pair["hover"] as StyleBoxFlat).border_color = r_brd
+		_launch_sb_state = ""
 
 	_deck_signature = ""
 	for rdiv in [_rail_div_1, _rail_div_2, _rail_div_3, _rail_div_4]:
@@ -897,6 +1217,26 @@ func _refresh_pause_option_labels() -> void:
 		_pause_hud_layout_btn.text = "HUD LAYOUT: %s" % GameSession.get_hud_layout_name()
 	if _pause_voice_mode_btn != null:
 		_pause_voice_mode_btn.text = "ANNOUNCER AUDIO: %s" % GameSession.get_voice_mode_name()
+	if _pause_health_bars_btn != null:
+		_pause_health_bars_btn.text = "HEALTH BARS: %s [%s]" % [GameSession.get_show_health_bars_label(), GameSession.get_hotkey_label("toggle_health_bars")]
+		UIThemeFX.apply_candy_pill_button(_pause_health_bars_btn, Color(0.18, 0.72, 0.56) if GameSession.show_health_bars else Color(0.36, 0.42, 0.56))
+	if _pause_rebind_health_btn != null:
+		if _pause_rebinding_health_key:
+			_pause_rebind_health_btn.text = "PRESS ANY KEY... (ESC CANCEL)"
+			UIThemeFX.apply_candy_pill_button(_pause_rebind_health_btn, Color(0.92, 0.62, 0.14))
+		else:
+			_pause_rebind_health_btn.text = "HEALTH BARS HOTKEY: [%s]" % GameSession.get_hotkey_label("toggle_health_bars")
+			UIThemeFX.apply_candy_pill_button(_pause_rebind_health_btn, Color(0.30, 0.48, 0.76))
+
+
+func _on_pause_health_bars_pressed() -> void:
+	GameSession.toggle_show_health_bars()
+	_refresh_pause_option_labels()
+
+
+func _on_pause_rebind_health_pressed() -> void:
+	_pause_rebinding_health_key = true
+	_refresh_pause_option_labels()
 
 
 func _on_pause_hud_layout_pressed() -> void:
@@ -909,6 +1249,8 @@ func _on_pause_voice_mode_pressed() -> void:
 
 func _on_global_settings_changed() -> void:
 	_refresh_pause_option_labels()
+	if _armor_bars_canvas != null:
+		_armor_bars_canvas.queue_redraw()
 	_unit_icon_cache.erase("15_geo")
 	_unit_icon_cache.erase("15_pool")
 	_tier_tabs_signature = ""
@@ -1370,6 +1712,22 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 
 
 func _refresh_launch_mode(state: Dictionary, sel_unit: int, is_local_turn: bool) -> void:
+	var angle_rad: float = float(state.get("aim_angle_rad", 0.0))
+	var deg: int = (int(round(rad_to_deg(atan2(cos(angle_rad), -sin(angle_rad))))) % 360 + 360) % 360
+	var pwr: float = clampf(float(state.get("power01", 0.0)), 0.0, 1.0)
+	var charging: bool = bool(state.get("charging", false))
+	var pwr_pct: int = int(round(pwr * 100.0))
+	var blocked: bool = bool(state.get("aim_blocked", false))
+	var crossing: bool = bool(state.get("has_crossing_warn", false))
+
+	var lp_key: String = "%d|%d|%d|%d|%d|%d|%d|%d" % [
+		sel_unit, deg, pwr_pct, 1 if charging else 0, 1 if blocked else 0,
+		1 if crossing else 0, 1 if is_local_turn else 0, _local_color_id
+	]
+	if lp_key == _hud_last_launch_panel_key:
+		return
+	_hud_last_launch_panel_key = lp_key
+
 	if _unit_defs_by_type.has(sel_unit):
 		var u: Dictionary = _unit_defs_by_type[sel_unit]
 		var is_wpn: bool = bool(u.get("is_weapon", false))
@@ -1382,57 +1740,49 @@ func _refresh_launch_mode(state: Dictionary, sel_unit: int, is_local_turn: bool)
 		_armed_title_label.text = t_str
 		_armed_title_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.34) if is_wpn else _local_accent.lightened(0.32))
 
-	var angle_rad: float = float(state.get("aim_angle_rad", 0.0))
-	var deg: int = (int(round(rad_to_deg(atan2(cos(angle_rad), -sin(angle_rad))))) % 360 + 360) % 360
 	_aim_heading_label.text = "AIM HEADING: %d DEG" % deg
 
-	var pwr: float = clampf(float(state.get("power01", 0.0)), 0.0, 1.0)
-	var charging: bool = bool(state.get("charging", false))
-	var pwr_pct: int = int(round(pwr * 100.0))
 	_power_pct_label.text = "%d%%" % pwr_pct
 	_power_pct_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28) if charging else _local_accent.lightened(0.30))
 	_power_bar_fill.anchor_right = pwr
 	_power_bar_fill.color = _local_accent.lerp(Color(1.0, 0.42, 0.14), pwr)
 
-	var blocked: bool = bool(state.get("aim_blocked", false))
-	var crossing: bool = bool(state.get("has_crossing_warn", false))
 	_crossing_warn_label.visible = crossing and not blocked
 
-	var l_sb := StyleBoxFlat.new()
-	l_sb.set_border_width_all(2)
-	l_sb.set_corner_radius_all(10)
+	var state_key: String = "ready"
 	if blocked:
+		state_key = "blocked"
 		_hold_launch_btn.disabled = true
 		_launch_charge_fill.visible = false
-		l_sb.bg_color = Color(0.34, 0.08, 0.10, 0.96)
-		l_sb.border_color = Color(0.96, 0.28, 0.26, 0.98)
 		_hold_launch_btn.text = "PATH BLOCKED\nADJUST AIM AWAY FROM CONDUIT"
 	elif not is_local_turn:
+		state_key = "waiting"
 		_hold_launch_btn.disabled = true
 		_launch_charge_fill.visible = false
-		l_sb.bg_color = Color(0.10, 0.14, 0.22, 0.92)
-		l_sb.border_color = Color(0.36, 0.52, 0.74, 0.85)
 		_hold_launch_btn.text = "WAITING FOR TURN\nAIM LOCKED - READY WHEN TURN BEGINS"
 	elif charging:
+		state_key = "charging"
 		_hold_launch_btn.disabled = false
 		_launch_charge_fill.visible = true
 		_launch_charge_fill.anchor_right = pwr
-		l_sb.bg_color = Color(0.34, 0.14, 0.05, 0.98)
-		l_sb.border_color = Color(1.0, 0.82, 0.22, 1.0)
 		_hold_launch_btn.text = "CHARGING: %d%%\nRELEASE TO FIRE AT TARGET" % pwr_pct
 	else:
+		state_key = "ready"
 		_hold_launch_btn.disabled = false
 		_launch_charge_fill.visible = false
-		l_sb.bg_color = _local_primary.lerp(Color(0.06, 0.08, 0.14), 0.18)
-		l_sb.border_color = _local_accent.lightened(0.16)
 		_hold_launch_btn.text = "HOLD TO LAUNCH\nHOLD BUTTON OR [SPACE], RELEASE TO FIRE"
 
-	_hold_launch_btn.add_theme_stylebox_override("normal", l_sb)
-	var l_hov := l_sb.duplicate()
-	l_hov.bg_color = l_sb.bg_color.lightened(0.08)
-	_hold_launch_btn.add_theme_stylebox_override("hover", l_hov)
-	_hold_launch_btn.add_theme_stylebox_override("pressed", l_hov)
-	_hold_launch_btn.add_theme_stylebox_override("disabled", l_sb)
+	if _launch_sb_cache.is_empty():
+		_init_launch_button_styles()
+	if state_key != _launch_sb_state and _launch_sb_cache.has(state_key):
+		_launch_sb_state = state_key
+		var pair: Dictionary = _launch_sb_cache[state_key]
+		var l_sb: StyleBoxFlat = pair["normal"]
+		var l_hov: StyleBoxFlat = pair["hover"]
+		_hold_launch_btn.add_theme_stylebox_override("normal", l_sb)
+		_hold_launch_btn.add_theme_stylebox_override("hover", l_hov)
+		_hold_launch_btn.add_theme_stylebox_override("pressed", l_hov)
+		_hold_launch_btn.add_theme_stylebox_override("disabled", l_sb)
 
 
 func _on_hold_launch_down() -> void:
@@ -1479,13 +1829,33 @@ func _on_return_to_menu() -> void:
 func _populate_summary_overlay(state: Dictionary) -> void:
 	var players: Array = state.get("players", [])
 	var winner_id: int = int(state.get("winner_id", -1))
+	var winner_team: int = int(state.get("winner_team", -1))
+	if winner_team < 0 and winner_id >= 0 and winner_id < players.size() and players[winner_id] is Dictionary:
+		winner_team = int((players[winner_id] as Dictionary).get("team", -1))
 	var round_num: int = int(state.get("round_number", 1))
 	var biome_id: int = clampi(int(state.get("biome_id", 0)), 0, GameConstants.PLANETS.size() - 1)
 	var ws: int = int(round(float(state.get("world_size", 144.0))))
+	var is_online: bool = bool(state.get("is_online", false))
+	var is_host: bool = bool(state.get("is_host", true))
+
+	if _summary_rematch_btn != null:
+		_summary_rematch_btn.disabled = is_online and not is_host
+		_summary_rematch_btn.text = "HOST CONTROLS REMATCH" if (is_online and not is_host) else "REMATCH"
+
+	var team_winners: Array[String] = []
+	for i in range(players.size()):
+		if players[i] is Dictionary:
+			var pd: Dictionary = players[i]
+			var p_team: int = int(pd.get("team", i))
+			if (winner_team >= 0 and p_team == winner_team) or (winner_team < 0 and i == winner_id):
+				team_winners.append(String(pd.get("name", "COMMANDER")))
 
 	var winner_name: String = "OPERATION CONCLUDED"
-	if winner_id >= 0 and winner_id < players.size() and players[winner_id] is Dictionary:
-		winner_name = "%s VICTORIOUS" % String(players[winner_id].get("name", "COMMANDER"))
+	if team_winners.size() > 1:
+		var shape_name: String = String(GameConstants.TEAM_SHAPES[posmod(winner_team, GameConstants.TEAM_SHAPES.size())]["name"])
+		winner_name = "TEAM %s VICTORIOUS (%s)" % [shape_name, " & ".join(team_winners)]
+	elif team_winners.size() == 1:
+		winner_name = "%s VICTORIOUS" % team_winners[0]
 	_summary_header.text = "SECTOR DEBRIEF // " + winner_name
 	_summary_meta.text = "SECTOR: %s  |  ROUNDS: %d  |  GRID SIZE: %du" % [String(GameConstants.PLANETS[biome_id]["name"]), round_num, ws]
 
@@ -1495,16 +1865,24 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 	_summary_cards_hbox.columns = 1
 
 	var entries: Array[Dictionary] = []
+	var top_score: int = 0
 	for i in range(players.size()):
 		if players[i] is Dictionary:
 			var p_copy: Dictionary = (players[i] as Dictionary).duplicate()
 			p_copy["_orig_idx"] = i
+			top_score = maxi(top_score, int(p_copy.get("total_score", 0)))
 			entries.append(p_copy)
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var a_win: bool = (int(a.get("_orig_idx", -1)) == winner_id)
-		var b_win: bool = (int(b.get("_orig_idx", -1)) == winner_id)
+		var a_idx: int = int(a.get("_orig_idx", -1))
+		var b_idx: int = int(b.get("_orig_idx", -1))
+		var a_win: bool = (winner_team >= 0 and int(a.get("team", a_idx)) == winner_team) or (winner_team < 0 and a_idx == winner_id)
+		var b_win: bool = (winner_team >= 0 and int(b.get("team", b_idx)) == winner_team) or (winner_team < 0 and b_idx == winner_id)
 		if a_win != b_win:
 			return a_win
+		var a_alive: bool = bool(a.get("alive", false))
+		var b_alive: bool = bool(b.get("alive", false))
+		if a_alive != b_alive:
+			return a_alive
 		return int(a.get("total_score", 0)) > int(b.get("total_score", 0))
 	)
 
@@ -1555,7 +1933,9 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 		var fid: int = int(p.get("faction_id", p.get("factionId", orig_i))) % FACTION_CODES.size()
 		var team_id: int = int(p.get("team", orig_i))
 		var emis: Color = LIVERY_COLORS[cid]["emissive"]
-		var is_victor: bool = (orig_i == winner_id)
+		var is_victor: bool = (winner_team >= 0 and team_id == winner_team) or (winner_team < 0 and orig_i == winner_id)
+		var is_alive: bool = bool(p.get("alive", false))
+		var is_mvp: bool = (top_score > 0 and int(p.get("total_score", 0)) == top_score)
 
 		var row_panel := PanelContainer.new()
 		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1597,7 +1977,11 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 
 		var name_str: String = String(p.get("name", "P%d" % (orig_i + 1)))
 		if is_victor:
-			name_str += "  [VICTOR]"
+			name_str += "  [VICTOR]" if is_alive else "  [VICTOR / FALLEN]"
+		elif not is_alive:
+			name_str += "  [ELIMINATED]"
+		if is_mvp:
+			name_str += "  [TOP SCORE]"
 		var vals := [
 			[name_str, col_specs[1][1], HORIZONTAL_ALIGNMENT_LEFT, emis, true, 18],
 			[FACTION_CODES[fid], col_specs[2][1], HORIZONTAL_ALIGNMENT_LEFT, Color(0.78, 0.86, 0.94), false, 15],
@@ -1626,6 +2010,8 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 
 
 func _draw_armor_bars() -> void:
+	if not GameSession.show_health_bars:
+		return
 	# 1:1 port of UI4K::drawArmorBar — floating HP pips + EMP / VIRUS tags above every visible unit
 	var font_use: Font = _font_bold if _font_bold != null else ThemeDB.fallback_font
 	for b in _armor_bars:
@@ -1681,13 +2067,36 @@ func _draw_power_ticks() -> void:
 
 
 func _get_unit_icon_texture(utype: int) -> Texture2D:
+	var fidx: int = posmod(_local_faction_id, FACTION_CODES.size())
+	var is_iron: bool = (fidx == 0)
 	if utype == 15 and GameSession.geothermal_vents:
-		if _unit_icon_cache.has("15_geo"):
-			return _unit_icon_cache["15_geo"] as Texture2D
-		var geo_tex: Texture2D = load(COLLECTOR_GEO_ICON_PATH) as Texture2D if ResourceLoader.exists(COLLECTOR_GEO_ICON_PATH) else null
+		var geo_key: String = "15_geo_iron" if is_iron else "15_geo"
+		if _unit_icon_cache.has(geo_key):
+			return _unit_icon_cache[geo_key] as Texture2D
+		var geo_path: String = "res://assets/icons/units/unit_collector_geo_ironworks.png" if is_iron else COLLECTOR_GEO_ICON_PATH
+		if not ResourceLoader.exists(geo_path):
+			geo_path = COLLECTOR_GEO_ICON_PATH
+		var geo_tex: Texture2D = load(geo_path) as Texture2D if ResourceLoader.exists(geo_path) else null
 		if geo_tex != null:
-			_unit_icon_cache["15_geo"] = geo_tex
+			_unit_icon_cache[geo_key] = geo_tex
 			return geo_tex
+	if is_iron:
+		var ikey: String = "%d_iron" % utype
+		if _unit_icon_cache.has(ikey):
+			return _unit_icon_cache[ikey] as Texture2D
+		var ipath := "res://assets/icons/units/unit_%d_ironworks.png" % utype
+		if ResourceLoader.exists(ipath):
+			var itex: Texture2D = load(ipath) as Texture2D
+			_unit_icon_cache[ikey] = itex
+			return itex
+	if utype == 18:
+		var hub_key: String = "18_f%d" % fidx
+		if _unit_icon_cache.has(hub_key):
+			return _unit_icon_cache[hub_key] as Texture2D
+		var hub_path: String = HUB_FACTION_ICON_PATHS[fidx]
+		var hub_tex: Texture2D = load(hub_path) as Texture2D if ResourceLoader.exists(hub_path) else null
+		_unit_icon_cache[hub_key] = hub_tex
+		return hub_tex
 	var cache_key: Variant = "15_pool" if utype == 15 else utype
 	if _unit_icon_cache.has(cache_key):
 		return _unit_icon_cache[cache_key] as Texture2D

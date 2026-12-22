@@ -188,15 +188,22 @@ struct Mat4 {
 
 // Toroidal world coordinate wrapping in [0, worldSize)
 inline float wrapCoord(float v, float worldSize) {
+    if (v >= 0.0f && v < worldSize) return v;
+    if (v >= worldSize && v < worldSize * 2.0f) return v - worldSize;
+    if (v < 0.0f && v >= -worldSize) return v + worldSize;
     float r = std::fmod(v, worldSize);
     return (r < 0.0f) ? (r + worldSize) : r;
 }
 
 // Shortest signed delta from a -> b on a wrapping torus axis
 inline float wrapDelta(float a, float b, float worldSize) {
-    float d = std::fmod(b - a, worldSize);
-    if (d > worldSize * 0.5f) d -= worldSize;
-    if (d < -worldSize * 0.5f) d += worldSize;
+    float d = b - a;
+    if (d >= worldSize || d <= -worldSize) {
+        d = std::fmod(d, worldSize);
+    }
+    float half = worldSize * 0.5f;
+    if (d > half) d -= worldSize;
+    if (d < -half) d += worldSize;
     return d;
 }
 
@@ -204,8 +211,14 @@ inline Vec2 wrapDelta2D(const Vec2& a, const Vec2& b, float worldSize) {
     return {wrapDelta(a.x, b.x, worldSize), wrapDelta(a.y, b.y, worldSize)};
 }
 
+inline float wrapDistSq2D(const Vec2& a, const Vec2& b, float worldSize) {
+    float dx = wrapDelta(a.x, b.x, worldSize);
+    float dy = wrapDelta(a.y, b.y, worldSize);
+    return dx * dx + dy * dy;
+}
+
 inline float wrapDist2D(const Vec2& a, const Vec2& b, float worldSize) {
-    return wrapDelta2D(a, b, worldSize).len();
+    return std::sqrt(wrapDistSq2D(a, b, worldSize));
 }
 
 // Fast deterministic PRNG

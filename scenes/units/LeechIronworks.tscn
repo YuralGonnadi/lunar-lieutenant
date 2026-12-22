@@ -1,0 +1,22 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_23ojq"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/leech_ironworks.tres" id="2_am367"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/leech_ironworks_spinner.tres" id="3_wotiw"]
+
+[node name="LeechIronworks" type="Node3D"]
+script = ExtResource("1_23ojq")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_am367")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_wotiw")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, 0)
+light_energy = 1.05
+light_volumetric_fog_energy = 0.5
+omni_range = 3.0
+omni_attenuation = 1.45

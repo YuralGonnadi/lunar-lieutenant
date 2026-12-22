@@ -10,9 +10,9 @@ unit_role = "projectile"
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_jqdmb")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.44, 0)
-light_energy = 1.4
-light_volumetric_fog_energy = 0.55
+light_energy = 1.35
+light_volumetric_fog_energy = 0.5
 omni_range = 3.6
-omni_attenuation = 1.5
+omni_attenuation = 1.45

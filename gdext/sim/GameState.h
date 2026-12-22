@@ -1,11 +1,14 @@
 #pragma once
 
 #include "GameData.h"
+#include "ShieldDomePanels.h"
 #include "Terrain.h"
 #include "../core/Math.h"
 #include <array>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ll {
@@ -21,6 +24,8 @@ struct PlayerConfig {
     int colorId = 0;
     int team = 0;
     BotSkill botSkill = BotSkill::Captain;
+    int rosterSlot = -1;
+    uint64_t steamId = 0;
 };
 
 struct MatchConfig {
@@ -34,6 +39,8 @@ struct MatchConfig {
     bool fogEnabled = true;
     bool enable5eUnits = false; // Playtest toggle for 5E units (e.g., Capacitor)
     bool geothermalVents = false; // Pregame toggle: generate raised volcanic fumarole vents instead of liquid pools
+    bool shieldPanelDestruction = false; // Per-panel destructible geodesic shield domes (3 HP, 3-turn regen)
+    bool destructibleShieldPylons = false; // Perimeter shield pylons can be knocked out (smoking until repaired)
     std::string customMapPath;
     std::array<PlayerConfig, 8> players;
 };
@@ -87,6 +94,21 @@ struct Entity {
     bool alive = true;
     bool stealth = false;
     int linkedVentIdx = -1;
+    static constexpr int MAX_SHIELD_PYLONS = 8;
+    float domeHitFlash = 0.0f;
+    int pylonCount = 0;
+    std::array<float, MAX_SHIELD_PYLONS> pylonAngles{};
+    std::array<uint8_t, MAX_SHIELD_PYLONS> pylonKnockedOut{};
+    std::array<uint8_t, MAX_SHIELD_PYLONS> pylonEmpTurns{};
+    std::array<uint8_t, SHIELD_PANEL_COUNT> panelHp{};
+    std::array<uint8_t, SHIELD_PANEL_COUNT> panelRegenTurns{};
+    void initShieldPanels() {
+        domeHitFlash = 0.0f;
+        pylonKnockedOut.fill(0);
+        pylonEmpTurns.fill(0);
+        panelHp.fill(static_cast<uint8_t>(SHIELD_PANEL_MAX_HP));
+        panelRegenTurns.fill(0);
+    }
 };
 
 struct Projectile {
@@ -203,6 +225,14 @@ struct TurnCmd {
     float power01 = 0.5f;
 };
 
+struct BallisticSimResult {
+    std::vector<Vec3> points;
+    Vec2 landedXZ{};
+    Vec3 landedPos{};
+    bool hitSurface = false;
+    bool hitWallEarly = false;
+};
+
 struct ReplayLog {
     MatchConfig config;
     std::vector<TurnCmd> commands;
@@ -253,12 +283,15 @@ public:
     int nextEntityId = 1;
     int nextProjId = 1;
     int nextCmdSeq = 1;
+    uint64_t stateVersion = 1;
+    bool autoTimeoutEnabled = true;
 
     void startMatch(const MatchConfig& cfg);
     void step(float dt);
 
     bool executeCommand(const TurnCmd& cmd);
     void forceEndTurn(int playerId);
+    bool setPlayerKind(int playerId, PlayerKind kind);
 
     int activeHumanCount() const;
     int firstHumanId() const;
@@ -272,6 +305,10 @@ public:
     AimBlockInfo checkAimBlock(int launcherId, UnitType t, float aimAngleRad) const;
 
     Vec3 computeLaunchVelocity(int launcherId, float aimAngleRad, float power01, UnitType payloadType = UnitType::Shell) const;
+    Vec3 computeLaunchVelocityForEntity(const Entity* e, float aimAngleRad, float power01, UnitType payloadType = UnitType::Shell) const;
+    BallisticSimResult simulateBallisticPath(int launcherId, float aimAngleRad, float power01,
+                                             UnitType payloadType = UnitType::Shell,
+                                             bool recordPoints = true, int maxSteps = 360) const;
     std::vector<Vec3> previewArc(int launcherId, float aimAngleRad, float power01, int steps = 40, UnitType payloadType = UnitType::Shell) const;
 
     float visibilityAt(int viewerPlayerId, Vec2 worldPos) const;
@@ -292,14 +329,53 @@ private:
     void handleSpikeImpact(const Projectile& p, Vec3 hitPos);
     void handleUtilityImpact(const Projectile& p, Vec2 center);
     void recomputeTetherConnectivity(int ownerId, int attackerId);
-    void triggerHubExplosion(const Entity& hub, int attackerId);
-    void triggerCoreCollapse(int coreEntityId, int attackerId);
+    void triggerHubExplosion(const Entity& hub, int attackerId, std::vector<int>* outKilledIds = nullptr);
+    void triggerCoreCollapse(int coreEntityId, int attackerId, std::vector<int>* outKilledIds = nullptr);
+    void processEntityDestructions(const std::vector<int>& initialDeadIds, int attackerId, std::unordered_set<int>& affectedOwners);
     void stepProjectiles(float dt);
     void stepCrawlers();
     void checkProximityMines();
     void spawnParticles(Vec3 pos, Vec3 color, int count, float speed);
     int checkShieldMitigation(int victimOwner, Vec2 hitPos, int rawDmg);
     void checkFlakInterception(Projectile& p, std::vector<Projectile>& newlySpawned);
+    uint64_t computeStaticFogSignature() const;
+    void ensureStaticTeamFogCache() const;
+    void syncEntityIdIndex() const;
+    const Entity* findAnyEntityById(int id) const;
+
+    struct TeamFogSlot {
+        int teamId = -999;
+        std::array<float, Terrain::GRID * Terrain::GRID> staticFog{};
+        bool hasDynBox = false;
+        bool dynFull = false;
+        int dynBaseX = 0;
+        int dynBaseZ = 0;
+        int dynSpanX = 0;
+        int dynSpanZ = 0;
+    };
+
+    mutable uint64_t cachedStaticFogSig_ = 0;
+    mutable uint64_t staticFogEpoch_ = 0;
+    mutable bool staticFogCacheValid_ = false;
+    mutable std::array<TeamFogSlot, 8> teamFogSlots_{};
+    mutable int teamFogSlotCount_ = 0;
+    mutable std::array<uint64_t, 8> playerFogEpoch_{};
+
+    // O(1) entity ID lookup & per-type append-only index caches (auto-synced with entities.size())
+    mutable std::vector<int> entityIdToIdx_;
+    mutable size_t entityIdToIdxCount_ = 0;
+    mutable std::vector<size_t> bridgeEntityIdxs_;
+
+    // Reusable scratch containers for zero-alloc recomputeTetherConnectivity
+    std::vector<int> tetherHeadChild_;
+    std::vector<int> tetherNextSib_;
+    std::vector<uint8_t> tetherFlooded_;
+    std::vector<uint8_t> tetherConnected_;
+    std::vector<int> tetherQueue_;
+    std::vector<Vec2> tetherBridges_;
+
+    uint64_t lastEntityTerrainVer_ = 0;
+    uint64_t lastTetherWaterVer_ = 0;
 };
 
 } // namespace ll

@@ -34,16 +34,34 @@ public:
     std::array<float, GRID * GRID> basePoolDepth{};
     bool waterDirty = true;
     float waterFlowTimer = 0.0f;
+    float maxSurfaceHeight = 12.0f;
+    uint64_t terrainVersion = 1;
     std::vector<HeliumVent> vents;
     std::vector<Vec2> spawnPoints;
+
+    static constexpr int TILE_SIZE = 8;
+    static constexpr int TILE_GRID = GRID / TILE_SIZE; // 16
+
+    // Reusable scratch & active-tile state for zero-alloc localized water flow
+    std::array<float, GRID * GRID> flowDelta_{};
+    std::array<float, GRID * GRID> flowSurf_{};
+    std::array<uint8_t, TILE_GRID * TILE_GRID> waterTileActive_{};
+    std::array<uint8_t, TILE_GRID * TILE_GRID> poolTileActive_{};
+    std::array<uint8_t, TILE_GRID * TILE_GRID> nextTileActive_{};
+    std::array<uint8_t, TILE_GRID * TILE_GRID> touchedTileMask_{};
+    bool waterAnyActive_ = false;
+    bool poolAnyActive_ = false;
+
+    void markAllFlowTilesActive();
+    void markFlowTilesRadius(float cx, float cz, float radius);
+    void recomputeMaxSurfaceHeight();
 
     void generate(uint32_t newSeed, int biome, float sizeWorld = 96.0f, const std::string& name = "", int mapArchetype = 0, bool geothermalVents = false);
     void resetDamage();
 
     float cellSize() const { return worldSize / static_cast<float>(GRID); }
     int wrapIdx(int i) const {
-        int r = i % GRID;
-        return r < 0 ? r + GRID : r;
+        return i & (GRID - 1);
     }
 
     float heightGrid(int ix, int iz) const { return heights[wrapIdx(iz) * GRID + wrapIdx(ix)]; }
@@ -61,7 +79,8 @@ public:
     bool isUnderwater(float x, float z) const { return waterDepthAt(x, z) > 0.16f; }
     bool isInEnergyPool(float x, float z) const { return poolDepthAt(x, z) > 0.12f; }
 
-    void stepWaterFlow(float dt, int subSteps = 6);
+    // Returns true if waterDepth moved during this call
+    bool stepWaterFlow(float dt, int subSteps = 6);
     void triggerWaterWave(float cx, float cz, float radius, float strength);
     void deformCrater(float cx, float cz, float radius, float depth);
     void raisePlateau(float cx, float cz, float radius, float deltaH);

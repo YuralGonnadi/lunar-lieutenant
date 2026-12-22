@@ -10,9 +10,9 @@ unit_role = "bridge"
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_sila5")
 
-[node name="WorkGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0)
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, 0)
 light_energy = 0.85
-light_volumetric_fog_energy = 0.55
+light_volumetric_fog_energy = 0.5
 omni_range = 3.4
-omni_attenuation = 1.5
+omni_attenuation = 1.45

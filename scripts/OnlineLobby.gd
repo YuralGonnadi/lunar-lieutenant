@@ -252,6 +252,10 @@ func _on_create_lobby_pressed() -> void:
 		"treaty_rounds": _host_treaty,
 		"fog_enabled": _host_fog,
 		"bot_skill": 1,
+		"enable_5e_units": GameSession.enable_5e_units,
+		"geothermal_vents": GameSession.geothermal_vents,
+		"shield_panel_destruction": GameSession.shield_panel_destruction,
+		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
 	}
 	var sn := _sn()
 	if sn != null:
@@ -269,6 +273,10 @@ func _on_host_lan_pressed() -> void:
 		"treaty_rounds": _host_treaty,
 		"fog_enabled": _host_fog,
 		"bot_skill": 1,
+		"enable_5e_units": GameSession.enable_5e_units,
+		"geothermal_vents": GameSession.geothermal_vents,
+		"shield_panel_destruction": GameSession.shield_panel_destruction,
+		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
 	}
 	var sn := _sn()
 	if sn != null:

@@ -1,0 +1,33 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_c7egp"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_ironworks.tres" id="2_aqy30"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_ironworks_leg_a.tres" id="3_qvws3"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_ironworks_leg_b.tres" id="4_s0d4i"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_ironworks_jets.tres" id="5_fhhbw"]
+
+[node name="RepairIronworks" type="Node3D"]
+script = ExtResource("1_c7egp")
+unit_role = "repair_drone"
+armor_style = "ironworks"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_aqy30")
+
+[node name="LegSetA" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_qvws3")
+
+[node name="LegSetB" type="MeshInstance3D" parent="."]
+mesh = ExtResource("4_s0d4i")
+
+[node name="JetpackFlames" type="MeshInstance3D" parent="."]
+visible = false
+cast_shadow = 0
+mesh = ExtResource("5_fhhbw")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24, 0)
+light_energy = 1.05
+light_volumetric_fog_energy = 0.35
+omni_range = 2.6
+omni_attenuation = 1.5

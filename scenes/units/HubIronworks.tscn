@@ -1,0 +1,23 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_yjbrp"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/hub_ironworks.tres" id="2_dh1qc"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/hub_ironworks_spinner.tres" id="3_kjj3b"]
+
+[node name="HubIronworks" type="Node3D"]
+script = ExtResource("1_yjbrp")
+unit_role = "hub"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_dh1qc")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.54, 0)
+mesh = ExtResource("3_kjj3b")
+
+[node name="ReactorWellLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+light_energy = 1.45
+light_volumetric_fog_energy = 0.72
+omni_range = 3.6
+omni_attenuation = 1.4

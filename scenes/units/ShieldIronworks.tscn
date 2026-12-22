@@ -1,0 +1,35 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_ti6gg"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks.tres" id="2_4x0xk"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks_spinner.tres" id="3_17qd6"]
+[ext_resource type="Material" path="res://assets/meshes/materials/mat_shield_dome_ironworks.tres" id="4_w7ecd"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_geodesic_dome.tres" id="5_0wlqw"]
+
+[node name="ShieldIronworks" type="Node3D"]
+script = ExtResource("1_ti6gg")
+unit_role = "shield"
+armor_style = "ironworks"
+has_perimeter_coils = true
+perimeter_coil_mesh_path = "res://assets/meshes/shield_pylon_ironworks.tres"
+perimeter_coil_count = 6
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_4x0xk")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, 0)
+mesh = ExtResource("3_17qd6")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+light_energy = 1.55
+light_volumetric_fog_energy = 0.5
+omni_range = 4.8
+omni_attenuation = 1.45
+
+[node name="ShieldDome" type="MeshInstance3D" parent="."]
+transform = Transform3D(10.5, 0, 0, 0, 7.56, 0, 0, 0, 10.5, 0, 0, 0)
+material_override = ExtResource("4_w7ecd")
+cast_shadow = 0
+mesh = ExtResource("5_0wlqw")

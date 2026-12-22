@@ -1,0 +1,21 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_5d7k2"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/virus_ironworks.tres" id="2_c7o38"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/virus_ironworks_spinner.tres" id="3_jg2kb"]
+
+[node name="VirusIronworks" type="Node3D"]
+script = ExtResource("1_5d7k2")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_c7o38")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_jg2kb")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+light_energy = 1.15
+light_volumetric_fog_energy = 0.5
+omni_range = 3.2
+omni_attenuation = 1.45

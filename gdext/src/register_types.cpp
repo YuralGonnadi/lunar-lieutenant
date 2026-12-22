@@ -11,6 +11,7 @@ void initialize_ll_sim_module(void* /*userdata*/, GDExtensionInitializationLevel
 
 void deinitialize_ll_sim_module(void* /*userdata*/, GDExtensionInitializationLevel p_level) {
     if (p_level != GDEXTENSION_INITIALIZATION_SCENE) return;
+    gdmini::shutdown_interned_variants();
 }
 
 } // namespace

@@ -13,6 +13,11 @@ signal lobby_error(message: String)
 signal match_starting(match_config: Dictionary)
 signal net_command_received(sender_steam_id: int, seq: int, cmd: Dictionary, expected_hash: int)
 signal peer_disconnected(steam_id: int, player_name: String)
+signal resync_requested(requester_steam_id: int)
+signal resync_received(match_config: Dictionary, commands: Array, host_hash: int)
+signal peer_takeover_received(sim_player_id: int, player_name: String)
+signal pause_state_received(paused: bool, by_name: String)
+signal rematch_received(match_config: Dictionary)
 
 const APP_ID: int = 480
 const GAME_TAG: String = "lunar_lieutenant"
@@ -43,8 +48,85 @@ var lobby_roster: Array = [] # [{slot, kind(0=Human,1=Bot,2=Off), steam_id, name
 
 var _online_match_active: bool = false
 var _local_player_slot: int = 0
+var _sim_pid_to_roster_slot: Dictionary = {} # sim_pid -> lobby_roster index (0..7)
+var _roster_slot_to_sim_pid: Dictionary = {} # lobby_roster index -> compacted sim_pid
+var _sim_pid_to_steam_id: Dictionary = {}    # sim_pid -> 64-bit steam/enet peer id
 var _pending_create: Dictionary = {}
 var _cmd_seq: int = 0
+
+const INT64_WIRE_KEYS := {
+	"steam_id": true,
+	"orig_sender": true,
+	"hash": true,
+	"expected_hash": true,
+	"host_hash": true,
+	"lobby_id": true,
+	"target_steam_id": true,
+}
+
+
+static func parse_int64(val: Variant, fallback: int = 0) -> int:
+	if val is int:
+		return val
+	if val is String:
+		var s: String = (val as String).strip_edges()
+		if s.is_valid_int():
+			return s.to_int()
+		return fallback
+	if val is float:
+		return int(val)
+	return fallback
+
+
+static func _encode_wire_value(val: Variant) -> Variant:
+	if val is Dictionary:
+		var out: Dictionary = {}
+		for k in (val as Dictionary).keys():
+			var ks: String = str(k)
+			var v: Variant = (val as Dictionary)[k]
+			if INT64_WIRE_KEYS.has(ks) and (v is int or v is String):
+				out[ks] = str(v)
+			else:
+				out[ks] = _encode_wire_value(v)
+		return out
+	elif val is Array:
+		var arr_out: Array = []
+		for item in (val as Array):
+			arr_out.append(_encode_wire_value(item))
+		return arr_out
+	return val
+
+
+static func _decode_wire_value(val: Variant) -> Variant:
+	if val is Dictionary:
+		var out: Dictionary = {}
+		for k in (val as Dictionary).keys():
+			var ks: String = str(k)
+			var v: Variant = (val as Dictionary)[k]
+			if INT64_WIRE_KEYS.has(ks):
+				out[ks] = parse_int64(v, 0)
+			else:
+				out[ks] = _decode_wire_value(v)
+		return out
+	elif val is Array:
+		var arr_out: Array = []
+		for item in (val as Array):
+			arr_out.append(_decode_wire_value(item))
+		return arr_out
+	return val
+
+
+static func encode_packet(msg: Dictionary) -> PackedByteArray:
+	return JSON.stringify(_encode_wire_value(msg)).to_utf8_buffer()
+
+
+static func decode_packet(raw: PackedByteArray) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
+	if parsed is Dictionary:
+		return _decode_wire_value(parsed) as Dictionary
+	return {}
 
 
 func _ready() -> void:
@@ -156,14 +238,37 @@ func get_local_player_slot() -> int:
 	return _local_player_slot
 
 
+func get_sim_pid_for_steam_id(sid: int) -> int:
+	for pid in _sim_pid_to_steam_id.keys():
+		if int(_sim_pid_to_steam_id[pid]) == sid:
+			return int(pid)
+	return -1
+
+
+func get_steam_id_for_sim_pid(sim_pid: int) -> int:
+	return int(_sim_pid_to_steam_id.get(sim_pid, 0))
+
+
+func get_roster_slot_for_sim_pid(sim_pid: int) -> int:
+	return int(_sim_pid_to_roster_slot.get(sim_pid, -1))
+
+
 func next_seq() -> int:
 	_cmd_seq += 1
 	return _cmd_seq
 
 
+func sync_seq(applied_seq: int) -> void:
+	if applied_seq > _cmd_seq:
+		_cmd_seq = applied_seq
+
+
 func end_online_match() -> void:
 	_online_match_active = false
 	_cmd_seq = 0
+	_sim_pid_to_roster_slot.clear()
+	_roster_slot_to_sim_pid.clear()
+	_sim_pid_to_steam_id.clear()
 
 
 func create_lobby(lobby_name: String, max_players: int, is_public: bool, settings: Dictionary) -> void:
@@ -224,6 +329,10 @@ func host_lan_lobby(lobby_name: String, max_players: int, settings: Dictionary, 
 		"treaty_rounds": int(settings.get("treaty_rounds", 0)),
 		"fog_enabled": bool(settings.get("fog_enabled", true)),
 		"bot_skill": int(settings.get("bot_skill", 1)),
+		"enable_5e_units": bool(settings.get("enable_5e_units", GameSession.enable_5e_units)),
+		"geothermal_vents": bool(settings.get("geothermal_vents", GameSession.geothermal_vents)),
+		"shield_panel_destruction": bool(settings.get("shield_panel_destruction", GameSession.shield_panel_destruction)),
+		"destructible_shield_pylons": bool(settings.get("destructible_shield_pylons", GameSession.destructible_shield_pylons)),
 	}
 	lobby_roster.clear()
 	for i in range(8):
@@ -264,24 +373,32 @@ func join_lan_lobby(host_ip: String = "127.0.0.1", port: int = LAN_DEFAULT_PORT)
 
 
 func leave_lobby() -> void:
+	var was_lan: bool = lan_mode
+	var prev_lobby_id: int = current_lobby_id
 	_online_match_active = false
 	_cmd_seq = 0
-	if lan_mode and _enet != null:
-		for m in lobby_roster:
-			var sid: int = int(m.get("steam_id", 0))
-			if sid != 0 and sid != local_steam_id:
-				_send_p2p(sid, {"t": "leave", "steam_id": local_steam_id})
+	_sim_pid_to_roster_slot.clear()
+	_roster_slot_to_sim_pid.clear()
+	_sim_pid_to_steam_id.clear()
+	if was_lan and _enet != null:
+		if is_host:
+			for m in lobby_roster:
+				var sid: int = int(m.get("steam_id", 0))
+				if sid != 0 and sid != local_steam_id:
+					_send_p2p(sid, {"t": "leave", "steam_id": local_steam_id})
+		elif _enet.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			_send_p2p(1, {"t": "leave", "steam_id": local_steam_id})
 		_enet.close()
 		_enet = null
 	lan_mode = false
 	_lan_hello_sent = false
-	if steam_available and _steam != null and current_lobby_id != 0:
+	if not was_lan and steam_available and _steam != null and prev_lobby_id != 0:
 		for m in lobby_roster:
 			var sid: int = int(m.get("steam_id", 0))
 			if sid != 0 and sid != local_steam_id:
 				_send_p2p(sid, {"t": "leave", "steam_id": local_steam_id})
 				_steam.closeP2PSessionWithUser(sid)
-		_steam.leaveLobby(current_lobby_id)
+		_steam.leaveLobby(prev_lobby_id)
 	current_lobby_id = 0
 	is_host = false
 	lobby_roster.clear()
@@ -395,6 +512,7 @@ func launch_online_match() -> void:
 			"color_id": int(r.get("color_id", i % 8)),
 			"team": int(r.get("team", i % 8)),
 			"bot_skill": int(r.get("bot_skill", lobby_settings.get("bot_skill", 1))),
+			"roster_slot": i,
 			"steam_id": sid,
 		})
 
@@ -409,10 +527,14 @@ func launch_online_match() -> void:
 		"turn_time_sec": 60,
 		"fog_enabled": bool(lobby_settings.get("fog_enabled", true)),
 		"treaty_rounds": int(lobby_settings.get("treaty_rounds", 0)),
+		"enable_5e_units": bool(lobby_settings.get("enable_5e_units", GameSession.enable_5e_units)),
+		"geothermal_vents": bool(lobby_settings.get("geothermal_vents", GameSession.geothermal_vents)),
+		"shield_panel_destruction": bool(lobby_settings.get("shield_panel_destruction", GameSession.shield_panel_destruction)),
+		"destructible_shield_pylons": bool(lobby_settings.get("destructible_shield_pylons", GameSession.destructible_shield_pylons)),
 		"players": active_players,
 		"online_p2p": true,
 	}
-	if steam_available and _steam != null:
+	if not lan_mode and steam_available and _steam != null:
 		_steam.setLobbyData(current_lobby_id, "state", "IN_GAME")
 	_broadcast_all_peers({"t": "start_match", "config": match_cfg})
 	_start_match_local(match_cfg)
@@ -421,23 +543,95 @@ func launch_online_match() -> void:
 func broadcast_command(seq: int, cmd: Dictionary, state_hash: int) -> void:
 	if not is_online_match():
 		return
-	_broadcast_all_peers({
+	var msg: Dictionary = {
 		"t": "cmd",
 		"seq": seq,
+		"orig_sender": local_steam_id,
 		"cmd": cmd,
 		"hash": state_hash,
+	}
+	if lan_mode and not is_host:
+		_send_p2p(1, msg)
+	else:
+		_broadcast_all_peers(msg)
+
+
+func request_resync() -> void:
+	if not is_online_match() or is_host:
+		return
+	var host_sid: int = _get_host_steam_id()
+	if host_sid != 0:
+		_send_p2p(host_sid, {"t": "resync_req"})
+
+
+func send_resync(target_steam_id: int, match_cfg: Dictionary, commands: Array, host_hash: int) -> void:
+	if not is_online_match() or not is_host:
+		return
+	_send_p2p(target_steam_id, {
+		"t": "resync_cmds",
+		"config": match_cfg,
+		"commands": commands,
+		"host_hash": host_hash,
 	})
+
+
+func broadcast_peer_takeover(sim_player_id: int, player_name: String) -> void:
+	if not is_online_match() or not is_host:
+		return
+	_sim_pid_to_steam_id[sim_player_id] = 0
+	_broadcast_all_peers({
+		"t": "peer_takeover",
+		"sim_player_id": sim_player_id,
+		"player_name": player_name,
+	})
+
+
+func broadcast_pause_state(paused: bool, by_name: String) -> void:
+	if not is_online_match() or not is_host:
+		return
+	_broadcast_all_peers({
+		"t": "pause_state",
+		"paused": paused,
+		"by_name": by_name,
+	})
+
+
+func broadcast_rematch(match_cfg: Dictionary) -> void:
+	if not is_online_match() or not is_host:
+		return
+	_cmd_seq = 0
+	_broadcast_all_peers({
+		"t": "rematch",
+		"config": match_cfg,
+	})
+
+
+func _rebuild_sim_slot_maps(match_cfg: Dictionary) -> void:
+	_sim_pid_to_roster_slot.clear()
+	_roster_slot_to_sim_pid.clear()
+	_sim_pid_to_steam_id.clear()
+	_local_player_slot = 0
+	var plist: Array = match_cfg.get("players", [])
+	var sim_idx: int = 0
+	for i in range(plist.size()):
+		var p: Dictionary = plist[i]
+		var k: int = int(p.get("kind", 2))
+		if k >= 2: # Off slot — skipped by C++ GameState::startMatch()!
+			continue
+		var sid: int = parse_int64(p.get("steam_id", 0), 0)
+		var rslot: int = int(p.get("roster_slot", i))
+		_sim_pid_to_roster_slot[sim_idx] = rslot
+		_roster_slot_to_sim_pid[rslot] = sim_idx
+		_sim_pid_to_steam_id[sim_idx] = sid
+		if sid != 0 and sid == local_steam_id:
+			_local_player_slot = sim_idx
+		sim_idx += 1
 
 
 func _start_match_local(match_cfg: Dictionary) -> void:
 	_online_match_active = true
 	_cmd_seq = 0
-	_local_player_slot = 0
-	var plist: Array = match_cfg.get("players", [])
-	for i in range(plist.size()):
-		if int(plist[i].get("steam_id", 0)) == local_steam_id:
-			_local_player_slot = i
-			break
+	_rebuild_sim_slot_maps(match_cfg)
 	GameSession.set_match_config(match_cfg)
 	match_starting.emit(match_cfg)
 
@@ -458,6 +652,10 @@ func _on_lobby_created(connect_status: int, lobby_id: int) -> void:
 		"treaty_rounds": int(_pending_create.get("treaty_rounds", 0)),
 		"fog_enabled": bool(_pending_create.get("fog_enabled", true)),
 		"bot_skill": int(_pending_create.get("bot_skill", 1)),
+		"enable_5e_units": bool(_pending_create.get("enable_5e_units", GameSession.enable_5e_units)),
+		"geothermal_vents": bool(_pending_create.get("geothermal_vents", GameSession.geothermal_vents)),
+		"shield_panel_destruction": bool(_pending_create.get("shield_panel_destruction", GameSession.shield_panel_destruction)),
+		"destructible_shield_pylons": bool(_pending_create.get("destructible_shield_pylons", GameSession.destructible_shield_pylons)),
 	}
 	lobby_roster.clear()
 	for i in range(8):
@@ -578,7 +776,7 @@ func _get_host_steam_id() -> int:
 func _send_p2p(target_steam_id: int, msg: Dictionary) -> void:
 	if target_steam_id == 0 or target_steam_id == local_steam_id:
 		return
-	var raw: PackedByteArray = JSON.stringify(msg).to_utf8_buffer()
+	var raw: PackedByteArray = encode_packet(msg)
 	if lan_mode and _enet != null:
 		_enet.set_target_peer(target_steam_id)
 		_enet.put_packet(raw)
@@ -616,9 +814,9 @@ func _poll_lan_packets() -> void:
 		var data: PackedByteArray = _enet.get_packet()
 		if data.is_empty():
 			continue
-		var parsed: Variant = JSON.parse_string(data.get_string_from_utf8())
-		if parsed is Dictionary:
-			_handle_packet(sender, parsed as Dictionary)
+		var parsed: Dictionary = decode_packet(data)
+		if not parsed.is_empty():
+			_handle_packet(sender, parsed)
 
 
 func _on_lan_peer_disconnected(peer_id: int) -> void:
@@ -647,10 +845,9 @@ func _poll_p2p_packets() -> void:
 		var data: PackedByteArray = pkt.get("data", PackedByteArray())
 		if data.is_empty():
 			continue
-		var txt: String = data.get_string_from_utf8()
-		var parsed: Variant = JSON.parse_string(txt)
-		if parsed is Dictionary:
-			_handle_packet(sender, parsed as Dictionary)
+		var parsed: Dictionary = decode_packet(data)
+		if not parsed.is_empty():
+			_handle_packet(sender, parsed)
 
 
 func _handle_packet(sender: int, msg: Dictionary) -> void:
@@ -705,21 +902,75 @@ func _handle_packet(sender: int, msg: Dictionary) -> void:
 		lobby_state_updated.emit(lobby_settings, lobby_roster)
 
 	elif ptype == "lobby_state" and not is_host:
+		if sender != _get_host_steam_id():
+			return
 		lobby_settings = msg.get("settings", {}).duplicate(true)
 		lobby_roster = msg.get("roster", []).duplicate(true)
 		lobby_state_updated.emit(lobby_settings, lobby_roster)
 
 	elif ptype == "start_match" and not is_host:
+		if sender != _get_host_steam_id():
+			push_warning("Ignored start_match from non-host peer %d" % sender)
+			return
 		var mcfg: Dictionary = msg.get("config", {})
 		_start_match_local(mcfg)
 
 	elif ptype == "cmd":
 		var seq: int = int(msg.get("seq", 0))
 		var cmd: Dictionary = msg.get("cmd", {})
-		var expected_hash: int = int(msg.get("hash", 0))
-		if lan_mode and is_host:
-			for r in lobby_roster:
-				var sid: int = int(r.get("steam_id", 0))
-				if sid != 0 and sid != local_steam_id and sid != sender:
-					_send_p2p(sid, msg)
-		net_command_received.emit(sender, seq, cmd, expected_hash)
+		var expected_hash: int = parse_int64(msg.get("hash", 0), 0)
+		var orig_sender: int = sender
+		if lan_mode:
+			if is_host:
+				# Host relays client command to all other LAN peers, preserving the verified original sender!
+				var relayed: Dictionary = msg.duplicate(true)
+				relayed["orig_sender"] = sender
+				for r in lobby_roster:
+					var sid: int = parse_int64(r.get("steam_id", 0), 0)
+					if sid != 0 and sid != local_steam_id and sid != sender:
+						_send_p2p(sid, relayed)
+			else:
+				# In LAN star topology, all relayed packets arrive from host (peer 1).
+				if sender != _get_host_steam_id():
+					return
+				orig_sender = parse_int64(msg.get("orig_sender", sender), sender)
+		net_command_received.emit(orig_sender, seq, cmd, expected_hash)
+
+	elif ptype == "resync_req" and is_host:
+		resync_requested.emit(sender)
+
+	elif ptype == "resync_cmds" and not is_host:
+		if sender != _get_host_steam_id():
+			return
+		var rcfg: Dictionary = msg.get("config", {})
+		var rcmds: Array = msg.get("commands", [])
+		var rhash: int = parse_int64(msg.get("host_hash", 0), 0)
+		resync_received.emit(rcfg, rcmds, rhash)
+
+	elif ptype == "peer_takeover" and not is_host:
+		if sender != _get_host_steam_id():
+			return
+		var spid: int = int(msg.get("sim_player_id", -1))
+		var pname: String = str(msg.get("player_name", "Peer"))
+		if spid >= 0:
+			_sim_pid_to_steam_id[spid] = 0
+		peer_takeover_received.emit(spid, pname)
+
+	elif ptype == "pause_state" and not is_host:
+		if sender != _get_host_steam_id():
+			return
+		pause_state_received.emit(bool(msg.get("paused", false)), str(msg.get("by_name", "HOST")))
+
+	elif ptype == "rematch" and not is_host:
+		if sender != _get_host_steam_id():
+			return
+		var mcfg: Dictionary = msg.get("config", {})
+		_cmd_seq = 0
+		_rebuild_sim_slot_maps(mcfg)
+		GameSession.set_match_config(mcfg)
+		rematch_received.emit(mcfg)
+
+	elif ptype == "leave":
+		var left_sid: int = parse_int64(msg.get("steam_id", sender), sender)
+		if left_sid != 0 and left_sid != local_steam_id:
+			_on_lan_peer_disconnected(left_sid)

@@ -107,8 +107,24 @@ func _process(delta: float) -> void:
 	_update_pool_bounce_lights()
 
 
+var _viewer_id: int = 0
+var _viewer_set_externally: bool = false
+var _vent_cache_dirty: bool = true
+var _visible_vent_cache: Array[Dictionary] = []
+var _last_bounce_cam_xz: Vector2 = Vector2(-9999.0, -9999.0)
+var _last_bounce_viewer: int = -1
+var _last_bounce_geo: bool = false
+var _has_vis_method: bool = false
+var _has_surf_method: bool = false
+var _has_height_method: bool = false
+
+
 func bind_sim_bridge(sim_bridge: Node) -> void:
 	_sim_bridge = sim_bridge
+	_has_vis_method = _sim_bridge != null and _sim_bridge.has_method("get_visibility_at")
+	_has_surf_method = _sim_bridge != null and _sim_bridge.has_method("get_liquid_surface")
+	_has_height_method = _sim_bridge != null and _sim_bridge.has_method("get_terrain_height")
+	_vent_cache_dirty = true
 	_sync_geothermal_mode()
 	if _sim_bridge != null:
 		if _sim_bridge.has_method("get_world_size"):
@@ -116,6 +132,21 @@ func bind_sim_bridge(sim_bridge: Node) -> void:
 		if _sim_bridge.has_method("get_vents"):
 			_cached_vents = _sim_bridge.call("get_vents")
 		sync_from_sim(_sim_bridge, true)
+
+
+func set_viewer_and_dirty(viewer_id: int, terrain_dirty: bool) -> void:
+	_viewer_set_externally = true
+	if viewer_id != _viewer_id or terrain_dirty:
+		_viewer_id = viewer_id
+		_vent_cache_dirty = true
+
+
+func get_height_fog_texture() -> ImageTexture:
+	return _height_fog_tex
+
+
+func get_liquid_texture() -> ImageTexture:
+	return _liquid_tex
 
 
 func sync_from_sim(sim_bridge: Node = null, force: bool = false) -> void:
@@ -167,11 +198,15 @@ func update_liquid_image(img: Image) -> void:
 
 
 func snap_to_camera(cam_world_xz: Vector2) -> void:
+	if cam_world_xz.distance_squared_to(_last_cam_xz) > 0.0001:
+		_vent_cache_dirty = true
 	_last_cam_xz = cam_world_xz
 	var snapped := Vector2(
 		floor(cam_world_xz.x / GRID_STEP) * GRID_STEP,
 		floor(cam_world_xz.y / GRID_STEP) * GRID_STEP
 	)
+	if snapped == _patch_origin:
+		return
 	_patch_origin = snapped
 	var pos3 := Vector3(snapped.x, 0.0, snapped.y)
 	if terrain_mesh != null:
@@ -435,16 +470,16 @@ func _apply_pool_palette(pal: Dictionary) -> void:
 	var vent_c: Color = pal.get("vent", Color(0.58, 0.36, 0.96))
 	var vent_v := Vector3(vent_c.r, vent_c.g, vent_c.b)
 
-	# Keep 70%+ of the pool deep dark obsidian-indigo (<0.25, zero bloom) with saturated biome-tinted plasma veins
-	var deep_col := Vector3(0.008, 0.003, 0.034).lerp(vent_v * 0.04, 0.14)
-	var mid_col := Vector3(0.068, 0.014, 0.215).lerp(vent_v * 0.22, 0.20)
-	var vein_col := Vector3(0.520, 0.110, 1.000).lerp(vent_v, 0.30)
-	var hot_col := Vector3(0.320, 0.720, 1.000).lerp(vent_v, 0.42)
+	# Deep translucent royal-violet fluid palette (rich dark troughs, softly glowing center, crisp wet highlights)
+	var deep_col := Vector3(0.018, 0.005, 0.062).lerp(vent_v * 0.06, 0.18)
+	var mid_col := Vector3(0.068, 0.022, 0.210).lerp(vent_v * 0.22, 0.20)
+	var vein_col := Vector3(0.195, 0.075, 0.480).lerp(vent_v * 0.52, 0.22)
+	var hot_col := Vector3(0.720, 0.560, 0.980).lerp(vent_v.lerp(Vector3.ONE, 0.55), 0.18)
 
 	_pool_bounce_color = Color(
-		clampf(lerpf(vein_col.x, hot_col.x, 0.18), 0.0, 1.0),
-		clampf(lerpf(vein_col.y, hot_col.y, 0.18), 0.0, 1.0),
-		clampf(lerpf(vein_col.z, hot_col.z, 0.18), 0.0, 1.0)
+		clampf(lerpf(mid_col.x * 2.2, vein_col.x * 1.35, 0.55), 0.0, 1.0),
+		clampf(lerpf(mid_col.y * 2.2, vein_col.y * 1.35, 0.55), 0.0, 1.0),
+		clampf(lerpf(mid_col.z * 2.2, vein_col.z * 1.35, 0.55), 0.0, 1.0)
 	)
 
 	if _liquid_mat != null:
@@ -627,8 +662,8 @@ func _init_pool_bounce_lights() -> void:
 		l.distance_fade_enabled = true
 		l.distance_fade_begin = 46.0
 		l.distance_fade_length = 18.0
-		l.omni_range = 15.5
-		l.omni_attenuation = 1.48
+		l.omni_range = 8.5
+		l.omni_attenuation = 2.00
 		l.light_volumetric_fog_energy = 0.65
 		l.visible = false
 		_pool_lights_root.add_child(l)
@@ -644,64 +679,100 @@ func _update_pool_bounce_lights() -> void:
 	if _pool_bounce_lights.is_empty():
 		return
 	if _sim_bridge == null or _cached_vents.is_empty():
-		for l in _pool_bounce_lights:
-			l.visible = false
-		if _geo_plume_mm != null:
-			_geo_plume_mm.visible_instance_count = 0
+		if not _visible_vent_cache.is_empty():
+			_visible_vent_cache.clear()
+			for l in _pool_bounce_lights:
+				l.visible = false
+			for vn in _geo_vent_nodes:
+				vn.visible = false
+			if _geo_plume_mm != null:
+				_geo_plume_mm.visible_instance_count = 0
 		return
 
-	var viewer_id: int = 0
-	if _sim_bridge.has_method("get_match_state"):
+	var viewer_id: int = _viewer_id
+	if not _viewer_set_externally and _sim_bridge.has_method("get_match_state"):
 		var ms: Dictionary = _sim_bridge.call("get_match_state")
 		viewer_id = int(ms.get("viewer_player_id", 0))
-	var has_vis: bool = _sim_bridge.has_method("get_visibility_at")
-	var has_surf: bool = _sim_bridge.has_method("get_liquid_surface")
 
-	var placed: int = 0
-	var plume_idx: int = 0
-	for vi in range(_cached_vents.size()):
-		if placed >= MAX_POOL_BOUNCE_LIGHTS:
-			break
-		var v: Dictionary = _cached_vents[vi]
-		var vp: Vector2 = v.get("pos", Vector2.ZERO)
-		if _fog_enabled and has_vis and float(_sim_bridge.call("get_visibility_at", viewer_id, vp.x, vp.y)) < 0.30:
-			continue
-		var rx: float = _wrap_delta_1d(_last_cam_xz.x, vp.x, _world_size)
-		var rz: float = _wrap_delta_1d(_last_cam_xz.y, vp.y, _world_size)
-		if absf(rx) > 58.0 or absf(rz) > 58.0:
-			continue
-		var surf_y: float = float(_sim_bridge.call("get_liquid_surface", vp.x, vp.y)) if has_surf else 0.0
-		var wx: float = _last_cam_xz.x + rx
-		var wz: float = _last_cam_xz.y + rz
-		var l: OmniLight3D = _pool_bounce_lights[placed]
-		l.global_position = Vector3(wx, surf_y + 2.75, wz)
-		if _geothermal_mode:
-			var flicker: float = 0.86 + 0.14 * sin(_pool_light_time * 2.8 + float(vi) * 2.1) * cos(_pool_light_time * 1.3 + float(vi))
-			l.light_color = GEO_BOUNCE_COLOR
-			l.light_energy = 2.45 * flicker
-			if placed < _geo_vent_nodes.size():
+	var need_rebuild: bool = _vent_cache_dirty \
+		or viewer_id != _last_bounce_viewer \
+		or _geothermal_mode != _last_bounce_geo \
+		or _last_cam_xz.distance_squared_to(_last_bounce_cam_xz) > 0.0001
+
+	if need_rebuild:
+		_vent_cache_dirty = false
+		_last_bounce_viewer = viewer_id
+		_last_bounce_geo = _geothermal_mode
+		_last_bounce_cam_xz = _last_cam_xz
+		_visible_vent_cache.clear()
+
+		var placed: int = 0
+		for vi in range(_cached_vents.size()):
+			if placed >= MAX_POOL_BOUNCE_LIGHTS:
+				break
+			var v: Dictionary = _cached_vents[vi]
+			var vp: Vector2 = v.get("pos", Vector2.ZERO)
+			if _fog_enabled and _has_vis_method and float(_sim_bridge.get_visibility_at(viewer_id, vp.x, vp.y)) < 0.30:
+				continue
+			var rx: float = _wrap_delta_1d(_last_cam_xz.x, vp.x, _world_size)
+			var rz: float = _wrap_delta_1d(_last_cam_xz.y, vp.y, _world_size)
+			if absf(rx) > 58.0 or absf(rz) > 58.0:
+				continue
+			var surf_y: float = float(_sim_bridge.get_liquid_surface(vp.x, vp.y)) if _has_surf_method else 0.0
+			var wx: float = _last_cam_xz.x + rx
+			var wz: float = _last_cam_xz.y + rz
+			var vent_y: float = float(_sim_bridge.get_terrain_height(vp.x, vp.y)) if (_geothermal_mode and _has_height_method) else surf_y
+			var v_rad: float = float(v.get("radius", 3.0))
+			var v_scale: float = clampf(v_rad / 3.0, 0.5, 2.0)
+			var l: OmniLight3D = _pool_bounce_lights[placed]
+			l.global_position = Vector3(wx, surf_y + (2.75 if _geothermal_mode else lerpf(1.45, 2.35, (v_scale - 0.5) / 1.5)), wz)
+			l.omni_range = 11.0 if _geothermal_mode else clampf(8.5 * v_scale, 5.2, 15.0)
+			l.light_color = GEO_BOUNCE_COLOR if _geothermal_mode else _pool_bounce_color
+			l.visible = true
+			if _geothermal_mode and placed < _geo_vent_nodes.size():
 				var vn: Node3D = _geo_vent_nodes[placed]
-				var vent_y: float = float(_sim_bridge.call("get_height_at", vp.x, vp.y)) if _sim_bridge.has_method("get_height_at") else surf_y
 				vn.global_position = Vector3(wx, vent_y - 0.10, wz)
 				vn.visible = true
+			_visible_vent_cache.append({"vi": vi, "wx": wx, "wz": wz, "surf_y": surf_y, "scale": v_scale})
+			placed += 1
+
+		for i in range(placed, _pool_bounce_lights.size()):
+			_pool_bounce_lights[i].visible = false
+		var hide_geo_from: int = placed if _geothermal_mode else 0
+		for i in range(hide_geo_from, _geo_vent_nodes.size()):
+			_geo_vent_nodes[i].visible = false
+
+	var count: int = _visible_vent_cache.size()
+	if count == 0:
+		if _geo_plume_mm != null and _geo_plume_mm.visible_instance_count != 0:
+			_geo_plume_mm.visible_instance_count = 0
+		if _geo_plume_inst != null and _geo_plume_inst.visible:
+			_geo_plume_inst.visible = false
+		return
+
+	var plume_idx: int = 0
+	if _geothermal_mode:
+		for i in range(count):
+			var item: Dictionary = _visible_vent_cache[i]
+			var vi: int = int(item["vi"])
+			var flicker: float = 0.86 + 0.14 * sin(_pool_light_time * 2.8 + float(vi) * 2.1) * cos(_pool_light_time * 1.3 + float(vi))
+			_pool_bounce_lights[i].light_energy = 2.45 * flicker
 			if _geo_plume_mm != null:
-				plume_idx = _push_geothermal_plumes(plume_idx, wx, surf_y + 0.48, wz, vi)
-		else:
-			var pulse: float = 0.88 + 0.12 * sin(_pool_light_time * 1.65 + float(vi) * 2.1)
-			l.light_color = _pool_bounce_color
-			l.light_energy = 1.75 * pulse
-		l.visible = true
-		placed += 1
-
-	for i in range(placed, _pool_bounce_lights.size()):
-		_pool_bounce_lights[i].visible = false
-	for i in range(placed, _geo_vent_nodes.size()):
-		_geo_vent_nodes[i].visible = false
-
-	if _geo_plume_mm != null:
-		_geo_plume_mm.visible_instance_count = plume_idx if _geothermal_mode else 0
-	if _geo_plume_inst != null:
-		_geo_plume_inst.visible = _geothermal_mode and plume_idx > 0
+				plume_idx = _push_geothermal_plumes(plume_idx, float(item["wx"]), float(item["surf_y"]) + 0.48, float(item["wz"]), vi)
+		if _geo_plume_mm != null:
+			_geo_plume_mm.visible_instance_count = plume_idx
+		if _geo_plume_inst != null:
+			_geo_plume_inst.visible = plume_idx > 0
+	else:
+		for i in range(count):
+			var vi: int = int(_visible_vent_cache[i]["vi"])
+			var v_scale: float = float(_visible_vent_cache[i].get("scale", 1.0))
+			var pulse: float = 0.93 + 0.07 * sin(_pool_light_time * 1.15 + float(vi) * 2.1)
+			_pool_bounce_lights[i].light_energy = 0.45 * lerpf(0.85, 1.20, clampf((v_scale - 0.5) / 1.5, 0.0, 1.0)) * pulse
+		if _geo_plume_mm != null and _geo_plume_mm.visible_instance_count != 0:
+			_geo_plume_mm.visible_instance_count = 0
+		if _geo_plume_inst != null and _geo_plume_inst.visible:
+			_geo_plume_inst.visible = false
 
 
 func _push_geothermal_plumes(start_idx: int, wx: float, surf_y: float, wz: float, vent_idx: int) -> int:

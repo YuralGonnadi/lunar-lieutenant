@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_pgopm"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/drone_bay_ironworks.tres" id="2_4biyj"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/drone_bay_ironworks_spinner.tres" id="3_b0nks"]
+
+[node name="DroneBayIronworks" type="Node3D"]
+script = ExtResource("1_pgopm")
+unit_role = "drone_bay"
+armor_style = "ironworks"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_4biyj")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
+mesh = ExtResource("3_b0nks")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.62, 0)
+light_energy = 1.4
+light_volumetric_fog_energy = 0.48
+omni_range = 4.6
+omni_attenuation = 1.45

@@ -25,3 +25,9 @@ gdext/godot-cpp/bin/
 .DS_Store
 Thumbs.db
 *.log
+*.TMP
+*.old.*.dll
+__pycache__/
+*.pyc
+repomix-output.*
+repomix-part-*.pdf

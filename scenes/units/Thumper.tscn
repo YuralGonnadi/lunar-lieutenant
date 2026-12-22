@@ -7,9 +7,17 @@
 [node name="Thumper" type="Node3D"]
 script = ExtResource("1_tdm4j")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_dnod5")
 
 [node name="AnimPiston" type="MeshInstance3D" parent="."]
 mesh = ExtResource("3_1xbs2")
+
+[node name="DomeInteriorLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.54, 0)
+light_energy = 1.15
+light_volumetric_fog_energy = 0.35
+omni_range = 3.0
+omni_attenuation = 1.45

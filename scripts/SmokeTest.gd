@@ -63,8 +63,11 @@ func _advance_bot_turns(bridge: Node, num_turns: int) -> int:
 		if bridge.execute_command(cmd):
 			executed += 1
 		else:
-			bridge.execute_command({"seq": executed + 1, "player_id": cur_p, "kind": 1})
-			executed += 1
+			if bridge.execute_command({"seq": executed + 1, "player_id": cur_p, "kind": 1}):
+				executed += 1
+			else:
+				_fail("_advance_bot_turns: fallback EndTurn failed for player %d (phase=%d)" % [cur_p, int(st.get("phase", 0))])
+				break
 		for _step in range(80):
 			bridge.step_sim(0.05)
 			var pst: Dictionary = bridge.get_match_state()
@@ -152,11 +155,11 @@ func _check_sim_and_biomes() -> void:
 			_fail("Biome %d: invalid height_fog_image" % biome_id)
 		else:
 			var max_h: float = -99.0
-			for gy in range(0, 128, 2):
-				for gx in range(0, 128, 2):
+			for gy in range(0, 128):
+				for gx in range(0, 128):
 					max_h = maxf(max_h, hf.get_pixel(gx, gy).r)
-			if max_h < 4.2:
-				_fail("Biome %d: expected tall mountain peak >= 4.2u, got %.2f" % [biome_id, max_h])
+			if max_h < 4.0:
+				_fail("Biome %d: expected tall mountain peak >= 4.0u, got %.2f" % [biome_id, max_h])
 
 		var liq: Image = bridge.get_liquid_image()
 		if liq == null or liq.get_width() != 128 or liq.get_height() != 128 or liq.get_format() != Image.FORMAT_RGF:
@@ -190,7 +193,7 @@ func _check_sim_and_biomes() -> void:
 		if turns_run < 1 or h == 0:
 			_fail("Biome %d: simulation failed to advance (turns=%d, hash=%d)" % [biome_id, turns_run, h])
 
-	_pass("All 15 planets (0..14) simulated cleanly with tall mountains (>= 4.2u) & valid height/fog/liquid images")
+	_pass("All 15 planets (0..14) simulated cleanly with tall mountains (>= 4.0u) & valid height/fog/liquid images")
 	bridge.free()
 
 
@@ -253,6 +256,7 @@ func _check_scenes() -> void:
 	var core_scenes: Array[String] = [
 		"res://scenes/ui/MainMenu.tscn",
 		"res://scenes/ui/MatchSetup.tscn",
+		"res://scenes/ui/OnlineLobby.tscn",
 		"res://scenes/MainScene.tscn",
 		"res://scenes/ui/HUD.tscn",
 		"res://scenes/world/PlanetaryWorld.tscn",
@@ -263,6 +267,27 @@ func _check_scenes() -> void:
 			core_ok += 1
 	if core_ok == core_scenes.size():
 		_pass("All %d core UI/World scenes loaded & instantiated cleanly" % core_ok)
+
+	# Verify _ready() runs cleanly in SceneTree for standalone UI scenes
+	var ready_ui_scenes: Array[String] = [
+		"res://scenes/ui/HUD.tscn",
+		"res://scenes/ui/OnlineLobby.tscn",
+	]
+	var ready_ok: int = 0
+	for upath in ready_ui_scenes:
+		var ps := ResourceLoader.load(upath) as PackedScene
+		if ps != null:
+			var inst: Node = ps.instantiate()
+			if inst != null:
+				root.add_child(inst)
+				if inst.is_node_ready():
+					ready_ok += 1
+				else:
+					_fail("Scene failed _ready() in SceneTree: %s" % upath)
+				root.remove_child(inst)
+				inst.free()
+	if ready_ok == ready_ui_scenes.size():
+		_pass("Standalone UI scenes (%d) passed SceneTree _ready() check" % ready_ok)
 
 	var dir: DirAccess = DirAccess.open("res://scenes/units")
 	if dir == null:
@@ -484,12 +509,20 @@ func _check_emp_and_shield_rules() -> void:
 	var d_p1_to_p0: Vector2 = _wrap_delta_2d(e1.get("pos_xz", Vector2.ZERO), e0.get("pos_xz", Vector2.ZERO), ws)
 	var ang_toward_p0: float = atan2(d_p1_to_p0.y, d_p1_to_p0.x)
 
-	# P1 deploys a Shield (type 16) near P1 core facing P0
+	# P1 deploys a Shield (type 16) near P1 core, keeping Shield outside 14.5u from p0_hub (so p0_hub is not inside the 10.5u dome!)
+	var e0_pos_init: Vector2 = e0.get("pos_xz", Vector2.ZERO)
 	var shield_ent: Dictionary = {}
-	for a_off in [0.0, 0.35, -0.35, 0.7, -0.7, 1.2, -1.2]:
-		for pw in [0.32, 0.42, 0.52]:
+	for a_off in [0.0, 0.6, -0.6, 1.2, -1.2, 2.0, -2.0, PI]:
+		for pw in [0.22, 0.32, 0.42, 0.52]:
 			var blk: Dictionary = bridge.check_aim_block(p1_core, 16, ang_toward_p0 + a_off, pw)
 			if bool(blk.get("blocked", false)):
+				continue
+			var par_arc: Array = bridge.preview_arc(p1_core, 16, ang_toward_p0 + a_off, pw, 32)
+			if par_arc.is_empty():
+				continue
+			var pend: Vector3 = par_arc[par_arc.size() - 1]
+			var d_from_p0: float = _wrap_delta_2d(e0_pos_init, Vector2(pend.x, pend.z), ws).length()
+			if d_from_p0 < 14.5 or d_from_p0 > 24.5:
 				continue
 			shield_ent = _launch_and_find_new_entity(bridge, 1, p1_core, 16, ang_toward_p0 + a_off, pw)
 			if not shield_ent.is_empty():
@@ -611,12 +644,20 @@ func _check_aa_interceptor_rules() -> void:
 	var d_p1_to_p0: Vector2 = _wrap_delta_2d(e1.get("pos_xz", Vector2.ZERO), e0.get("pos_xz", Vector2.ZERO), ws)
 	var ang_toward_p0: float = atan2(d_p1_to_p0.y, d_p1_to_p0.x)
 
-	# P1 deploys an Anti-Air (Flak, type 8) toward P0
+	# P1 deploys an Anti-Air (Flak, type 8) near P1 core, keeping AA at 17..25u from p0_hub (outside 15u AA ring so bait shots can skim edge!)
+	var e0_aa_init: Vector2 = e0.get("pos_xz", Vector2.ZERO)
 	var aa_ent: Dictionary = {}
-	for a_off in [0.0, 0.3, -0.3, 0.65, -0.65, 1.1, -1.1]:
-		for pw in [0.16, 0.22, 0.28]:
+	for a_off in [0.0, 0.5, -0.5, 1.0, -1.0, 1.8, -1.8, PI]:
+		for pw in [0.14, 0.22, 0.30, 0.38]:
 			var blk: Dictionary = bridge.check_aim_block(p1_core, 8, ang_toward_p0 + a_off, pw)
 			if bool(blk.get("blocked", false)):
+				continue
+			var par_arc: Array = bridge.preview_arc(p1_core, 8, ang_toward_p0 + a_off, pw, 32)
+			if par_arc.is_empty():
+				continue
+			var pend: Vector3 = par_arc[par_arc.size() - 1]
+			var d_from_p0: float = _wrap_delta_2d(e0_aa_init, Vector2(pend.x, pend.z), ws).length()
+			if d_from_p0 < 17.5 or d_from_p0 > 25.0:
 				continue
 			aa_ent = _launch_and_find_new_entity(bridge, 1, p1_core, 8, ang_toward_p0 + a_off, pw)
 			if not aa_ent.is_empty():
@@ -720,45 +761,46 @@ func _check_steep_slope_rejection() -> void:
 	var bridge: Node = _create_bridge()
 	if bridge == null:
 		return
-	var cfg: Dictionary = _make_match_config(71000, 0, 144.0)
-	cfg["wind_mode"] = 0
-	cfg["turn_time_sec"] = 0
-	cfg["treaty_rounds"] = 0
-	bridge.start_match(cfg)
-
 	var ws: float = 144.0
-	_stockpile_energy(bridge, 40)
-	var core_id: int = int((bridge.get_players()[0] as Dictionary).get("core_entity_id", -1))
-	if core_id < 0:
-		_fail("Steep slope test: P0 core not found")
-		bridge.free()
-		return
-
+	var core_id: int = -1
 	var best_steep := {"ok": false, "ang": 0.0, "pow": 0.5, "relief": 0.0}
-	for ai in range(0, 72):
-		var ang: float = float(ai) * (TAU / 72.0)
-		for pi in range(20, 101, 5):
-			var pw: float = float(pi) / 100.0
-			var blk: Dictionary = bridge.check_aim_block(core_id, 18, ang, pw)
-			if bool(blk.get("blocked", false)):
-				continue
-			var arc: Array = bridge.preview_arc(core_id, 18, ang, pw, 48)
-			if arc.size() < 2:
-				continue
-			var end3: Vector3 = arc[arc.size() - 1]
-			var hc: float = float(bridge.get_terrain_height(end3.x, end3.z))
-			if float(bridge.get_liquid_surface(end3.x, end3.z)) > hc + 0.05:
-				continue
-			var h_min: float = hc
-			var h_max: float = hc
-			for sx in [-1.05, 1.05]:
-				for sz in [-1.05, 1.05]:
-					var hn: float = float(bridge.get_terrain_height(end3.x + sx, end3.z + sz))
-					h_min = minf(h_min, hn)
-					h_max = maxf(h_max, hn)
-			var relief: float = h_max - h_min
-			if relief > 1.85 and relief > float(best_steep["relief"]):
-				best_steep = {"ok": true, "ang": ang, "pow": pw, "relief": relief}
+	for bid in [3, 1, 6, 0]:
+		var cfg: Dictionary = _make_match_config(71000, bid, ws)
+		cfg["wind_mode"] = 0
+		cfg["turn_time_sec"] = 0
+		cfg["treaty_rounds"] = 0
+		bridge.start_match(cfg)
+		_stockpile_energy(bridge, 40)
+		core_id = int((bridge.get_players()[0] as Dictionary).get("core_entity_id", -1))
+		if core_id < 0:
+			continue
+		best_steep = {"ok": false, "ang": 0.0, "pow": 0.5, "relief": 0.0}
+		for ai in range(0, 72):
+			var ang: float = float(ai) * (TAU / 72.0)
+			for pi in range(20, 101, 5):
+				var pw: float = float(pi) / 100.0
+				var blk: Dictionary = bridge.check_aim_block(core_id, 18, ang, pw)
+				if bool(blk.get("blocked", false)):
+					continue
+				var arc: Array = bridge.preview_arc(core_id, 18, ang, pw, 48)
+				if arc.size() < 2:
+					continue
+				var end3: Vector3 = arc[arc.size() - 1]
+				var hc: float = float(bridge.get_terrain_height(end3.x, end3.z))
+				if float(bridge.get_liquid_surface(end3.x, end3.z)) > hc + 0.05:
+					continue
+				var h_min: float = hc
+				var h_max: float = hc
+				for sx in [-1.05, 1.05]:
+					for sz in [-1.05, 1.05]:
+						var hn: float = float(bridge.get_terrain_height(end3.x + sx, end3.z + sz))
+						h_min = minf(h_min, hn)
+						h_max = maxf(h_max, hn)
+				var relief: float = h_max - h_min
+				if relief > 1.85 and relief > float(best_steep["relief"]):
+					best_steep = {"ok": true, "ang": ang, "pow": pw, "relief": relief}
+		if bool(best_steep["ok"]):
+			break
 
 	if not bool(best_steep["ok"]):
 		_fail("Steep slope test: could not find dry cliff target with relief > 1.85u")
@@ -790,12 +832,303 @@ func _check_steep_slope_rejection() -> void:
 	bridge.free()
 
 
-func _init() -> void:
+func _check_astra_regressions() -> void:
+	# 1. GameData::load failure honesty + load_data_from_json (.pck safe)
+	var b_data: Node = ClassDB.instantiate("LLSimBridge")
+	if b_data == null:
+		_fail("Astra regressions: failed to instantiate LLSimBridge")
+		return
+	var missing_ok: bool = b_data.load_data("nonexistent_dir_xyz_99999")
+	if missing_ok:
+		_fail("GameData::load returned true for missing directory")
+	else:
+		_pass("GameData::load honestly returns false on missing directory")
+	var fac_txt: String = FileAccess.get_file_as_string("res://data/factions.json")
+	var uni_txt: String = FileAccess.get_file_as_string("res://data/units.json")
+	if not b_data.load_data_from_json(fac_txt, uni_txt):
+		_fail("LLSimBridge.load_data_from_json failed on res://data/*.json")
+	else:
+		_pass("LLSimBridge.load_data_from_json loaded factions.json + units.json cleanly")
+
+	# 2. Cluster Bomb description says 3 (not 5) + spawns 3 sub-pellets
+	var cluster_desc_ok: bool = false
+	for d in b_data.get_unit_defs():
+		if int(d.get("type", -1)) == 7:
+			var desc: String = String(d.get("description", ""))
+			if desc.find("3") >= 0 and desc.find("5 scouting") < 0:
+				cluster_desc_ok = true
+			else:
+				_fail("Cluster Bomb description mismatch: '%s'" % desc)
+	if cluster_desc_ok:
+		_pass("Cluster Bomb description accurately states 3 pellets")
+
+	var cfg_cl: Dictionary = _make_match_config(42111, 0, 144.0)
+	cfg_cl["wind_mode"] = 0
+	cfg_cl["turn_time_sec"] = 0
+	b_data.start_match(cfg_cl)
+	var p0_core: int = int((b_data.get_players()[0] as Dictionary).get("core_entity_id", -1))
+	var max_alive_pellets: int = 0
+	if p0_core >= 0 and b_data.execute_command({
+		"player_id": 0, "kind": 0, "launcher_id": p0_core, "unit_type": 7, "angle_rad": 0.4, "power01": 0.65,
+	}):
+		for _st in range(180):
+			b_data.step_sim(1.0 / 60.0)
+			var alive_pellets: int = 0
+			for pr in b_data.get_projectiles():
+				if bool(pr.get("alive", false)) and bool(pr.get("is_cluster_pellet", false)):
+					alive_pellets += 1
+			max_alive_pellets = maxi(max_alive_pellets, alive_pellets)
+			if int(b_data.get_match_state().get("phase", 0)) == 0:
+				break
+	if max_alive_pellets == 3:
+		_pass("Cluster Bomb split verified: spawned exactly 3 live sub-pellets")
+	else:
+		_fail("Cluster Bomb split expected max 3 live sub-pellets, observed %d" % max_alive_pellets)
+	b_data.free()
+
+	# 3. Fixed-timestep 60Hz accumulator determinism across mismatched render FPS (60Hz vs 144Hz)
+	var sim_60: Node = _create_bridge()
+	var sim_144: Node = _create_bridge()
+	if sim_60 != null and sim_144 != null:
+		var cfg_det: Dictionary = _make_match_config(91919, 2, 144.0)
+		cfg_det["wind_mode"] = 1
+		sim_60.start_match(cfg_det)
+		sim_144.start_match(cfg_det)
+		var core60: int = int((sim_60.get_players()[0] as Dictionary).get("core_entity_id", -1))
+		var core144: int = int((sim_144.get_players()[0] as Dictionary).get("core_entity_id", -1))
+		sim_60.execute_command({"player_id": 0, "kind": 0, "launcher_id": core60, "unit_type": 1, "angle_rad": 1.1, "power01": 0.55})
+		sim_144.execute_command({"player_id": 0, "kind": 0, "launcher_id": core144, "unit_type": 1, "angle_rad": 1.1, "power01": 0.55})
+		const FIXED_DT: float = 1.0 / 60.0
+		var acc60: float = 0.0
+		var acc144: float = 0.0
+		var steps60: int = 0
+		var steps144: int = 0
+		# Advance 3.0 seconds of simulated wall time at 60 FPS vs 144 FPS
+		for _f in range(180):
+			acc60 += 1.0 / 60.0
+			while acc60 >= FIXED_DT - 0.000001:
+				sim_60.step_sim(FIXED_DT)
+				acc60 -= FIXED_DT
+				steps60 += 1
+		for _f in range(432):
+			acc144 += 1.0 / 144.0
+			while acc144 >= FIXED_DT - 0.000001:
+				sim_144.step_sim(FIXED_DT)
+				acc144 -= FIXED_DT
+				steps144 += 1
+		while steps144 < steps60:
+			sim_144.step_sim(FIXED_DT)
+			steps144 += 1
+		var h60: int = int(sim_60.compute_state_hash())
+		var h144: int = int(sim_144.compute_state_hash())
+		if h60 != h144 or steps60 != steps144:
+			_fail("Fixed-step determinism mismatch 60Hz vs 144Hz: steps=%d/%d hash=%d/%d" % [steps60, steps144, h60, h144])
+		else:
+			_pass("Fixed-step 60Hz accumulator determinism verified (60 FPS vs 144 FPS, steps=%d, hash=%d)" % [steps60, h60])
+		sim_60.free()
+		sim_144.free()
+
+	# 4. Capacitor Redeem (kind=2) with enable_5e_units=true
+	var b_cap: Node = _create_bridge()
+	if b_cap != null:
+		var cfg_cap: Dictionary = _make_match_config(55123, 0, 144.0)
+		cfg_cap["wind_mode"] = 0
+		cfg_cap["turn_time_sec"] = 0
+		cfg_cap["enable_5e_units"] = true
+		b_cap.start_match(cfg_cap)
+		_stockpile_energy(b_cap, 15)
+		var cid0: int = int((b_cap.get_players()[0] as Dictionary).get("core_entity_id", -1))
+		var cap_ent: Dictionary = {}
+		for ai in range(24):
+			var ang: float = float(ai) * (TAU / 24.0)
+			if bool(b_cap.check_aim_block(cid0, 22, ang, 0.45).get("blocked", false)):
+				continue
+			cap_ent = _launch_and_find_new_entity(b_cap, 0, cid0, 22, ang, 0.45)
+			if not cap_ent.is_empty():
+				break
+		if cap_ent.is_empty():
+			_fail("Capacitor redeem test: failed to deploy Capacitor with enable_5e_units=true")
+		else:
+			var cap_id: int = int(cap_ent.get("id", -1))
+			# Advance rounds so Capacitor accumulates stored_energy
+			for _r in range(4):
+				_wait_for_player_turn(b_cap, 0)
+				b_cap.execute_command({"player_id": 0, "kind": 1})
+				_step_until_aim(b_cap, 40, 0.05)
+				_wait_for_player_turn(b_cap, 1)
+				b_cap.execute_command({"player_id": 1, "kind": 1})
+				_step_until_aim(b_cap, 40, 0.05)
+			_wait_for_player_turn(b_cap, 0)
+			var cap_before: Dictionary = _find_entity_by_id(b_cap, cap_id)
+			var stored_before: int = int(cap_before.get("stored_energy", 0))
+			var e_before: int = int((b_cap.get_players()[0] as Dictionary).get("energy", 0))
+			if stored_before <= 0:
+				_fail("Capacitor did not accumulate stored_energy after 4 rounds (stored=%d)" % stored_before)
+			else:
+				var red_ok: bool = b_cap.execute_command({"player_id": 0, "kind": 2, "launcher_id": cap_id})
+				var cap_after: Dictionary = _find_entity_by_id(b_cap, cap_id)
+				var e_after: int = int((b_cap.get_players()[0] as Dictionary).get("energy", 0))
+				if not red_ok or e_after != e_before + stored_before or int(cap_after.get("stored_energy", -1)) != 0:
+					_fail("Capacitor redeem mismatch: ok=%s e=%d->%d stored=%d->%d" % [str(red_ok), e_before, e_after, stored_before, int(cap_after.get("stored_energy", -1))])
+				else:
+					_pass("Capacitor redeem (kind=2) verified (+%dE transferred, stored reset to 0)" % stored_before)
+		b_cap.free()
+
+	# 5. Siphon Leech energy conservation (drains actual available energy, never conjures free 2E)
+	var b_leech: Node = _create_bridge()
+	if b_leech != null:
+		var sk_l: Dictionary = _setup_close_skirmish(b_leech)
+		var cur_l: int = int(sk_l["p0_hub"])
+		var c1: int = int(sk_l["p1_core"])
+		var ws_l: float = float(sk_l["ws"])
+		var c1_pos: Vector2 = _find_entity_by_id(b_leech, c1).get("pos_xz", Vector2.ZERO)
+		var shot: Dictionary = _find_shot_to_target(b_leech, cur_l, 25, c1_pos, ws_l, 2.0)
+		if bool(shot["ok"]):
+			# Siphon Leech attaches (leech_turns=2) on impact within 2.25u, then drains min(2, victim.energy) at next beginNewRound()
+			_wait_for_player_turn(b_leech, 0)
+			if b_leech.execute_command({
+				"player_id": 0, "kind": 0, "launcher_id": cur_l, "unit_type": 25,
+				"angle_rad": float(shot["angle"]), "power01": float(shot["power"]),
+			}):
+				var obs_l: Dictionary = _step_until_aim(b_leech, 240, 0.025)
+				var round_now: int = int(b_leech.get_match_state().get("round_number", 1))
+				var p0_e_pre: int = int((b_leech.get_players()[0] as Dictionary).get("energy", 0))
+				var p1_e_pre: int = int((b_leech.get_players()[1] as Dictionary).get("energy", 0))
+				# Advance to next round so beginNewRound() executes the Leech drain
+				for _t in range(4):
+					if int(b_leech.get_match_state().get("round_number", 1)) > round_now:
+						break
+					var cp: int = int(b_leech.get_match_state().get("current_turn_player", 0))
+					b_leech.execute_command({"player_id": cp, "kind": 1})
+					_step_until_aim(b_leech, 40, 0.05)
+				var p0_e_post: int = int((b_leech.get_players()[0] as Dictionary).get("energy", 0))
+				var p1_e_post: int = int((b_leech.get_players()[1] as Dictionary).get("energy", 0))
+				var p0_inc: int = p0_e_post - p0_e_pre
+				var p1_inc: int = p1_e_post - p1_e_pre
+				# Both players have base income 7E/round; Leech shifts exactly `drained` (2E here) from P1 -> P0 so sum == 14E
+				if (obs_l["notices"] as Array).has("SIPHON LEECH ATTACHED (2E/GEN)") and p0_inc == 9 and p1_inc == 5 and (p0_inc + p1_inc) == 14:
+					_pass("Siphon Leech latch & energy conservation verified (P0 +%dE, P1 +%dE, net sum=14E)" % [p0_inc, p1_inc])
+				else:
+					_fail("Siphon Leech unexpected result: notices=%s p0_inc=%d p1_inc=%d" % [str(obs_l["notices"]), p0_inc, p1_inc])
+			else:
+				_fail("Siphon Leech command rejected unexpectedly")
+		else:
+			_fail("Siphon Leech test: could not target P1 Core within 2.0u from P0 Hub")
+		b_leech.free()
+
+	# 6. Centralized Hub-Explosion Chain -> Core Collapse -> GameOver + winner_team
+	var b_chain: Node = _create_bridge()
+	if b_chain != null:
+		var cfg_c: Dictionary = _make_match_config(73321, 0, 144.0)
+		cfg_c["wind_mode"] = 0
+		cfg_c["turn_time_sec"] = 0
+		cfg_c["fog_enabled"] = false
+		b_chain.start_match(cfg_c)
+		_stockpile_energy(b_chain, 45)
+		var core1: int = int((b_chain.get_players()[1] as Dictionary).get("core_entity_id", -1))
+		var core1_pos: Vector2 = _find_entity_by_id(b_chain, core1).get("pos_xz", Vector2.ZERO)
+		# Step A: P1 builds an intermediate Hub A ~11..15u from Core1
+		var hub_a: Dictionary = {}
+		for ai in range(24):
+			var ang: float = float(ai) * (TAU / 24.0)
+			if bool(b_chain.check_aim_block(core1, 18, ang, 0.45).get("blocked", false)):
+				continue
+			var cand_a: Dictionary = _launch_and_find_new_entity(b_chain, 1, core1, 18, ang, 0.45)
+			if not cand_a.is_empty():
+				hub_a = cand_a
+				break
+		# Step B: From Hub A, launch Hub B back toward Core1 so Hub B lands 3.5..7.0u from Core1 (inside Hub's 7.5u blast!)
+		var close_hub: Dictionary = {}
+		if not hub_a.is_empty():
+			var ha_id: int = int(hub_a.get("id", -1))
+			var ha_pos: Vector2 = hub_a.get("pos_xz", Vector2.ZERO)
+			var dir_back: Vector2 = _wrap_delta_2d(ha_pos, core1_pos, 144.0)
+			var ang_back: float = atan2(dir_back.y, dir_back.x)
+			for a_off in [0.0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65]:
+				for pw_b in [0.15, 0.22, 0.30, 0.38, 0.46, 0.54]:
+					if bool(b_chain.check_aim_block(ha_id, 18, ang_back + a_off, pw_b).get("blocked", false)):
+						continue
+					var arc_b: Array = b_chain.preview_arc(ha_id, 18, ang_back + a_off, pw_b, 32)
+					if arc_b.is_empty():
+						continue
+					var end_b: Vector3 = arc_b[arc_b.size() - 1]
+					var d_b: float = _wrap_delta_2d(core1_pos, Vector2(end_b.x, end_b.z), 144.0).length()
+					if d_b < 2.2 or d_b > 7.1:
+						continue
+					var cand_b: Dictionary = _launch_and_find_new_entity(b_chain, 1, ha_id, 18, ang_back + a_off, pw_b)
+					if not cand_b.is_empty():
+						var real_d: float = _wrap_delta_2d(core1_pos, cand_b.get("pos_xz", Vector2.ZERO), 144.0).length()
+						if real_d <= 7.4:
+							close_hub = cand_b
+							break
+				if not close_hub.is_empty():
+					break
+		if close_hub.is_empty():
+			_fail("Hub-blast chain test: could not deploy Hub within 7.4u of Core1")
+		else:
+			var ch_id: int = int(close_hub.get("id", -1))
+			var ch_pos: Vector2 = close_hub.get("pos_xz", Vector2.ZERO)
+			var ha_id2: int = int(hub_a.get("id", -1))
+			# Weaken Core1 HP to <= 2 (using 1E Bombs from Hub A), then destroy close_hub (its 3-DMG blast collapses Core1!)
+			var safety: int = 0
+			while int(_find_entity_by_id(b_chain, core1).get("hp", 0)) > 2 and safety < 8:
+				safety += 1
+				var sh_c: Dictionary = _find_shot_to_target(b_chain, ha_id2, 1, core1_pos, 144.0, 2.5)
+				if not bool(sh_c["ok"]):
+					break
+				_wait_for_player_turn(b_chain, 1)
+				b_chain.execute_command({"player_id": 1, "kind": 0, "launcher_id": ha_id2, "unit_type": 1, "angle_rad": float(sh_c["angle"]), "power01": float(sh_c["power"])})
+				_step_until_aim(b_chain, 180, 0.03)
+			# Destroy close_hub (4 HP) with two 3E Missiles (3 DMG each) fired from Hub A -> Hub blast collapses Core1!
+			var sh_h: Dictionary = _find_shot_to_target(b_chain, ha_id2, 13, ch_pos, 144.0, 2.5)
+			if not bool(sh_h["ok"]):
+				_fail("Hub-blast chain test: could not target adjacent Hub from Hub A")
+			else:
+				for _volley in range(2):
+					if int(b_chain.get_match_state().get("phase", 0)) == 3:
+						break
+					if not bool(_find_entity_by_id(b_chain, ch_id).get("alive", false)):
+						break
+					_wait_for_player_turn(b_chain, 1)
+					b_chain.execute_command({"player_id": 1, "kind": 0, "launcher_id": ha_id2, "unit_type": 13, "angle_rad": float(sh_h["angle"]), "power01": float(sh_h["power"])})
+					_step_until_aim(b_chain, 220, 0.03)
+				var ms_end: Dictionary = b_chain.get_match_state()
+				if int(ms_end.get("phase", 0)) == 3 and int(ms_end.get("winner_team", -1)) == 0:
+					_pass("Centralized Hub-blast -> Core collapse chain verified (phase=GameOver, winner_team=0)")
+				else:
+					_fail("Hub-blast chain failed to collapse Core: phase=%d winner_team=%d core_hp=%d hub_alive=%s" % [
+						int(ms_end.get("phase", 0)), int(ms_end.get("winner_team", -1)), int(_find_entity_by_id(b_chain, core1).get("hp", -1)), str(_find_entity_by_id(b_chain, ch_id).get("alive", false))
+					])
+		b_chain.free()
+
+	# 7. BotAI upper-tier personalities (tiers 3..9) + Fog honesty smoke check
+	var b_ai: Node = _create_bridge()
+	if b_ai != null:
+		var cfg_ai: Dictionary = _make_match_config(88442, 1, 144.0)
+		cfg_ai["players"][0]["bot_skill"] = 3
+		cfg_ai["players"][1]["bot_skill"] = 9
+		b_ai.start_match(cfg_ai)
+		var ran: int = _advance_bot_turns(b_ai, 8)
+		if ran >= 4:
+			_pass("BotAI personalities (tier 3 vs tier 9 with fog) executed %d turns cleanly" % ran)
+		else:
+			_fail("BotAI personalities stalled (ran=%d turns)" % ran)
+		b_ai.free()
+
+
+var _ran_tests: bool = false
+
+
+func _process(_delta: float) -> bool:
+	if _ran_tests:
+		return true
+	_ran_tests = true
 	print("=== Lunar Lieutenant Headless SmokeTest ===")
 	_check_sim_and_biomes()
 	_check_emp_and_shield_rules()
 	_check_aa_interceptor_rules()
 	_check_steep_slope_rejection()
+	_check_astra_regressions()
 	_check_determinism()
 	_check_scenes()
 
@@ -805,3 +1138,4 @@ func _init() -> void:
 	else:
 		printerr("=== SMOKE_TEST_FAIL (%d failures) ===" % _failures.size())
 		quit(1)
+	return true

@@ -23,51 +23,9 @@ func _init() -> void:
 
 	var built := 0
 
-	# 1. Four Faction Command Cores (SpotLight3D at exact physical floodlamp pods)
-	built += _save_scene("CoreIronworks", _build_core_ironworks())
-	built += _save_scene("CoreBiosphere", _build_core_biosphere())
+	# 1. Remaining procedural Faction Command Cores (all Ironworks & Biosphere units are Blender-imported)
 	built += _save_scene("CoreAetherium", _build_core_aetherium())
 	built += _save_scene("CoreRustbelt", _build_core_rustbelt())
-
-	# 2. Auxiliary Hub (4 diagonal floodlamp SpotLight3Ds)
-	built += _save_scene("Hub", _build_hub())
-
-	# 3. Relay Tower (1 rotating top SpotLight3D searchlight)
-	built += _save_scene("Tower", _build_tower())
-
-	# 4. Soft OmniLight3D core glow buildings
-	built += _save_scene("Collector", _build_collector())
-	built += _save_scene("CollectorGeothermal", _build_collector_geothermal())
-	built += _save_scene("Shield", _build_shield())
-	built += _save_scene("Capacitor", _build_omni_unit("Capacitor", "capacitor", "capacitor", Vector3(0, 0.72, 0), 5.0, 1.6))
-	built += _save_scene("DroneBay", _build_omni_unit("DroneBay", "drone_bay", "drone_bay", Vector3(0, 0.56, 0), 4.5, 1.4))
-
-	# 5. Compact rim OmniLight3D work-glow structures (with articulated slewing turrets)
-	built += _save_scene("Offense", _build_turret_unit("Offense", "cannon", "cannon_turret", "offense", Vector3(0, 0.48, 0), Vector3(0, 0.85, 0.15), 4.2, 1.2))
-	built += _save_scene("Mortar", _build_turret_unit("Mortar", "mortar_hub", "mortar_hub_turret", "mortar", Vector3(0, 0.54, 0), Vector3(0, 0.90, 0.0), 4.2, 1.2))
-	built += _save_scene("AntiAir", _build_turret_unit("AntiAir", "flak", "flak_turret", "antiair", Vector3(0, 0.36, 0), Vector3(0, 0.78, 0.0), 3.6, 1.1))
-	built += _save_scene("Bridge", _build_omni_unit("Bridge", "bridge", "bridge", Vector3(0, 0.34, 0.0), 3.4, 0.85))
-
-	# 6. Tesla Pylon (flickering electric OmniLight3D + rotating upper capacitor crown)
-	built += _save_scene("Pylon", _build_pylon())
-
-	# 7. Remaining structures, deployables & key projectiles
-	built += _save_scene("Balloon", _build_omni_unit("Balloon", "scout", "generic", Vector3(0, -0.52, 0.02), 5.0, 1.3))
-	built += _save_scene("Crawler", _build_omni_unit("Crawler", "crawler", "generic", Vector3(0, 0.54, 0.54), 3.2, 0.9))
-	built += _save_scene("Spike", _build_omni_unit("Spike", "spike", "projectile", Vector3(0, 0.0, 0.0), 6.5, 2.2))
-	built += _save_scene("Mine", _build_omni_unit("Mine", "mine", "generic", Vector3(0, 0.32, 0.0), 2.4, 0.7))
-
-	built += _save_scene("Bomb", _build_simple_unit("Bomb", "shell", "projectile"))
-	built += _save_scene("Cluster", _build_simple_unit("Cluster", "cluster", "projectile"))
-	built += _save_scene("Repair", _build_repair())
-	built += _save_scene("Reclaim", _build_omni_unit("Reclaim", "reclaim", "projectile", Vector3(0, 0.18, 0), 2.6, 0.9))
-	built += _save_scene("Emp", _build_omni_unit("Emp", "emp", "projectile", Vector3(0, 0.0, 0), 3.8, 1.4))
-	built += _save_scene("Missile", _build_omni_unit("Missile", "missile", "projectile", Vector3(0, -0.40, 0), 3.5, 1.3))
-	built += _save_scene("Virus", _build_omni_unit("Virus", "virus", "projectile", Vector3(0, 0.0, 0), 3.2, 1.2))
-	built += _save_scene("Flare", _build_omni_unit("Flare", "flare", "projectile", Vector3(0, 0.0, 0), 7.0, 2.5))
-	built += _save_scene("Thumper", _build_thumper())
-	built += _save_scene("Tsar", _build_omni_unit("Tsar", "bunker_buster", "projectile", Vector3(0, -0.44, 0), 3.6, 1.4))
-	built += _save_scene("Leech", _build_omni_unit("Leech", "leech", "projectile", Vector3(0, 0.04, 0), 3.0, 1.1))
 
 	print("Generated %d editable unit .tscn scenes in %s" % [built, SCENE_DIR])
 	quit(0)

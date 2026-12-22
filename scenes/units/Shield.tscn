@@ -3,26 +3,27 @@
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_ault7"]
 [ext_resource type="ArrayMesh" path="res://assets/meshes/shield.tres" id="2_u7tew"]
 [ext_resource type="ArrayMesh" path="res://assets/meshes/shield_spinner.tres" id="3_35j75"]
-[ext_resource type="Material" path="res://assets/meshes/materials/mat_shield_dome.tres" id="4_b0h5p"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_field_sphere.tres" id="5_x1lqo"]
+[ext_resource type="Material" path="res://assets/meshes/materials/mat_shield_dome_biosphere.tres" id="4_b0h5p"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_geodesic_dome.tres" id="5_x1lqo"]
 
 [node name="Shield" type="Node3D"]
 script = ExtResource("1_ault7")
 unit_role = "shield"
+has_perimeter_coils = true
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_u7tew")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.62, 0)
-light_energy = 1.8
-light_volumetric_fog_energy = 0.55
-omni_range = 5.5
-omni_attenuation = 1.5
-
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.64, 0)
 mesh = ExtResource("3_35j75")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+light_energy = 1.55
+light_volumetric_fog_energy = 0.5
+omni_range = 4.8
+omni_attenuation = 1.45
 
 [node name="ShieldDome" type="MeshInstance3D" parent="."]
 transform = Transform3D(10.5, 0, 0, 0, 7.56, 0, 0, 0, 10.5, 0, 0, 0)

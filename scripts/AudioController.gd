@@ -529,7 +529,52 @@ func _load_sfx_or(key: String, fallback: Callable) -> AudioStream:
 	return fallback.call()
 
 
+const CLIP_CACHE_VERSION := 1
+
+
+func _clip_cache_path() -> String:
+	var t: int = FileAccess.get_modified_time("res://scripts/AudioController.gd")
+	return "user://sfx_cache_v%d_%d.bin" % [CLIP_CACHE_VERSION, t]
+
+
 func _build_clips() -> void:
+	# Synthesis is expensive; cache the finished clips on disk so later launches load instantly.
+	var path: String = _clip_cache_path()
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			var data: Variant = f.get_var()
+			if typeof(data) == TYPE_DICTIONARY and not data.is_empty():
+				var ok: bool = true
+				var loaded: Dictionary = {}
+				for k in data:
+					var d: Dictionary = data[k]
+					var w := AudioStreamWAV.new()
+					w.format = int(d["format"]) as AudioStreamWAV.Format
+					w.mix_rate = int(d["mix_rate"])
+					w.stereo = bool(d["stereo"])
+					w.data = d["data"]
+					w.loop_mode = int(d["loop_mode"]) as AudioStreamWAV.LoopMode
+					w.loop_begin = int(d["loop_begin"])
+					w.loop_end = int(d["loop_end"])
+					loaded[k] = w
+				if ok:
+					_clips = loaded
+					return
+	_build_clips_synth()
+	var out: Dictionary = {}
+	for k in _clips:
+		var w: AudioStreamWAV = _clips[k] as AudioStreamWAV
+		if w == null:
+			return # unknown stream type: don't cache
+		out[k] = {"format": int(w.format), "mix_rate": w.mix_rate, "stereo": w.stereo, "data": w.data,
+			"loop_mode": int(w.loop_mode), "loop_begin": w.loop_begin, "loop_end": w.loop_end}
+	var wf := FileAccess.open(path, FileAccess.WRITE)
+	if wf != null:
+		wf.store_var(out)
+
+
+func _build_clips_synth() -> void:
 	_clips["launch"] = _synth_launch()
 	_clips["launch_weapon"] = _load_sfx_or("launch_weapon", _synth_launch_weapon)
 	_clips["repair_launch"] = _load_sfx_or("repair_launch", _synth_repair_launch)

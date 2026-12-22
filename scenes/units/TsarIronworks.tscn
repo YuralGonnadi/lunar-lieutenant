@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_5tlc6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster_ironworks.tres" id="2_gv1hv"]
+
+[node name="TsarIronworks" type="Node3D"]
+script = ExtResource("1_5tlc6")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_gv1hv")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.44, 0)
+light_energy = 1.35
+light_volumetric_fog_energy = 0.5
+omni_range = 3.6
+omni_attenuation = 1.45

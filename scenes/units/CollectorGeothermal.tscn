@@ -2,8 +2,8 @@
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_hd5fw"]
 [ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal.tres" id="2_tj736"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_piston.tres" id="3_ssfpy"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_spinner.tres" id="4_rsy5m"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_spinner.tres" id="3_ssfpy"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_piston.tres" id="4_rsy5m"]
 
 [node name="CollectorGeothermal" type="Node3D"]
 script = ExtResource("1_hd5fw")
@@ -12,17 +12,16 @@ unit_role = "collector"
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_tj736")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
-light_energy = 1.8
-light_volumetric_fog_energy = 0.55
-omni_range = 5.8
-omni_attenuation = 1.5
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.22, 0)
+mesh = ExtResource("3_ssfpy")
 
 [node name="AnimPiston" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
-mesh = ExtResource("3_ssfpy")
-
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.18, 0)
 mesh = ExtResource("4_rsy5m")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
+light_energy = 1.6
+light_volumetric_fog_energy = 0.5
+omni_attenuation = 1.45

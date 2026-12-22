@@ -12,49 +12,12 @@ unit_role = "hub"
 mesh = ExtResource("2_68gh1")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4528, 0)
 mesh = ExtResource("3_vbtp7")
 
-[node name="Floodlamp0" type="SpotLight3D" parent="."]
-transform = Transform3D(-0.7071068, 0.23581097, -0.6666282, 0, 0.9427547, 0.3334871, 0.7071067, 0.235811, -0.6666283, 0.8202439, 0.42, 0.8202439)
-light_energy = 2.1
-light_volumetric_fog_energy = 1.15
-shadow_enabled = true
-shadow_bias = 0.06
-spot_range = 9.5
-spot_attenuation = 1.4
-spot_angle = 42.0
-spot_angle_attenuation = 0.7
-
-[node name="Floodlamp1" type="SpotLight3D" parent="."]
-transform = Transform3D(0.70710665, 0.23581102, -0.66662836, 0, 0.9427547, 0.3334871, 0.7071069, -0.23581094, 0.6666281, 0.8202439, 0.42, -0.8202439)
-light_energy = 2.1
-light_volumetric_fog_energy = 1.15
-shadow_enabled = true
-shadow_bias = 0.06
-spot_range = 9.5
-spot_attenuation = 1.4
-spot_angle = 42.0
-spot_angle_attenuation = 0.7
-
-[node name="Floodlamp2" type="SpotLight3D" parent="."]
-transform = Transform3D(0.70710677, -0.23581098, 0.66662824, 0, 0.9427547, 0.3334871, -0.70710677, -0.23581098, 0.66662824, -0.8202439, 0.42, -0.8202439)
-light_energy = 2.1
-light_volumetric_fog_energy = 1.15
-shadow_enabled = true
-shadow_bias = 0.06
-spot_range = 9.5
-spot_attenuation = 1.4
-spot_angle = 42.0
-spot_angle_attenuation = 0.7
-
-[node name="Floodlamp3" type="SpotLight3D" parent="."]
-transform = Transform3D(-0.7071066, -0.23581105, 0.6666284, 0, 0.9427547, 0.3334871, -0.707107, 0.23581092, -0.66662806, -0.8202439, 0.42, 0.8202439)
-light_energy = 2.1
-light_volumetric_fog_energy = 1.15
-shadow_enabled = true
-shadow_bias = 0.06
-spot_range = 9.5
-spot_attenuation = 1.4
-spot_angle = 42.0
-spot_angle_attenuation = 0.7
+[node name="DomeInteriorLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0)
+light_energy = 1.2
+light_volumetric_fog_energy = 0.55
+omni_range = 3.2
+omni_attenuation = 1.45

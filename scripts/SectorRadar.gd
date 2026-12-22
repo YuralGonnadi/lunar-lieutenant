@@ -112,6 +112,20 @@ var _tex_initialized: bool = false
 var _weather_active: bool = false
 var _weather_color: Color = Color(1.0, 0.78, 0.22)
 var _weather_pulse_t: float = 0.0
+var _using_shared_textures: bool = false
+var _last_uniform_biome: int = -1
+var _last_uniform_fog: int = -1
+var _last_uniform_yaw: float = -9999.0
+var _last_draw_state_ver: int = -2
+var _last_draw_viewer: int = -1
+var _last_draw_biome: int = -1
+var _last_draw_fog: int = -1
+var _last_draw_cam_xz: Vector2 = Vector2(-9999.0, -9999.0)
+var _last_draw_cam_yaw: float = -9999.0
+var _last_draw_cam_dist: float = -9999.0
+var _last_draw_size: Vector2 = Vector2(-1.0, -1.0)
+var _draw_fwd: Vector2 = Vector2(0.0, -1.0)
+var _draw_right: Vector2 = Vector2(1.0, 0.0)
 
 
 func _ready() -> void:
@@ -151,6 +165,20 @@ func set_weather_state(active: bool, accent: Color = Color(1.0, 0.78, 0.22)) -> 
 		queue_redraw()
 
 
+func set_shared_textures(hf_tex: ImageTexture, liq_tex: ImageTexture) -> void:
+	if hf_tex != null:
+		_hf_tex = hf_tex
+		if _radar_mat != null:
+			_radar_mat.set_shader_parameter("u_height_fog_tex", _hf_tex)
+	if liq_tex != null:
+		_liq_tex = liq_tex
+		if _radar_mat != null:
+			_radar_mat.set_shader_parameter("u_liquid_tex", _liq_tex)
+	_using_shared_textures = (hf_tex != null and liq_tex != null)
+	if _using_shared_textures:
+		_tex_initialized = true
+
+
 func _ensure_gpu_textures(hf_img: Image, liq_img: Image) -> void:
 	if hf_img != null and not hf_img.is_empty():
 		if _hf_tex == null or _hf_tex.get_width() != hf_img.get_width() or _hf_tex.get_height() != hf_img.get_height():
@@ -171,6 +199,7 @@ func _ensure_gpu_textures(hf_img: Image, liq_img: Image) -> void:
 
 func set_static_preview_images(hf_img: Image, liq_img: Image, vents: Array, world_size: float, biome_id: int) -> void:
 	_preview_only = true
+	_using_shared_textures = false
 	_hf_image = hf_img
 	_vents = vents
 	_entities = []
@@ -181,7 +210,7 @@ func set_static_preview_images(hf_img: Image, liq_img: Image, vents: Array, worl
 	_cam_yaw_rad = 0.0
 	_fog_enabled = false
 	_ensure_gpu_textures(hf_img, liq_img)
-	_sync_shader_uniforms()
+	_sync_shader_uniforms(true)
 	queue_redraw()
 
 
@@ -199,7 +228,8 @@ func update_radar_data(
 	cam_yaw_rad: float,
 	cam_distance: float,
 	fog_enabled: bool = true,
-	terrain_dirty: bool = false
+	terrain_dirty: bool = false,
+	state_version: int = -1
 ) -> void:
 	_preview_only = false
 	_hf_image = terrain_hf_img
@@ -215,22 +245,49 @@ func update_radar_data(
 	_cam_distance = cam_distance
 	_fog_enabled = fog_enabled
 
-	if (terrain_dirty or not _tex_initialized) and terrain_hf_img != null and liquid_img != null:
+	if not _using_shared_textures and (terrain_dirty or not _tex_initialized) and terrain_hf_img != null and liquid_img != null:
 		_ensure_gpu_textures(terrain_hf_img, liquid_img)
 
-	_sync_shader_uniforms()
-	queue_redraw()
+	_sync_shader_uniforms(false)
+
+	var fog_i: int = 1 if _fog_enabled else 0
+	var need_redraw: bool = terrain_dirty \
+		or state_version < 0 or state_version != _last_draw_state_ver \
+		or _viewer_id != _last_draw_viewer \
+		or _biome_id != _last_draw_biome \
+		or fog_i != _last_draw_fog \
+		or _cam_focus_xz.distance_squared_to(_last_draw_cam_xz) > 1e-5 \
+		or absf(_cam_yaw_rad - _last_draw_cam_yaw) > 1e-5 \
+		or absf(_cam_distance - _last_draw_cam_dist) > 1e-4 \
+		or size != _last_draw_size
+	if need_redraw:
+		_last_draw_state_ver = state_version
+		_last_draw_viewer = _viewer_id
+		_last_draw_biome = _biome_id
+		_last_draw_fog = fog_i
+		_last_draw_cam_xz = _cam_focus_xz
+		_last_draw_cam_yaw = _cam_yaw_rad
+		_last_draw_cam_dist = _cam_distance
+		_last_draw_size = size
+		queue_redraw()
 
 
-func _sync_shader_uniforms() -> void:
+func _sync_shader_uniforms(force: bool = false) -> void:
 	if _radar_mat == null:
 		return
-	var pal: Dictionary = GameConstants.PLANETS[clampi(_biome_id, 0, GameConstants.PLANETS.size() - 1)]
-	_radar_mat.set_shader_parameter("u_ground_low", pal["low"])
-	_radar_mat.set_shader_parameter("u_ground_high", pal["high"])
-	_radar_mat.set_shader_parameter("u_crater_tint", pal["crater"])
-	_radar_mat.set_shader_parameter("u_cam_yaw", _cam_yaw_rad)
-	_radar_mat.set_shader_parameter("u_fog_enabled", 1.0 if _fog_enabled else 0.0)
+	var fog_i: int = 1 if _fog_enabled else 0
+	if force or _biome_id != _last_uniform_biome:
+		_last_uniform_biome = _biome_id
+		var pal: Dictionary = GameConstants.PLANETS[clampi(_biome_id, 0, GameConstants.PLANETS.size() - 1)]
+		_radar_mat.set_shader_parameter("u_ground_low", pal["low"])
+		_radar_mat.set_shader_parameter("u_ground_high", pal["high"])
+		_radar_mat.set_shader_parameter("u_crater_tint", pal["crater"])
+	if force or absf(_cam_yaw_rad - _last_uniform_yaw) > 1e-5:
+		_last_uniform_yaw = _cam_yaw_rad
+		_radar_mat.set_shader_parameter("u_cam_yaw", _cam_yaw_rad)
+	if force or fog_i != _last_uniform_fog:
+		_last_uniform_fog = fog_i
+		_radar_mat.set_shader_parameter("u_fog_enabled", 1.0 if _fog_enabled else 0.0)
 
 
 func _wrap_coord(v: float, ws: float) -> float:
@@ -276,19 +333,32 @@ func _sample_fog_at(wp: Vector2) -> float:
 func _get_wrapped_radar_points(wp: Vector2, margin: float) -> Array[Vector2]:
 	var pts: Array[Vector2] = []
 	var ws: float = _world_size
-	var map_center := Vector2(ws * 0.5, ws * 0.5)
-	var basis: Array[Vector2] = _basis_vectors()
-	var fwd: Vector2 = basis[0]
-	var right: Vector2 = basis[1]
-	var base_d: Vector2 = _wrap_delta_2d(map_center, wp, ws)
-	var sz: Vector2 = size
-	for ox in [-ws, 0.0, ws]:
-		for oy in [-ws, 0.0, ws]:
-			var d := Vector2(base_d.x + ox, base_d.y + oy)
-			var du: float = (d.x * right.x + d.y * right.y) / ws
-			var dv: float = -(d.x * fwd.x + d.y * fwd.y) / ws
+	var inv_ws: float = 1.0 / ws
+	var half: float = ws * 0.5
+	var base_dx: float = wp.x - half
+	var base_dy: float = wp.y - half
+	if base_dx > half:
+		base_dx -= ws
+	elif base_dx < -half:
+		base_dx += ws
+	if base_dy > half:
+		base_dy -= ws
+	elif base_dy < -half:
+		base_dy += ws
+	var fx: float = _draw_fwd.x
+	var fy: float = _draw_fwd.y
+	var rx: float = _draw_right.x
+	var ry: float = _draw_right.y
+	var sx: float = size.x
+	var sy: float = size.y
+	for ix in range(-1, 2):
+		var dx: float = base_dx + float(ix) * ws
+		for iy in range(-1, 2):
+			var dy: float = base_dy + float(iy) * ws
+			var du: float = (dx * rx + dy * ry) * inv_ws
+			var dv: float = -(dx * fx + dy * fy) * inv_ws
 			if absf(du) <= margin and absf(dv) <= margin:
-				pts.append(Vector2((0.5 + du) * sz.x, (0.5 + dv) * sz.y))
+				pts.append(Vector2((0.5 + du) * sx, (0.5 + dv) * sy))
 	return pts
 
 
@@ -344,6 +414,11 @@ func _extract_xz(item: Variant) -> Vector2:
 
 
 func _draw() -> void:
+	var s_yaw: float = sin(_cam_yaw_rad)
+	var c_yaw: float = cos(_cam_yaw_rad)
+	_draw_fwd = Vector2(-s_yaw, -c_yaw)
+	_draw_right = Vector2(c_yaw, -s_yaw)
+
 	# 0. Subtle tactical 4x4 grid hairlines for immediate spatial orientation
 	if not _preview_only:
 		var grid_col := Color(0.72, 0.86, 1.0, 0.09)
@@ -360,24 +435,25 @@ func _draw() -> void:
 				draw_line(ix + Vector2(-3.0, 0.0), ix + Vector2(3.0, 0.0), tick_col, 1.0)
 				draw_line(ix + Vector2(0.0, -3.0), ix + Vector2(0.0, 3.0), tick_col, 1.0)
 
-	# 1. Revealed Energy Pools — vivid glowing concentric violet rings with crisp border
+	# 1. Revealed Energy Pools — vivid glowing concentric violet rings scaled to pool size
 	for v in _vents:
 		var vpos: Vector2 = _extract_xz(v)
 		if _fog_enabled and _sample_fog_at(vpos) < 0.18:
 			continue
+		var r_scale: float = clampf((float(v.get("radius", 3.0)) / 3.0) if (v is Dictionary) else 1.0, 0.55, 1.80)
 		if _preview_only:
 			var u: float = _wrap_coord(vpos.x, _world_size) / _world_size
 			var w: float = _wrap_coord(vpos.y, _world_size) / _world_size
 			var mp := Vector2(u * size.x, w * size.y)
-			draw_circle(mp, 4.0, Color(0.58, 0.22, 0.96, 0.34))
-			draw_arc(mp, 3.2, 0.0, TAU, 16, Color(0.92, 0.70, 1.00, 0.95), 1.3, true)
-			draw_circle(mp, 1.6, Color(0.98, 0.88, 1.00, 1.0))
+			draw_circle(mp, 3.8 * r_scale, Color(0.58, 0.22, 0.96, 0.34))
+			draw_arc(mp, 3.0 * r_scale, 0.0, TAU, 16, Color(0.92, 0.70, 1.00, 0.95), 1.3, true)
+			draw_circle(mp, maxf(1.2, 1.5 * r_scale), Color(0.98, 0.88, 1.00, 1.0))
 		else:
 			for mp in _get_wrapped_radar_points(vpos, 0.485):
-				draw_circle(mp, 6.2, Color(0.62, 0.20, 1.00, 0.26))
-				draw_circle(mp, 4.2, Color(0.10, 0.03, 0.18, 0.88))
-				draw_arc(mp, 4.2, 0.0, TAU, 20, Color(0.88, 0.56, 1.00, 0.98), 1.6, true)
-				draw_circle(mp, 1.9, Color(0.98, 0.88, 1.00, 1.00))
+				draw_circle(mp, 5.8 * r_scale, Color(0.62, 0.20, 1.00, 0.26))
+				draw_circle(mp, 4.0 * r_scale, Color(0.10, 0.03, 0.18, 0.88))
+				draw_arc(mp, 4.0 * r_scale, 0.0, TAU, 20, Color(0.88, 0.56, 1.00, 0.98), 1.6, true)
+				draw_circle(mp, maxf(1.4, 1.8 * r_scale), Color(0.98, 0.88, 1.00, 1.00))
 
 	if _preview_only:
 		if show_grid_lines:

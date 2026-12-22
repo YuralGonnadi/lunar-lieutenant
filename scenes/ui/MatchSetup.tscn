@@ -81,7 +81,7 @@ custom_minimum_size = Vector2(180, 36)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 12
-text = "GRAPHICS: HIGH 4K"
+text = "GRAPHICS: HIGH"
 
 [node name="SetupBadgeBtn" type="Button" parent="RootMargin/RootVBox/HeaderBar"]
 unique_name_in_owner = true

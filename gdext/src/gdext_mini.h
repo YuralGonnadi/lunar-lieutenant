@@ -219,8 +219,10 @@ public:
 
 class Variant {
 public:
+    struct UninitTag {};
     OpaqueVariant raw{};
     Variant() { api().variant_new_nil(&raw); }
+    explicit Variant(UninitTag) noexcept {}
     ~Variant() { api().variant_destroy(&raw); }
 
     Variant(const Variant& o) { api().variant_new_copy(&raw, &o.raw); }
@@ -233,27 +235,23 @@ public:
     }
 
     static Variant from_bool(bool b) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         GDExtensionBool gb = b ? 1 : 0;
         api().from_bool(&v.raw, &gb);
         return v;
     }
     static Variant from_int(int64_t i) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         api().from_int(&v.raw, &i);
         return v;
     }
     static Variant from_float(double d) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         api().from_float(&v.raw, &d);
         return v;
     }
     static Variant from_string(const char* s) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         String gs(s);
         api().from_string(&v.raw, &gs.raw);
         return v;
@@ -262,25 +260,36 @@ public:
         return from_string(s.c_str());
     }
     static Variant from_vec2(float x, float y) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         Vec2 vv{x, y};
         api().from_vec2(&v.raw, &vv);
         return v;
     }
     static Variant from_vec3(float x, float y, float z) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         Vec3 vv{x, y, z};
         api().from_vec3(&v.raw, &vv);
         return v;
     }
     static Variant from_color(float r, float g, float b, float a = 1.0f) {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(UninitTag{});
         Color cc{r, g, b, a};
         api().from_color(&v.raw, &cc);
         return v;
+    }
+
+    static inline void write_bool(GDExtensionVariantPtr r_ret, bool b) {
+        if (!r_ret) return;
+        GDExtensionBool gb = b ? 1 : 0;
+        api().from_bool(r_ret, &gb);
+    }
+    static inline void write_int(GDExtensionVariantPtr r_ret, int64_t i) {
+        if (!r_ret) return;
+        api().from_int(r_ret, &i);
+    }
+    static inline void write_float(GDExtensionVariantPtr r_ret, double d) {
+        if (!r_ret) return;
+        api().from_float(r_ret, &d);
     }
 
     static bool read_bool(GDExtensionConstVariantPtr p, bool def = false) {
@@ -347,6 +356,63 @@ public:
     }
 };
 
+// Interned static string-literal Variant cache (zero Godot String heap allocs on repeated keys).
+// Explicitly destroyed during GDExtension module deinitialization before Godot tears down StringName/String pools.
+struct LiteralKeyTable {
+    static constexpr size_t CAP = 1024; // power of 2
+    struct Entry {
+        const char* lit = nullptr;
+        Variant* var = nullptr;
+    };
+    Entry entries[CAP]{};
+    std::vector<std::unique_ptr<Variant>> owned;
+
+    const Variant& get_literal(const char* lit) {
+        uintptr_t p = reinterpret_cast<uintptr_t>(lit);
+        size_t mask = CAP - 1;
+        size_t idx = ((p >> 3) ^ (p >> 12)) & mask;
+        for (size_t probe = 0; probe < CAP; ++probe) {
+            Entry& e = entries[(idx + probe) & mask];
+            if (e.lit == lit) return *e.var;
+            if (!e.lit) {
+                owned.push_back(std::make_unique<Variant>(Variant::from_string(lit)));
+                e.lit = lit;
+                e.var = owned.back().get();
+                return *e.var;
+            }
+        }
+        owned.push_back(std::make_unique<Variant>(Variant::from_string(lit)));
+        return *owned.back();
+    }
+
+    const Variant& intern_owned_string(const std::string& s) {
+        owned.push_back(std::make_unique<Variant>(Variant::from_string(s)));
+        return *owned.back();
+    }
+
+    void clear() {
+        for (size_t i = 0; i < CAP; ++i) {
+            entries[i].lit = nullptr;
+            entries[i].var = nullptr;
+        }
+        owned.clear();
+    }
+};
+
+inline LiteralKeyTable& key_table() {
+    static LiteralKeyTable t;
+    return t;
+}
+
+inline void shutdown_interned_variants() {
+    key_table().clear();
+}
+
+template <size_t N>
+inline const Variant& intern_lit(const char (&lit)[N]) {
+    return key_table().get_literal(lit);
+}
+
 class Array {
 public:
     OpaqueArray raw{};
@@ -369,6 +435,16 @@ public:
         api().array_push_back(&raw, args, nullptr, 1);
     }
 
+    void push_back_int(int64_t i) {
+        Variant v = Variant::from_int(i);
+        push_back(v);
+    }
+
+    void push_back_vec3(float x, float y, float z) {
+        Variant v = Variant::from_vec3(x, y, z);
+        push_back(v);
+    }
+
     int64_t size() const {
         int64_t n = 0;
         api().array_size(const_cast<OpaqueArray*>(&raw), nullptr, &n, 0);
@@ -380,10 +456,13 @@ public:
     }
 
     Variant to_variant() const {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(Variant::UninitTag{});
         api().from_array(&v.raw, const_cast<OpaqueArray*>(&raw));
         return v;
+    }
+
+    void write_to(GDExtensionVariantPtr r_ret) const {
+        if (r_ret) api().from_array(r_ret, const_cast<OpaqueArray*>(&raw));
     }
 
     static bool from_variant(GDExtensionConstVariantPtr p, Array& out) {
@@ -411,56 +490,174 @@ public:
         return *this;
     }
 
-    void set(const char* key, const Variant& val) {
-        Variant k = Variant::from_string(key);
+    // Fast direct-slot typed writers (write directly into Dictionary slot without temporary Variant copy)
+    void set_key(const Variant& k, const Variant& val) {
         GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
         if (slot) {
             api().variant_destroy(slot);
             api().variant_new_copy(slot, &val.raw);
         }
     }
-    void set(const char* key, bool b) { set(key, Variant::from_bool(b)); }
-    void set(const char* key, int i) { set(key, Variant::from_int(i)); }
-    void set(const char* key, int64_t i) { set(key, Variant::from_int(i)); }
-    void set(const char* key, float f) { set(key, Variant::from_float(f)); }
-    void set(const char* key, double d) { set(key, Variant::from_float(d)); }
-    void set(const char* key, const char* s) { set(key, Variant::from_string(s)); }
-    void set(const char* key, const std::string& s) { set(key, Variant::from_string(s)); }
-    void set(const char* key, const Array& a) { set(key, a.to_variant()); }
-    void set(const char* key, const Dictionary& d) { set(key, d.to_variant()); }
+    void set_key(const Variant& k, bool b) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            GDExtensionBool gb = b ? 1 : 0;
+            api().from_bool(slot, &gb);
+        }
+    }
+    void set_key(const Variant& k, int i) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            int64_t v = i;
+            api().from_int(slot, &v);
+        }
+    }
+    void set_key(const Variant& k, int64_t i) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            api().from_int(slot, &i);
+        }
+    }
+    void set_key(const Variant& k, float f) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            double d = static_cast<double>(f);
+            api().from_float(slot, &d);
+        }
+    }
+    void set_key(const Variant& k, double d) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            api().from_float(slot, &d);
+        }
+    }
+    void set_key(const Variant& k, const char* s) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            String gs(s);
+            api().from_string(slot, &gs.raw);
+        }
+    }
+    void set_key(const Variant& k, const std::string& s) {
+        set_key(k, s.c_str());
+    }
+    void set_key(const Variant& k, const Array& a) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            api().from_array(slot, const_cast<OpaqueArray*>(&a.raw));
+        }
+    }
+    void set_key(const Variant& k, const Dictionary& d) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            api().from_dict(slot, const_cast<OpaqueDictionary*>(&d.raw));
+        }
+    }
+    void set_key_vec2(const Variant& k, float x, float y) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            Vec2 vv{x, y};
+            api().from_vec2(slot, &vv);
+        }
+    }
+    void set_key_vec3(const Variant& k, float x, float y, float z) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            Vec3 vv{x, y, z};
+            api().from_vec3(slot, &vv);
+        }
+    }
+    void set_key_color(const Variant& k, float r, float g, float b, float a = 1.0f) {
+        GDExtensionVariantPtr slot = api().dictionary_operator_index(&raw, &k.raw);
+        if (slot) {
+            api().variant_destroy(slot);
+            Color cc{r, g, b, a};
+            api().from_color(slot, &cc);
+        }
+    }
 
-    bool has(const char* key) const {
+    // String-literal overloads automatically use the zero-alloc interned literal key table!
+    template <size_t N, typename T>
+    void set(const char (&key)[N], const T& val) {
+        set_key(intern_lit(key), val);
+    }
+    template <size_t N>
+    void set(const char (&key)[N], const char* s) {
+        set_key(intern_lit(key), s);
+    }
+    template <size_t N>
+    void set_vec2(const char (&key)[N], float x, float y) {
+        set_key_vec2(intern_lit(key), x, y);
+    }
+    template <size_t N>
+    void set_vec3(const char (&key)[N], float x, float y, float z) {
+        set_key_vec3(intern_lit(key), x, y, z);
+    }
+    template <size_t N>
+    void set_color(const char (&key)[N], float r, float g, float b, float a = 1.0f) {
+        set_key_color(intern_lit(key), r, g, b, a);
+    }
+
+    // Dynamic const char* fallback
+    template <typename T>
+    void set_dynamic(const char* key, const T& val) {
         Variant k = Variant::from_string(key);
+        set_key(k, val);
+    }
+
+    bool has_key(const Variant& k) const {
         GDExtensionConstTypePtr args[1] = {&k.raw};
         GDExtensionBool res = 0;
         api().dict_has(const_cast<OpaqueDictionary*>(&raw), args, &res, 1);
         return res != 0;
     }
+    template <size_t N>
+    bool has(const char (&key)[N]) const {
+        return has_key(intern_lit(key));
+    }
 
-    GDExtensionVariantPtr get_ptr(const char* key) {
-        if (!has(key)) return nullptr;
-        Variant k = Variant::from_string(key);
+    template <size_t N>
+    GDExtensionVariantPtr get_ptr(const char (&key)[N]) {
+        const Variant& k = intern_lit(key);
+        if (!has_key(k)) return nullptr;
         return api().dictionary_operator_index(&raw, &k.raw);
     }
 
-    int64_t get_int(const char* key, int64_t def = 0) {
+    template <size_t N>
+    int64_t get_int(const char (&key)[N], int64_t def = 0) {
         return Variant::read_int(get_ptr(key), def);
     }
-    double get_float(const char* key, double def = 0.0) {
+    template <size_t N>
+    double get_float(const char (&key)[N], double def = 0.0) {
         return Variant::read_float(get_ptr(key), def);
     }
-    bool get_bool(const char* key, bool def = false) {
+    template <size_t N>
+    bool get_bool(const char (&key)[N], bool def = false) {
         return Variant::read_bool(get_ptr(key), def);
     }
-    std::string get_string(const char* key, const std::string& def = "") {
+    template <size_t N>
+    std::string get_string(const char (&key)[N], const std::string& def = "") {
         return Variant::read_string(get_ptr(key), def);
     }
 
     Variant to_variant() const {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(Variant::UninitTag{});
         api().from_dict(&v.raw, const_cast<OpaqueDictionary*>(&raw));
         return v;
+    }
+
+    void write_to(GDExtensionVariantPtr r_ret) const {
+        if (r_ret) api().from_dict(r_ret, const_cast<OpaqueDictionary*>(&raw));
     }
 
     static bool from_variant(GDExtensionConstVariantPtr p, Dictionary& out) {
@@ -490,12 +687,29 @@ public:
     }
 
     Variant to_variant() const {
-        Variant v;
-        api().variant_destroy(&v.raw);
+        Variant v(Variant::UninitTag{});
         api().from_pba(&v.raw, const_cast<OpaquePackedByteArray*>(&raw));
         return v;
     }
 };
+
+inline Variant create_image_from_pba(int w, int h, int format, const PackedByteArray& pba) {
+    if (!api().mb_image_create_from_data) return Variant();
+    Variant vw = Variant::from_int(w);
+    Variant vh = Variant::from_int(h);
+    Variant vmip = Variant::from_bool(false);
+    Variant vfmt = Variant::from_int(format);
+    Variant vpba = pba.to_variant();
+
+    GDExtensionConstVariantPtr args[5] = {&vw.raw, &vh.raw, &vmip.raw, &vfmt.raw, &vpba.raw};
+    Variant ret(Variant::UninitTag{});
+    GDExtensionCallError err{};
+    api().object_method_bind_call(api().mb_image_create_from_data, nullptr, args, 5, &ret.raw, &err);
+    if (err.error != GDEXTENSION_CALL_OK) {
+        api().variant_new_nil(&ret.raw);
+    }
+    return ret;
+}
 
 inline Variant create_image_from_data(int w, int h, int format, const void* bytes, size_t byteLen) {
     if (!api().mb_image_create_from_data) return Variant();
@@ -504,21 +718,7 @@ inline Variant create_image_from_data(int w, int h, int format, const void* byte
     if (byteLen > 0 && bytes) {
         std::memcpy(pba.ptrw(), bytes, byteLen);
     }
-    Variant vw = Variant::from_int(w);
-    Variant vh = Variant::from_int(h);
-    Variant vmip = Variant::from_bool(false);
-    Variant vfmt = Variant::from_int(format);
-    Variant vpba = pba.to_variant();
-
-    GDExtensionConstVariantPtr args[5] = {&vw.raw, &vh.raw, &vmip.raw, &vfmt.raw, &vpba.raw};
-    Variant ret;
-    api().variant_destroy(&ret.raw);
-    GDExtensionCallError err{};
-    api().object_method_bind_call(api().mb_image_create_from_data, nullptr, args, 5, &ret.raw, &err);
-    if (err.error != GDEXTENSION_CALL_OK) {
-        api().variant_new_nil(&ret.raw);
-    }
-    return ret;
+    return create_image_from_pba(w, h, format, pba);
 }
 
 struct ArgSpec {

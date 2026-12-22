@@ -28,6 +28,33 @@ const UNIT_PATHS := {
 	25: "res://scenes/units/Leech.tscn",
 	26: "res://scenes/units/Mortar.tscn",
 	"collector_geo": "res://scenes/units/CollectorGeothermal.tscn",
+	"1_ironworks": "res://scenes/units/BombIronworks.tscn",
+	"2_ironworks": "res://scenes/units/RepairIronworks.tscn",
+	"3_ironworks": "res://scenes/units/BridgeIronworks.tscn",
+	"4_ironworks": "res://scenes/units/SpikeIronworks.tscn",
+	"5_ironworks": "res://scenes/units/ReclaimIronworks.tscn",
+	"6_ironworks": "res://scenes/units/MineIronworks.tscn",
+	"7_ironworks": "res://scenes/units/ClusterIronworks.tscn",
+	"8_ironworks": "res://scenes/units/AntiAirIronworks.tscn",
+	"9_ironworks": "res://scenes/units/TowerIronworks.tscn",
+	"10_ironworks": "res://scenes/units/EmpIronworks.tscn",
+	"11_ironworks": "res://scenes/units/BalloonIronworks.tscn",
+	"12_ironworks": "res://scenes/units/CrawlerIronworks.tscn",
+	"13_ironworks": "res://scenes/units/MissileIronworks.tscn",
+	"14_ironworks": "res://scenes/units/VirusIronworks.tscn",
+	"15_ironworks": "res://scenes/units/CollectorIronworks.tscn",
+	"16_ironworks": "res://scenes/units/ShieldIronworks.tscn",
+	"17_ironworks": "res://scenes/units/OffenseIronworks.tscn",
+	"18_ironworks": "res://scenes/units/HubIronworks.tscn",
+	"19_ironworks": "res://scenes/units/FlareIronworks.tscn",
+	"20_ironworks": "res://scenes/units/ThumperIronworks.tscn",
+	"21_ironworks": "res://scenes/units/PylonIronworks.tscn",
+	"22_ironworks": "res://scenes/units/CapacitorIronworks.tscn",
+	"23_ironworks": "res://scenes/units/DroneBayIronworks.tscn",
+	"24_ironworks": "res://scenes/units/TsarIronworks.tscn",
+	"25_ironworks": "res://scenes/units/LeechIronworks.tscn",
+	"26_ironworks": "res://scenes/units/MortarIronworks.tscn",
+	"collector_geo_ironworks": "res://scenes/units/CollectorGeothermalIronworks.tscn",
 }
 
 var _vp: SubViewport
@@ -97,6 +124,11 @@ func _process(_delta: float) -> bool:
 
 	var key = _keys[_idx]
 	var ut: int = int(key) if typeof(key) == TYPE_INT else -1
+	var scale_ut: int = ut
+	if scale_ut < 0:
+		var prefix: String = str(key).split("_")[0]
+		if prefix.is_valid_int():
+			scale_ut = int(prefix)
 	if _step == 0:
 		for c in _pivot.get_children():
 			_pivot.remove_child(c)
@@ -105,7 +137,7 @@ func _process(_delta: float) -> bool:
 		var inst := packed.instantiate() as Node3D
 		_pivot.add_child(inst)
 		_strip_lights(inst)
-		var sc: float = 1.35 if ut in [1, 2, 4, 5, 6, 7, 10, 13, 14, 19, 20, 24, 25] else 0.95
+		var sc: float = 1.35 if scale_ut in [1, 2, 4, 5, 6, 7, 10, 13, 14, 19, 20, 24, 25] else 0.95
 		inst.scale = Vector3.ONE * sc
 		if inst.has_method("apply_team_color"):
 			inst.apply_team_color(Color(0.20, 0.72, 0.48, 1.0))

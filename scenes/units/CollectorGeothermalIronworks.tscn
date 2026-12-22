@@ -1,0 +1,27 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_ekvac"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_ironworks.tres" id="2_h64gp"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_ironworks_spinner.tres" id="3_urblt"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_geothermal_ironworks_piston.tres" id="4_xkp87"]
+
+[node name="CollectorGeothermalIronworks" type="Node3D"]
+script = ExtResource("1_ekvac")
+unit_role = "collector"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_h64gp")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.22, 0)
+mesh = ExtResource("3_urblt")
+
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
+mesh = ExtResource("4_xkp87")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
+light_energy = 1.6
+light_volumetric_fog_energy = 0.5
+omni_attenuation = 1.45

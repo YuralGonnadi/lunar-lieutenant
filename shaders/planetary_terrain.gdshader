@@ -266,24 +266,24 @@ void fragment() {
 		albedo = mix(albedo, c_tint * (0.48 + 0.34 * med_grain), scorch_core * 0.88);
 		roughness = mix(roughness, 0.24, scorch_core * 0.70);
 
-		// Finite-volume liquid shoreline wetness & submerged bed shading
+		// Finite-volume liquid shoreline wetness & submerged bed shading (zero blocky purple paint halo!)
 		vec2 liq = texture(u_liquid_tex, uv01).rg;
 		float total_depth = max(liq.r, liq.g);
-		float wet_mask = smoothstep(0.015, 0.22, total_depth);
+		float wet_mask = smoothstep(0.010, 0.18, total_depth);
 		float sub_mask = smoothstep(0.025, 0.24, total_depth);
 		float is_pool_bed = smoothstep(0.02, 0.12, liq.g - liq.r * 0.5);
 
-		albedo *= mix(1.0, 0.36, wet_mask);
-		albedo = mix(albedo, albedo * mix(vec3(0.68, 0.78, 0.96), vec3(0.76, 0.72, 0.96), is_pool_bed), sub_mask * 0.35);
-		roughness = mix(roughness, 0.14, wet_mask * (1.0 - sub_mask * 0.5));
-		spec_val = mix(spec_val, 0.82, wet_mask);
+		albedo *= mix(1.0, 0.28, wet_mask);
+		albedo = mix(albedo, albedo * mix(vec3(0.68, 0.78, 0.96), vec3(0.70, 0.56, 0.92), is_pool_bed), sub_mask * 0.42);
+		roughness = mix(roughness, 0.14, wet_mask * (1.0 - sub_mask * 0.45));
+		spec_val = mix(spec_val, 0.86, wet_mask);
 
-		// Subtle pure deep royal-violet emission on submerged Energy Pool beds (ZERO teal/green!)
+		// Subtle deep violet glow strictly on submerged Energy Pool basin floor (crater rim gets real OmniLight bounce)
 		vec3 emission = vec3(0.0);
 		if (sub_mask > 0.005) {
-			float depth_atten = exp(-max(total_depth, 0.0) * 0.85);
-			vec3 pool_bed_tint = mix(vec3(0.08, 0.015, 0.20), vec3(0.16, 0.032, 0.32), smoothstep(0.30, 0.75, n_med.a));
-			emission = pool_bed_tint * is_pool_bed * sub_mask * depth_atten * 0.55;
+			float depth_atten = exp(-max(total_depth, 0.0) * 0.80);
+			vec3 pool_bed_tint = mix(vec3(0.08, 0.025, 0.20), vec3(0.18, 0.075, 0.42), smoothstep(0.28, 0.78, n_med.a));
+			emission = pool_bed_tint * is_pool_bed * sub_mask * depth_atten * 0.45;
 		}
 
 		// Tangent-space normal map perturbation + cavity AO + crystalline ilmenite micro-glint

@@ -28,14 +28,20 @@ void hash_float(uint64_t& h, float f) {
     hash_val(h, bits);
 }
 
-const char* phase_to_string(ll::GameState::Phase p) {
+const gdmini::Variant& phase_to_variant(ll::GameState::Phase p) {
     switch (p) {
-        case ll::GameState::Phase::PlayerAim: return "PlayerAim";
-        case ll::GameState::Phase::ProjectileFlight: return "ProjectileFlight";
-        case ll::GameState::Phase::ResolveDelay: return "ResolveDelay";
-        case ll::GameState::Phase::GameOver: return "GameOver";
+        case ll::GameState::Phase::PlayerAim: return gdmini::intern_lit("PlayerAim");
+        case ll::GameState::Phase::ProjectileFlight: return gdmini::intern_lit("ProjectileFlight");
+        case ll::GameState::Phase::ResolveDelay: return gdmini::intern_lit("ResolveDelay");
+        case ll::GameState::Phase::GameOver: return gdmini::intern_lit("GameOver");
     }
-    return "PlayerAim";
+    return gdmini::intern_lit("PlayerAim");
+}
+
+const gdmini::Variant& unit_type_id_variant(ll::UnitType t) {
+    const auto& idStr = ll::GameData::instance().unit(t).id;
+    // Keyed by pointer to the stable std::string::c_str() inside GameData::units_ vector
+    return gdmini::key_table().get_literal(idStr.c_str());
 }
 
 const char* category_to_string(ll::UnitCategory c) {
@@ -59,6 +65,102 @@ bool LLSimBridge::load_data(const std::string& dataDir) {
     return dataLoaded_;
 }
 
+bool LLSimBridge::load_data_from_json(const std::string& factionsJson, const std::string& unitsJson) {
+    dataLoaded_ = ll::GameData::instance().loadFromJson(factionsJson, unitsJson);
+    return dataLoaded_;
+}
+
+int64_t LLSimBridge::get_state_version() const {
+    return static_cast<int64_t>(gs_.stateVersion);
+}
+
+void LLSimBridge::set_auto_timeout_enabled(bool enabled) {
+    gs_.autoTimeoutEnabled = enabled;
+}
+
+bool LLSimBridge::set_player_kind(int playerId, int kind) {
+    ll::PlayerKind pk = ll::PlayerKind::Off;
+    if (kind == 0) pk = ll::PlayerKind::Human;
+    else if (kind == 1) pk = ll::PlayerKind::Bot;
+    else if (kind == 2) pk = ll::PlayerKind::Remote;
+    bool ok = gs_.setPlayerKind(playerId, pk);
+    if (ok) invalidate_snapshot_caches();
+    return ok;
+}
+
+void LLSimBridge::invalidate_snapshot_caches() const {
+    cachedMatchStateValid_ = false;
+    cachedEntitiesValid_ = false;
+    cachedProjectilesValid_ = false;
+    cachedPlayersValid_ = false;
+    cachedFullHashValid_ = false;
+    aimCache_.valid = false;
+}
+
+uint64_t LLSimBridge::compute_match_state_meta_sig(int viewerId) const {
+    uint64_t h = 14695981039346656037ULL;
+    auto mix64 = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix64(static_cast<uint64_t>(gs_.phase));
+    mix64(static_cast<uint64_t>(gs_.currentTurnPlayer));
+    mix64(static_cast<uint64_t>(gs_.generationLeadPlayer));
+    mix64(static_cast<uint64_t>(gs_.roundNumber));
+    mix64(static_cast<uint64_t>(gs_.winnerId));
+    mix64(static_cast<uint64_t>(gs_.winnerTeam));
+    mix64(static_cast<uint64_t>(gs_.config.turnTimeSec));
+    mix64(static_cast<uint64_t>(gs_.terrain.biomeId));
+    mix64(static_cast<uint64_t>(gs_.terrain.mapType));
+    mix64(static_cast<uint64_t>(gs_.config.seed));
+    mix64(static_cast<uint64_t>(gs_.config.treatyRounds));
+    uint64_t flags = (gs_.isTreatyActive() ? 1ULL : 0ULL)
+                   | (gs_.config.fogEnabled ? 2ULL : 0ULL)
+                   | (gs_.config.enable5eUnits ? 4ULL : 0ULL)
+                   | (gs_.config.geothermalVents ? 8ULL : 0ULL)
+                   | (gs_.weather.active ? 16ULL : 0ULL)
+                   | (gs_.config.shieldPanelDestruction ? 32ULL : 0ULL)
+                   | (gs_.config.destructibleShieldPylons ? 64ULL : 0ULL);
+    mix64(flags);
+    mix64(static_cast<uint64_t>(viewerId));
+    uint32_t aliveMask = 0;
+    for (size_t i = 0; i < gs_.players.size(); ++i) {
+        if (gs_.players[i].alive) aliveMask |= (1u << i);
+    }
+    mix64(aliveMask | (static_cast<uint64_t>(gs_.players.size()) << 32));
+    hash_float(h, gs_.solarWind.x);
+    hash_float(h, gs_.solarWind.y);
+    hash_float(h, gs_.terrain.worldSize);
+    if (!gs_.terrain.mapName.empty()) {
+        hash_bytes(h, gs_.terrain.mapName.data(), gs_.terrain.mapName.size());
+    }
+    mix64(gs_.lastEventNotice.size());
+    if (!gs_.lastEventNotice.empty()) {
+        hash_bytes(h, gs_.lastEventNotice.data(), gs_.lastEventNotice.size());
+    }
+    mix64(static_cast<uint64_t>(gs_.weather.id));
+    mix64(static_cast<uint64_t>(gs_.weather.generation));
+    mix64(static_cast<uint64_t>(gs_.weather.nextWeatherGen));
+    mix64(static_cast<uint64_t>(gs_.weather.strikePoints.size()));
+    return h;
+}
+
+gdmini::Array LLSimBridge::get_replay_commands() const {
+    gdmini::Array out;
+    for (const auto& c : gs_.replay.commands) {
+        gdmini::Dictionary d;
+        d.set("seq", c.seq);
+        d.set("player_id", c.playerId);
+        d.set("kind", static_cast<int>(c.kind));
+        d.set("launcher_id", c.launcherId);
+        d.set("unit_type", c.unitTypeIdx);
+        d.set("angle_rad", c.aimAngleRad);
+        d.set("power01", c.power01);
+        out.push_back(d.to_variant());
+    }
+    return out;
+}
+
 void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
     if (!dataLoaded_) {
         dataLoaded_ = ll::GameData::instance().load("data");
@@ -75,6 +177,8 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
     cfg.fogEnabled = cfgDict.get_bool("fog_enabled", true);
     cfg.enable5eUnits = cfgDict.get_bool("enable_5e_units", false);
     cfg.geothermalVents = cfgDict.get_bool("geothermal_vents", false);
+    cfg.shieldPanelDestruction = cfgDict.get_bool("shield_panel_destruction", false);
+    cfg.destructibleShieldPylons = cfgDict.get_bool("destructible_shield_pylons", false);
     cfg.customMapPath = cfgDict.get_string("custom_map_path", "");
 
     // Defaults if players array is not supplied: 1 Human + 1 Bot
@@ -104,6 +208,17 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
                     cfg.players[i].colorId = static_cast<int>(pd.get_int("color_id", i % 8));
                     cfg.players[i].team = static_cast<int>(pd.get_int("team", i));
                     cfg.players[i].botSkill = static_cast<ll::BotSkill>(ll::clampi(static_cast<int>(pd.get_int("bot_skill", 1)), 0, 9));
+                    cfg.players[i].rosterSlot = static_cast<int>(pd.get_int("roster_slot", i));
+                    std::string sidStr = pd.get_string("steam_id", "");
+                    if (!sidStr.empty()) {
+                        try {
+                            cfg.players[i].steamId = static_cast<uint64_t>(std::stoull(sidStr));
+                        } catch (...) {
+                            cfg.players[i].steamId = 0;
+                        }
+                    } else {
+                        cfg.players[i].steamId = static_cast<uint64_t>(pd.get_int("steam_id", 0));
+                    }
                 }
             }
         }
@@ -111,6 +226,10 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
 
     gs_.startMatch(cfg);
     terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+    invalidate_snapshot_caches();
 }
 
 void LLSimBridge::step_sim(float dt) {
@@ -121,9 +240,13 @@ void LLSimBridge::step_sim(float dt) {
 
     gs_.step(dt);
 
-    if (hadFlight || hadWater || gs_.terrain.waterDirty ||
-        gs_.phase == ll::GameState::Phase::ProjectileFlight ||
-        gs_.roundNumber != prevRound || gs_.currentTurnPlayer != prevTurn) {
+    if (gs_.terrain.waterDirty || gs_.terrain.terrainVersion != lastLiquidTerrainVer_) {
+        liquidDirty_ = true;
+        terrainDirty_ = true;
+        lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    } else if (hadFlight || hadWater ||
+               gs_.phase == ll::GameState::Phase::ProjectileFlight ||
+               gs_.roundNumber != prevRound || gs_.currentTurnPlayer != prevTurn) {
         terrainDirty_ = true;
     }
 }
@@ -146,12 +269,50 @@ bool LLSimBridge::execute_command(gdmini::Dictionary& cmdDict) {
     }
 
     bool ok = gs_.executeCommand(cmd);
-    if (ok) terrainDirty_ = true;
+    if (ok) {
+        terrainDirty_ = true;
+        if (gs_.terrain.waterDirty || gs_.terrain.terrainVersion != lastLiquidTerrainVer_) {
+            liquidDirty_ = true;
+            lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+        }
+    }
     return ok;
 }
 
 int64_t LLSimBridge::compute_state_hash() const {
-    uint64_t h = 14695981039346656037ULL;
+    if (cachedFullHashValid_ &&
+        cachedFullHashStateVer_ == gs_.stateVersion &&
+        cachedFullHashTerrainVer_ == gs_.terrain.terrainVersion) {
+        return cachedFullHash_;
+    }
+
+    // Cache terrain FNV-1a digest by terrainVersion so unchanged terrain costs O(1) per hash call!
+    if (cachedTerrainHashVer_ != gs_.terrain.terrainVersion) {
+        uint64_t th = 14695981039346656037ULL;
+        const float* hPtr = gs_.terrain.heights.data();
+        const float* wPtr = gs_.terrain.waterDepth.data();
+        const float* pPtr = gs_.terrain.poolDepth.data();
+        constexpr int N = ll::Terrain::GRID * ll::Terrain::GRID;
+        for (int i = 0; i < N; ++i) {
+            float fh = hPtr[i]; if (fh == 0.0f) fh = 0.0f;
+            float fw = wPtr[i]; if (fw == 0.0f) fw = 0.0f;
+            float fp = pPtr[i]; if (fp == 0.0f) fp = 0.0f;
+            uint32_t bh = 0, bw = 0, bp = 0;
+            std::memcpy(&bh, &fh, 4);
+            std::memcpy(&bw, &fw, 4);
+            std::memcpy(&bp, &fp, 4);
+            th ^= static_cast<uint64_t>(bh);
+            th *= 1099511628211ULL;
+            th ^= static_cast<uint64_t>(bw);
+            th *= 1099511628211ULL;
+            th ^= static_cast<uint64_t>(bp);
+            th *= 1099511628211ULL;
+        }
+        cachedTerrainHash_ = th;
+        cachedTerrainHashVer_ = gs_.terrain.terrainVersion;
+    }
+
+    uint64_t h = cachedTerrainHash_;
     hash_val(h, gs_.roundNumber);
     hash_val(h, gs_.currentTurnPlayer);
     hash_val(h, gs_.generationLeadPlayer);
@@ -162,6 +323,8 @@ int64_t LLSimBridge::compute_state_hash() const {
     hash_val(h, gs_.nextEntityId);
     hash_val(h, gs_.nextProjId);
     hash_val(h, gs_.nextCmdSeq);
+    hash_float(h, gs_.resolveTimer);
+    hash_float(h, gs_.terrain.waterFlowTimer);
     hash_float(h, gs_.solarWind.x);
     hash_float(h, gs_.solarWind.y);
     hash_val(h, gs_.weather.active);
@@ -194,12 +357,30 @@ int64_t LLSimBridge::compute_state_hash() const {
         hash_val(h, e.virusDamaged);
         hash_val(h, e.interceptBudget);
         hash_val(h, e.aaCooldownCycles);
+        hash_val(h, e.aaTriggeredBy);
         hash_val(h, e.storedEnergy);
         hash_val(h, e.lifeTurns);
         hash_val(h, e.leechTurns);
         hash_val(h, e.leechOwner);
         hash_val(h, e.alive);
         hash_val(h, e.stealth);
+        hash_val(h, e.linkedVentIdx);
+        if (gs_.config.shieldPanelDestruction && e.type == ll::UnitType::Shield) {
+            hash_bytes(h, e.panelHp.data(), e.panelHp.size());
+            hash_bytes(h, e.panelRegenTurns.data(), e.panelRegenTurns.size());
+        }
+        if (e.type == ll::UnitType::Shield) {
+            bool anyEmpPylon = false;
+            for (int k = 0; k < e.pylonCount; ++k) {
+                if (e.pylonEmpTurns[k] > 0) { anyEmpPylon = true; break; }
+            }
+            if (gs_.config.destructibleShieldPylons || anyEmpPylon) {
+                hash_val(h, e.pylonCount);
+                hash_bytes(h, e.pylonAngles.data(), sizeof(float) * static_cast<size_t>(std::min(e.pylonCount, ll::Entity::MAX_SHIELD_PYLONS)));
+                hash_bytes(h, e.pylonKnockedOut.data(), e.pylonKnockedOut.size());
+                hash_bytes(h, e.pylonEmpTurns.data(), e.pylonEmpTurns.size());
+            }
+        }
     }
 
     for (const auto& pr : gs_.projectiles) {
@@ -214,10 +395,16 @@ int64_t LLSimBridge::compute_state_hash() const {
         hash_float(h, pr.vel.y);
         hash_float(h, pr.vel.z);
         hash_val(h, pr.alive);
+        hash_val(h, pr.splitDone);
         hash_val(h, pr.underground);
         hash_val(h, pr.risingUp);
+        hash_float(h, pr.undergroundTimer);
+        hash_val(h, pr.attractedByPylonId);
+        hash_float(h, pr.age);
         hash_val(h, pr.flareHovering);
+        hash_float(h, pr.flareHoverTimer);
         hash_val(h, pr.balloonGliding);
+        hash_float(h, pr.glideDistLeft);
         hash_val(h, pr.isAaInterceptor);
         hash_val(h, pr.targetProjId);
         hash_float(h, pr.aaAscendTimer);
@@ -231,13 +418,11 @@ int64_t LLSimBridge::compute_state_hash() const {
         hash_val(h, fz.lifeTurns);
     }
 
-    for (int i = 0; i < ll::Terrain::GRID * ll::Terrain::GRID; ++i) {
-        hash_float(h, gs_.terrain.heights[i]);
-        hash_float(h, gs_.terrain.waterDepth[i]);
-        hash_float(h, gs_.terrain.poolDepth[i]);
-    }
-
-    return static_cast<int64_t>(h);
+    cachedFullHash_ = static_cast<int64_t>(h);
+    cachedFullHashStateVer_ = gs_.stateVersion;
+    cachedFullHashTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedFullHashValid_ = true;
+    return cachedFullHash_;
 }
 
 int LLSimBridge::resolve_viewer_id() const {
@@ -255,36 +440,60 @@ int LLSimBridge::resolve_viewer_id() const {
 
 gdmini::Variant LLSimBridge::get_height_fog_image() const {
     constexpr int G = ll::Terrain::GRID;
-    std::vector<float> rgba(G * G * 4, 0.0f);
+    constexpr int N = G * G;
+    gdmini::PackedByteArray pba;
+    pba.resize(static_cast<int64_t>(N * 4 * sizeof(float)));
+    float* dst = reinterpret_cast<float*>(pba.ptrw());
     int viewer = resolve_viewer_id();
     const bool hasFog = (viewer >= 0 && viewer < static_cast<int>(gs_.players.size()) &&
-                         gs_.players[viewer].fog.size() == static_cast<size_t>(G * G));
-
-    for (int i = 0; i < G * G; ++i) {
-        rgba[i * 4 + 0] = gs_.terrain.heights[i];
-        rgba[i * 4 + 1] = gs_.terrain.scorch[i];
-        rgba[i * 4 + 2] = hasFog ? gs_.players[viewer].fog[i] : 1.0f;
-        rgba[i * 4 + 3] = 0.0f;
+                         gs_.players[viewer].fog.size() == static_cast<size_t>(N));
+    const float* hPtr = gs_.terrain.heights.data();
+    const float* sPtr = gs_.terrain.scorch.data();
+    if (hasFog) {
+        const float* fPtr = gs_.players[viewer].fog.data();
+        for (int i = 0; i < N; ++i) {
+            dst[i * 4 + 0] = hPtr[i];
+            dst[i * 4 + 1] = sPtr[i];
+            dst[i * 4 + 2] = fPtr[i];
+            dst[i * 4 + 3] = 0.0f;
+        }
+    } else {
+        for (int i = 0; i < N; ++i) {
+            dst[i * 4 + 0] = hPtr[i];
+            dst[i * 4 + 1] = sPtr[i];
+            dst[i * 4 + 2] = 1.0f;
+            dst[i * 4 + 3] = 0.0f;
+        }
     }
-    return gdmini::create_image_from_data(G, G, IMAGE_FORMAT_RGBAF, rgba.data(), rgba.size() * sizeof(float));
+    return gdmini::create_image_from_pba(G, G, IMAGE_FORMAT_RGBAF, pba);
 }
 
 gdmini::Variant LLSimBridge::get_liquid_image() const {
     constexpr int G = ll::Terrain::GRID;
-    std::vector<float> rg(G * G * 2, 0.0f);
-    for (int i = 0; i < G * G; ++i) {
-        rg[i * 2 + 0] = gs_.terrain.waterDepth[i];
-        rg[i * 2 + 1] = gs_.terrain.poolDepth[i];
+    constexpr int N = G * G;
+    gdmini::PackedByteArray pba;
+    pba.resize(static_cast<int64_t>(N * 2 * sizeof(float)));
+    float* dst = reinterpret_cast<float*>(pba.ptrw());
+    const float* wPtr = gs_.terrain.waterDepth.data();
+    const float* pPtr = gs_.terrain.poolDepth.data();
+    for (int i = 0; i < N; ++i) {
+        dst[i * 2 + 0] = wPtr[i];
+        dst[i * 2 + 1] = pPtr[i];
     }
-    return gdmini::create_image_from_data(G, G, IMAGE_FORMAT_RGF, rg.data(), rg.size() * sizeof(float));
+    return gdmini::create_image_from_pba(G, G, IMAGE_FORMAT_RGF, pba);
 }
 
 bool LLSimBridge::is_terrain_dirty() const {
     return terrainDirty_ || gs_.terrain.waterDirty;
 }
 
+bool LLSimBridge::is_liquid_dirty() const {
+    return liquidDirty_ || gs_.terrain.waterDirty;
+}
+
 void LLSimBridge::clear_terrain_dirty() {
     terrainDirty_ = false;
+    liquidDirty_ = false;
     gs_.terrain.waterDirty = false;
 }
 
@@ -295,17 +504,20 @@ void LLSimBridge::set_viewer_player(int playerId) {
     }
 }
 
-gdmini::Array LLSimBridge::get_entities() const {
+const gdmini::Array& LLSimBridge::get_entities() const {
+    if (cachedEntitiesValid_ && cachedEntitiesVer_ == gs_.stateVersion) {
+        return cachedEntities_;
+    }
     gdmini::Array out;
     for (const auto& e : gs_.entities) {
         gdmini::Dictionary d;
         d.set("id", e.id);
         d.set("type", static_cast<int>(e.type));
-        d.set("type_id", ll::GameData::instance().unit(e.type).id);
+        d.set("type_id", unit_type_id_variant(e.type));
         d.set("owner_id", e.ownerId);
         d.set("parent_id", e.parentId);
-        d.set("pos", gdmini::Variant::from_vec3(e.pos.x, e.y, e.pos.y));
-        d.set("pos_xz", gdmini::Variant::from_vec2(e.pos.x, e.pos.y));
+        d.set_vec3("pos", e.pos.x, e.y, e.pos.y);
+        d.set_vec2("pos_xz", e.pos.x, e.pos.y);
         d.set("y", e.y);
         d.set("yaw", e.yaw);
         d.set("hp", e.hp);
@@ -324,22 +536,80 @@ gdmini::Array LLSimBridge::get_entities() const {
         d.set("alive", e.alive);
         d.set("stealth", e.stealth);
         d.set("linked_vent_idx", e.linkedVentIdx);
+        if (e.type == ll::UnitType::Shield) {
+            d.set("dome_hit_flash", e.domeHitFlash);
+            bool anyOfflinePylon = false;
+            if (e.pylonCount > 0) {
+                gdmini::Array pyArr;
+                for (int k = 0; k < e.pylonCount; ++k) {
+                    const float ang = e.pylonAngles[k];
+                    const float px = ll::wrapCoord(e.pos.x + std::cos(ang) * 10.5f, gs_.terrain.worldSize);
+                    const float pz = ll::wrapCoord(e.pos.y + std::sin(ang) * 10.5f, gs_.terrain.worldSize);
+                    const bool ko = (e.pylonKnockedOut[k] != 0);
+                    const int empT = static_cast<int>(e.pylonEmpTurns[k]);
+                    if (ko || empT > 0) anyOfflinePylon = true;
+                    gdmini::Dictionary pd;
+                    pd.set("angle", ang);
+                    pd.set_vec2("pos_xz", px, pz);
+                    pd.set("y", gs_.terrain.heightAt(px, pz));
+                    pd.set("knocked_out", ko);
+                    pd.set("emp_turns", empT);
+                    pyArr.push_back(pd.to_variant());
+                }
+                d.set("shield_pylons", pyArr);
+            }
+            if (gs_.config.shieldPanelDestruction || gs_.config.destructibleShieldPylons || anyOfflinePylon) {
+                std::string panelStr(ll::SHIELD_PANEL_COUNT, '3');
+                const float cosY = std::cos(e.yaw);
+                const float sinY = std::sin(e.yaw);
+                const int nPy = e.pylonCount;
+                const bool checkPy = gs_.config.destructibleShieldPylons || anyOfflinePylon;
+                for (int pi = 0; pi < ll::SHIELD_PANEL_COUNT; ++pi) {
+                    uint8_t hp = gs_.config.shieldPanelDestruction ? std::min<uint8_t>(3, e.panelHp[pi]) : 3;
+                    if (checkPy && nPy >= 2 && hp > 0) {
+                        const auto& c = ll::SHIELD_DOME_PANELS[pi].center;
+                        const float wx = c[0] * cosY + c[2] * sinY;
+                        const float wz = -c[0] * sinY + c[2] * cosY;
+                        float pAng = std::fmod(std::atan2(wz, wx), ll::TAU);
+                        if (pAng < 0.0f) pAng += ll::TAU;
+                        int m = nPy - 1;
+                        for (int k = 0; k < nPy; ++k) {
+                            if (pAng >= e.pylonAngles[k]) m = k;
+                            else break;
+                        }
+                        const int nextM = (m + 1) % nPy;
+                        if (e.pylonKnockedOut[m] != 0 || e.pylonEmpTurns[m] > 0 ||
+                            e.pylonKnockedOut[nextM] != 0 || e.pylonEmpTurns[nextM] > 0) {
+                            hp = 0;
+                        }
+                    }
+                    panelStr[pi] = static_cast<char>('0' + hp);
+                }
+                d.set("shield_panels", panelStr);
+            }
+        }
         out.push_back(d.to_variant());
     }
-    return out;
+    cachedEntities_ = std::move(out);
+    cachedEntitiesVer_ = gs_.stateVersion;
+    cachedEntitiesValid_ = true;
+    return cachedEntities_;
 }
 
-gdmini::Array LLSimBridge::get_projectiles() const {
+const gdmini::Array& LLSimBridge::get_projectiles() const {
+    if (cachedProjectilesValid_ && cachedProjectilesVer_ == gs_.stateVersion) {
+        return cachedProjectiles_;
+    }
     gdmini::Array out;
     for (const auto& p : gs_.projectiles) {
         gdmini::Dictionary d;
         d.set("id", p.id);
         d.set("type", static_cast<int>(p.type));
-        d.set("type_id", ll::GameData::instance().unit(p.type).id);
+        d.set("type_id", unit_type_id_variant(p.type));
         d.set("owner_id", p.ownerId);
         d.set("launcher_id", p.launcherId);
-        d.set("pos", gdmini::Variant::from_vec3(p.pos.x, p.pos.y, p.pos.z));
-        d.set("vel", gdmini::Variant::from_vec3(p.vel.x, p.vel.y, p.vel.z));
+        d.set_vec3("pos", p.pos.x, p.pos.y, p.pos.z);
+        d.set_vec3("vel", p.vel.x, p.vel.y, p.vel.z);
         d.set("blast_radius", p.blastRadius);
         d.set("damage", p.damage);
         d.set("alive", p.alive);
@@ -356,20 +626,23 @@ gdmini::Array LLSimBridge::get_projectiles() const {
         d.set("age", p.age);
         gdmini::Array trail;
         for (const auto& tp : p.trail) {
-            trail.push_back(gdmini::Variant::from_vec3(tp.x, tp.y, tp.z));
+            trail.push_back_vec3(tp.x, tp.y, tp.z);
         }
         d.set("trail", trail);
         out.push_back(d.to_variant());
     }
-    return out;
+    cachedProjectiles_ = std::move(out);
+    cachedProjectilesVer_ = gs_.stateVersion;
+    cachedProjectilesValid_ = true;
+    return cachedProjectiles_;
 }
 
 gdmini::Array LLSimBridge::get_flare_zones() const {
     gdmini::Array out;
     for (const auto& fz : gs_.flareZones) {
         gdmini::Dictionary d;
-        d.set("pos", gdmini::Variant::from_vec3(fz.pos.x, fz.y, fz.pos.y));
-        d.set("pos_xz", gdmini::Variant::from_vec2(fz.pos.x, fz.pos.y));
+        d.set_vec3("pos", fz.pos.x, fz.y, fz.pos.y);
+        d.set_vec2("pos_xz", fz.pos.x, fz.pos.y);
         d.set("y", fz.y);
         d.set("radius", fz.radius);
         d.set("owner_id", fz.ownerId);
@@ -424,7 +697,10 @@ gdmini::Array LLSimBridge::get_beams() const {
     return out;
 }
 
-gdmini::Array LLSimBridge::get_players() const {
+const gdmini::Array& LLSimBridge::get_players() const {
+    if (cachedPlayersValid_ && cachedPlayersVer_ == gs_.stateVersion) {
+        return cachedPlayers_;
+    }
     gdmini::Array out;
     const auto& colors = ll::GameData::instance().colors();
     for (const auto& p : gs_.players) {
@@ -436,6 +712,8 @@ gdmini::Array LLSimBridge::get_players() const {
         d.set("color_id", p.cfg.colorId);
         d.set("team", p.cfg.team);
         d.set("bot_skill", static_cast<int>(p.cfg.botSkill));
+        d.set("roster_slot", p.cfg.rosterSlot);
+        d.set("steam_id", std::to_string(p.cfg.steamId));
         d.set("energy", p.energy);
         d.set("pending_reclaim", p.pendingReclaim);
         d.set("passed_round", p.passedRound);
@@ -450,19 +728,39 @@ gdmini::Array LLSimBridge::get_players() const {
         d.set("total_score", p.stats.totalScore());
         if (!colors.empty()) {
             const auto& c = colors[p.cfg.colorId % static_cast<int>(colors.size())];
-            d.set("primary_color", gdmini::Variant::from_color(c.primary.x, c.primary.y, c.primary.z, 1.0f));
-            d.set("emissive_color", gdmini::Variant::from_color(c.emissive.x, c.emissive.y, c.emissive.z, 1.0f));
-            d.set("trim_color", gdmini::Variant::from_color(c.trim.x, c.trim.y, c.trim.z, 1.0f));
+            d.set_color("primary_color", c.primary.x, c.primary.y, c.primary.z, 1.0f);
+            d.set_color("emissive_color", c.emissive.x, c.emissive.y, c.emissive.z, 1.0f);
+            d.set_color("trim_color", c.trim.x, c.trim.y, c.trim.z, 1.0f);
         }
         out.push_back(d.to_variant());
     }
-    return out;
+    cachedPlayers_ = std::move(out);
+    cachedPlayersVer_ = gs_.stateVersion;
+    cachedPlayersValid_ = true;
+    return cachedPlayers_;
 }
 
-gdmini::Dictionary LLSimBridge::get_match_state() const {
+const gdmini::Dictionary& LLSimBridge::get_match_state() const {
+    const int viewer = resolve_viewer_id();
+    uint32_t clockBits = 0;
+    std::memcpy(&clockBits, &gs_.turnClock, sizeof(clockBits));
+    const uint64_t metaSig = compute_match_state_meta_sig(viewer);
+
+    if (cachedMatchStateValid_ && metaSig == cachedMatchStateMetaSig_) {
+        if (cachedMatchStateVer_ != gs_.stateVersion) {
+            cachedMatchState_.set("state_version", static_cast<int64_t>(gs_.stateVersion));
+            cachedMatchStateVer_ = gs_.stateVersion;
+        }
+        if (cachedMatchStateClockBits_ != clockBits) {
+            cachedMatchState_.set("turn_clock", gs_.turnClock);
+            cachedMatchStateClockBits_ = clockBits;
+        }
+        return cachedMatchState_;
+    }
+
     gdmini::Dictionary d;
     d.set("phase", static_cast<int>(gs_.phase));
-    d.set("phase_name", phase_to_string(gs_.phase));
+    d.set("phase_name", phase_to_variant(gs_.phase));
     d.set("current_turn_player", gs_.currentTurnPlayer);
     d.set("generation_lead_player", gs_.generationLeadPlayer);
     d.set("round_number", gs_.roundNumber);
@@ -470,7 +768,7 @@ gdmini::Dictionary LLSimBridge::get_match_state() const {
     d.set("winner_team", gs_.winnerTeam);
     d.set("turn_clock", gs_.turnClock);
     d.set("turn_time_sec", gs_.config.turnTimeSec);
-    d.set("solar_wind", gdmini::Variant::from_vec2(gs_.solarWind.x, gs_.solarWind.y));
+    d.set_vec2("solar_wind", gs_.solarWind.x, gs_.solarWind.y);
     d.set("world_size", gs_.terrain.worldSize);
     d.set("biome_id", gs_.terrain.biomeId);
     d.set("map_type", gs_.terrain.mapType);
@@ -481,13 +779,16 @@ gdmini::Dictionary LLSimBridge::get_match_state() const {
     d.set("fog_enabled", gs_.config.fogEnabled);
     d.set("enable_5e_units", gs_.config.enable5eUnits);
     d.set("geothermal_vents", gs_.config.geothermalVents);
+    d.set("shield_panel_destruction", gs_.config.shieldPanelDestruction);
+    d.set("destructible_shield_pylons", gs_.config.destructibleShieldPylons);
     d.set("last_event_notice", gs_.lastEventNotice);
-    d.set("viewer_player_id", resolve_viewer_id());
+    d.set("viewer_player_id", viewer);
     d.set("water_level", ll::Terrain::WATER_LEVEL);
+    d.set("state_version", static_cast<int64_t>(gs_.stateVersion));
 
     gdmini::Array order;
     for (int pid : gs_.generationTurnOrder()) {
-        order.push_back(gdmini::Variant::from_int(pid));
+        order.push_back_int(pid);
     }
     d.set("turn_order", order);
 
@@ -503,11 +804,17 @@ gdmini::Dictionary LLSimBridge::get_match_state() const {
     w.set("pool_size", 6);
     gdmini::Array spArr;
     for (const auto& sp : gs_.weather.strikePoints) {
-        spArr.push_back(gdmini::Variant::from_vec3(sp.x, sp.y, sp.z));
+        spArr.push_back_vec3(sp.x, sp.y, sp.z);
     }
     w.set("strike_points", spArr);
     d.set("weather", w);
-    return d;
+
+    cachedMatchState_ = std::move(d);
+    cachedMatchStateMetaSig_ = metaSig;
+    cachedMatchStateVer_ = gs_.stateVersion;
+    cachedMatchStateClockBits_ = clockBits;
+    cachedMatchStateValid_ = true;
+    return cachedMatchState_;
 }
 
 gdmini::Array LLSimBridge::get_unit_defs() const {
@@ -622,6 +929,7 @@ gdmini::Array LLSimBridge::get_biome_weather_pool(int biomeId) const {
 gdmini::Dictionary LLSimBridge::trigger_weather_event(int slotIdx) {
     gs_.triggerWeatherEvent(slotIdx);
     terrainDirty_ = true;
+    invalidate_snapshot_caches();
     gdmini::Dictionary w;
     w.set("active", gs_.weather.active);
     w.set("id", gs_.weather.id);
@@ -653,27 +961,34 @@ gdmini::Array LLSimBridge::pop_audio_events() {
     return out;
 }
 
-gdmini::Dictionary LLSimBridge::check_aim_block(int launcherId, int unitType, float angleRad, float power01) const {
-    ll::UnitType ut = static_cast<ll::UnitType>(ll::clampi(unitType, 0, static_cast<int>(ll::UnitType::Count) - 1));
-    ll::AimBlockInfo info = gs_.checkAimBlock(launcherId, ut, angleRad);
-
-    gdmini::Dictionary d;
-    d.set("blocked", info.blocked);
-    d.set("has_crossing", info.hasCrossing);
-    d.set("block_point", gdmini::Variant::from_vec2(info.blockPoint.x, info.blockPoint.y));
-    d.set("block_entity_id", info.blockEntityId);
-    d.set("block_dist", info.blockDist);
-    d.set("reason", info.reason);
-
-    // Also include predicted landing position at power01 for HUD convenience
-    auto arc = gs_.previewArc(launcherId, angleRad, power01, 24, ut);
-    if (!arc.empty()) {
-        const auto& endPt = arc.back();
-        d.set("landing_pos", gdmini::Variant::from_vec3(endPt.x, endPt.y, endPt.z));
-    } else {
-        d.set("landing_pos", gdmini::Variant::from_vec3(0.0f, 0.0f, 0.0f));
+const gdmini::Dictionary& LLSimBridge::check_aim_block(int launcherId, int unitType, float angleRad, float power01) const {
+    if (!aimCache_.valid ||
+        aimCache_.stateVersion != gs_.stateVersion ||
+        aimCache_.launcherId != launcherId ||
+        aimCache_.unitType != unitType ||
+        aimCache_.angleRad != angleRad ||
+        aimCache_.power01 != power01) {
+        ll::UnitType ut = static_cast<ll::UnitType>(ll::clampi(unitType, 0, static_cast<int>(ll::UnitType::Count) - 1));
+        auto info = gs_.checkAimBlock(launcherId, ut, angleRad);
+        auto simRes = gs_.simulateBallisticPath(launcherId, angleRad, power01, ut, false, 360);
+        const auto& endPt = simRes.landedPos;
+        gdmini::Dictionary d;
+        d.set("blocked", info.blocked);
+        d.set("has_crossing", info.hasCrossing);
+        d.set_vec2("block_point", info.blockPoint.x, info.blockPoint.y);
+        d.set("block_entity_id", info.blockEntityId);
+        d.set("block_dist", info.blockDist);
+        d.set("reason", info.reason);
+        d.set_vec3("landing_pos", endPt.x, endPt.y, endPt.z);
+        aimCache_.dict = std::move(d);
+        aimCache_.stateVersion = gs_.stateVersion;
+        aimCache_.launcherId = launcherId;
+        aimCache_.unitType = unitType;
+        aimCache_.angleRad = angleRad;
+        aimCache_.power01 = power01;
+        aimCache_.valid = true;
     }
-    return d;
+    return aimCache_.dict;
 }
 
 gdmini::Array LLSimBridge::preview_arc(int launcherId, int unitType, float angleRad, float power01, int steps) const {
@@ -773,7 +1088,32 @@ void ll_free_instance(void* /*userdata*/, GDExtensionClassInstancePtr instance) 
 
 LL_METHOD(load_data)
     std::string dir = (p_argc > 0) ? gdmini::Variant::read_string(p_args[0], "data") : "data";
-    gdmini::Variant::from_bool(self->load_data(dir)).write_to(r_ret);
+    gdmini::Variant::write_bool(r_ret, self->load_data(dir));
+LL_END
+
+LL_METHOD(load_data_from_json)
+    std::string fj = (p_argc > 0) ? gdmini::Variant::read_string(p_args[0], "") : "";
+    std::string uj = (p_argc > 1) ? gdmini::Variant::read_string(p_args[1], "") : "";
+    gdmini::Variant::write_bool(r_ret, self->load_data_from_json(fj, uj));
+LL_END
+
+LL_METHOD(get_state_version)
+    gdmini::Variant::write_int(r_ret, self->get_state_version());
+LL_END
+
+LL_METHOD(set_auto_timeout_enabled)
+    bool en = (p_argc > 0) ? gdmini::Variant::read_bool(p_args[0], true) : true;
+    self->set_auto_timeout_enabled(en);
+LL_END
+
+LL_METHOD(set_player_kind)
+    int pid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], -1)) : -1;
+    int kind = (p_argc > 1) ? static_cast<int>(gdmini::Variant::read_int(p_args[1], 1)) : 1;
+    gdmini::Variant::write_bool(r_ret, self->set_player_kind(pid, kind));
+LL_END
+
+LL_METHOD(get_replay_commands)
+    self->get_replay_commands().write_to(r_ret);
 LL_END
 
 LL_METHOD(start_match)
@@ -790,11 +1130,11 @@ LL_END
 LL_METHOD(execute_command)
     gdmini::Dictionary cmd;
     if (p_argc > 0) gdmini::Dictionary::from_variant(p_args[0], cmd);
-    gdmini::Variant::from_bool(self->execute_command(cmd)).write_to(r_ret);
+    gdmini::Variant::write_bool(r_ret, self->execute_command(cmd));
 LL_END
 
 LL_METHOD(compute_state_hash)
-    gdmini::Variant::from_int(self->compute_state_hash()).write_to(r_ret);
+    gdmini::Variant::write_int(r_ret, self->compute_state_hash());
 LL_END
 
 LL_METHOD(get_height_fog_image)
@@ -806,7 +1146,11 @@ LL_METHOD(get_liquid_image)
 LL_END
 
 LL_METHOD(is_terrain_dirty)
-    gdmini::Variant::from_bool(self->is_terrain_dirty()).write_to(r_ret);
+    gdmini::Variant::write_bool(r_ret, self->is_terrain_dirty());
+LL_END
+
+LL_METHOD(is_liquid_dirty)
+    gdmini::Variant::write_bool(r_ret, self->is_liquid_dirty());
 LL_END
 
 LL_METHOD(clear_terrain_dirty)
@@ -819,69 +1163,69 @@ LL_METHOD(set_viewer_player)
 LL_END
 
 LL_METHOD(get_entities)
-    self->get_entities().to_variant().write_to(r_ret);
+    self->get_entities().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_projectiles)
-    self->get_projectiles().to_variant().write_to(r_ret);
+    self->get_projectiles().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_flare_zones)
-    self->get_flare_zones().to_variant().write_to(r_ret);
+    self->get_flare_zones().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_burning_tethers)
-    self->get_burning_tethers().to_variant().write_to(r_ret);
+    self->get_burning_tethers().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_explosions)
-    self->get_explosions().to_variant().write_to(r_ret);
+    self->get_explosions().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_beams)
-    self->get_beams().to_variant().write_to(r_ret);
+    self->get_beams().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_players)
-    self->get_players().to_variant().write_to(r_ret);
+    self->get_players().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_match_state)
-    self->get_match_state().to_variant().write_to(r_ret);
+    self->get_match_state().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_unit_defs)
-    self->get_unit_defs().to_variant().write_to(r_ret);
+    self->get_unit_defs().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_factions)
-    self->get_factions().to_variant().write_to(r_ret);
+    self->get_factions().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_biomes)
-    self->get_biomes().to_variant().write_to(r_ret);
+    self->get_biomes().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_player_colors)
-    self->get_player_colors().to_variant().write_to(r_ret);
+    self->get_player_colors().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_vents)
-    self->get_vents().to_variant().write_to(r_ret);
+    self->get_vents().write_to(r_ret);
 LL_END
 
 LL_METHOD(get_biome_weather_pool)
     int bid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
-    self->get_biome_weather_pool(bid).to_variant().write_to(r_ret);
+    self->get_biome_weather_pool(bid).write_to(r_ret);
 LL_END
 
 LL_METHOD(trigger_weather_event)
     int slot = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], -1)) : -1;
-    self->trigger_weather_event(slot).to_variant().write_to(r_ret);
+    self->trigger_weather_event(slot).write_to(r_ret);
 LL_END
 
 LL_METHOD(pop_audio_events)
-    self->pop_audio_events().to_variant().write_to(r_ret);
+    self->pop_audio_events().write_to(r_ret);
 LL_END
 
 LL_METHOD(check_aim_block)
@@ -889,7 +1233,7 @@ LL_METHOD(check_aim_block)
     int ut = (p_argc > 1) ? static_cast<int>(gdmini::Variant::read_int(p_args[1], 1)) : 1;
     float ang = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 0.0)) : 0.0f;
     float pwr = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
-    self->check_aim_block(lid, ut, ang, pwr).to_variant().write_to(r_ret);
+    self->check_aim_block(lid, ut, ang, pwr).write_to(r_ret);
 LL_END
 
 LL_METHOD(preview_arc)
@@ -898,59 +1242,59 @@ LL_METHOD(preview_arc)
     float ang = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 0.0)) : 0.0f;
     float pwr = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
     int steps = (p_argc > 4) ? static_cast<int>(gdmini::Variant::read_int(p_args[4], 32)) : 32;
-    self->preview_arc(lid, ut, ang, pwr, steps).to_variant().write_to(r_ret);
+    self->preview_arc(lid, ut, ang, pwr, steps).write_to(r_ret);
 LL_END
 
 LL_METHOD(get_valid_launchers)
     int pid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
-    self->get_valid_launchers(pid).to_variant().write_to(r_ret);
+    self->get_valid_launchers(pid).write_to(r_ret);
 LL_END
 
 LL_METHOD(can_launch_unit)
     int pid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
     int lid = (p_argc > 1) ? static_cast<int>(gdmini::Variant::read_int(p_args[1], -1)) : -1;
     int ut = (p_argc > 2) ? static_cast<int>(gdmini::Variant::read_int(p_args[2], 1)) : 1;
-    self->can_launch_unit(pid, lid, ut).to_variant().write_to(r_ret);
+    self->can_launch_unit(pid, lid, ut).write_to(r_ret);
 LL_END
 
 LL_METHOD(choose_bot_command)
     int pid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
-    self->choose_bot_command(pid).to_variant().write_to(r_ret);
+    self->choose_bot_command(pid).write_to(r_ret);
 LL_END
 
 LL_METHOD(get_terrain_height)
     float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
     float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
-    gdmini::Variant::from_float(self->get_terrain_height(x, z)).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_terrain_height(x, z));
 LL_END
 
 LL_METHOD(get_water_depth)
     float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
     float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
-    gdmini::Variant::from_float(self->get_water_depth(x, z)).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_water_depth(x, z));
 LL_END
 
 LL_METHOD(get_pool_depth)
     float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
     float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
-    gdmini::Variant::from_float(self->get_pool_depth(x, z)).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_pool_depth(x, z));
 LL_END
 
 LL_METHOD(get_liquid_surface)
     float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
     float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
-    gdmini::Variant::from_float(self->get_liquid_surface(x, z)).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_liquid_surface(x, z));
 LL_END
 
 LL_METHOD(get_visibility_at)
     int vid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
     float x = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
     float z = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 0.0)) : 0.0f;
-    gdmini::Variant::from_float(self->get_visibility_at(vid, x, z)).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_visibility_at(vid, x, z));
 LL_END
 
 LL_METHOD(get_world_size)
-    gdmini::Variant::from_float(self->get_world_size()).write_to(r_ret);
+    gdmini::Variant::write_float(r_ret, self->get_world_size());
 LL_END
 
 } // namespace
@@ -982,14 +1326,21 @@ void LLSimBridge::register_class() {
     constexpr auto ARR = GDEXTENSION_VARIANT_TYPE_ARRAY;
 
     bind_method("LLSimBridge", "load_data", cb_load_data, BOOL, "", {{"data_dir", STR}});
+    bind_method("LLSimBridge", "load_data_from_json", cb_load_data_from_json, BOOL, "",
+        {{"factions_json", STR}, {"units_json", STR}});
     bind_method("LLSimBridge", "start_match", cb_start_match, NIL, "", {{"config", DICT}});
     bind_method("LLSimBridge", "step_sim", cb_step_sim, NIL, "", {{"dt", FLT}});
     bind_method("LLSimBridge", "execute_command", cb_execute_command, BOOL, "", {{"cmd", DICT}});
     bind_method("LLSimBridge", "compute_state_hash", cb_compute_state_hash, INT, "", {});
+    bind_method("LLSimBridge", "get_state_version", cb_get_state_version, INT, "", {});
+    bind_method("LLSimBridge", "set_auto_timeout_enabled", cb_set_auto_timeout_enabled, NIL, "", {{"enabled", BOOL}});
+    bind_method("LLSimBridge", "set_player_kind", cb_set_player_kind, BOOL, "", {{"player_id", INT}, {"kind", INT}});
+    bind_method("LLSimBridge", "get_replay_commands", cb_get_replay_commands, ARR, "", {});
 
     bind_method("LLSimBridge", "get_height_fog_image", cb_get_height_fog_image, OBJ, "Image", {});
     bind_method("LLSimBridge", "get_liquid_image", cb_get_liquid_image, OBJ, "Image", {});
     bind_method("LLSimBridge", "is_terrain_dirty", cb_is_terrain_dirty, BOOL, "", {});
+    bind_method("LLSimBridge", "is_liquid_dirty", cb_is_liquid_dirty, BOOL, "", {});
     bind_method("LLSimBridge", "clear_terrain_dirty", cb_clear_terrain_dirty, NIL, "", {});
     bind_method("LLSimBridge", "set_viewer_player", cb_set_viewer_player, NIL, "", {{"player_id", INT}});
 

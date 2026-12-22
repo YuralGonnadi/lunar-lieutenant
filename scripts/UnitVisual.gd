@@ -10,6 +10,12 @@ class_name UnitVisual
 @export var searchlight_speed: float = 1.15
 @export var flicker_speed: float = 19.0
 @export var armor_style: String = "" # optional override: ironworks, biosphere, aetherium, rustbelt
+@export var has_perimeter_coils: bool = false
+@export var perimeter_coil_mesh_path: String = SHIELD_COIL_MESH_PATH
+@export var perimeter_coil_count: int = 8
+
+const SHIELD_COIL_MESH_PATH := "res://assets/meshes/shield_coil_biosphere.tres"
+static var _shield_coil_mesh_cache: Dictionary = {}
 
 const FACTION_STYLES: Array[String] = ["ironworks", "biosphere", "aetherium", "rustbelt"]
 const STYLE_TEX_CONFIG: Dictionary = {
@@ -32,16 +38,47 @@ var _ceramic_mat: StandardMaterial3D = null
 var _titanium_mat: StandardMaterial3D = null
 var _emissive_mat: StandardMaterial3D = null
 var _incision_mat: StandardMaterial3D = null
+var _accent_team_mat: StandardMaterial3D = null
+var _dome_glass_mat: StandardMaterial3D = null
+var _dome_glass_shader_mat: ShaderMaterial = null
+var _hull_titanium_mat: StandardMaterial3D = null
+var _citadel_armor_mat: StandardMaterial3D = null
 var _shield_mat: StandardMaterial3D = null
 
 var _mesh_instance: MeshInstance3D = null
 var _searchlight_pivot: Node3D = null
 var _shield_dome: MeshInstance3D = null
+var _perimeter_coils_root: Node3D = null
+var _coil_nodes: Array[MeshInstance3D] = []
+var _coil_smoke_nodes: Array[GPUParticles3D] = []
+var _coil_target_pos: Array[Vector3] = []
+var _coil_knocked_out: Array[bool] = []
+var _coil_emissive_mat: StandardMaterial3D = null
+var _coil_dead_emissive_mat: StandardMaterial3D = null
+var _coil_emp_emissive_mat: StandardMaterial3D = null
+var _coil_accent_mat: StandardMaterial3D = null
+static var _pylon_smoke_tex: Texture2D = null
+var _shield_deploy_t: float = 1.60
+var _shield_was_building: bool = false
+var _shield_coils_configured: bool = false
+var _last_deploy_prog: float = -1.0
 var _anim_spinner: Node3D = null
 var _anim_turret: Node3D = null
 var _anim_piston: Node3D = null
+var _repair_leg_a: MeshInstance3D = null
+var _repair_leg_b: MeshInstance3D = null
+var _repair_jets: MeshInstance3D = null
+var _repair_walk_phase: float = 0.0
+var _repair_is_flying: bool = false
 var _piston_base_y: float = 0.0
 var _turret_base_yaw: float = 0.0
+var _turret_swivel_angle: float = 0.0
+var _turret_aim_timer: float = 0.0
+var _turret_target_local_yaw: float = 0.0
+var _spinner_base_y: float = 0.0
+var _aa_swivel_angle: float = 0.0
+var _aa_track_timer: float = 0.0
+var _aa_target_local_yaw: float = 0.0
 
 var _fx_core_ring: MeshInstance3D = null
 var _fx_core_ring_mat: StandardMaterial3D = null
@@ -58,11 +95,50 @@ var _fx_pylon_im: ImmediateMesh = null
 
 var _lights: Array[Light3D] = []
 var _base_light_energies: Array[float] = []
+var _light_is_hub_bounce: Array[bool] = []
+var _shield_shader_mat: ShaderMaterial = null
+var _is_geo_collector_cached: bool = false
+var _base_emissive_e: float = 1.25
+var _is_hub_or_core: bool = false
+var _is_breathing_role: bool = false
 
 var _time: float = 0.0
 var _phase_seed: float = 0.0
 var _initialized: bool = false
 var _driven_by_update_visual: bool = false
+var _in_flight: bool = false
+
+# Dirty-tracking caches to avoid redundant GPU material/light updates on static units
+var _last_status_mode: int = -1
+var _last_energy_mult: float = -1.0
+var _last_surge: float = -1.0
+var _last_livery_hp_key: int = -1
+var _last_livery_flash_key: int = -1
+var _last_shield_on: int = -1
+var _last_shield_rad: float = -1.0
+var _last_shield_flash: float = -1.0
+var _shield_panel_img: Image = null
+var _shield_panel_tex: ImageTexture = null
+var _last_shield_panels_str: String = ""
+var _last_shield_panel_mode: int = -1
+var _last_pylon_step: int = -1
+
+# Cached parsed entity state (avoids 11 Dictionary.get() lookups per unit per idle frame)
+var _has_cached_entity: bool = false
+var _c_is_emped: bool = false
+var _c_is_virus: bool = false
+var _c_is_powered: bool = true
+var _c_cooldown: int = 0
+var _c_hp_ratio: float = 1.0
+var _c_hit_flash: float = 0.0
+var _c_dome_hit_flash: float = 0.0
+var _c_active: bool = true
+var _c_shield_on: bool = false
+var _c_effect_rad: float = 10.5
+var _c_proj_ut: int = 0
+var _c_has_light_pulse: bool = false
+var _c_has_part_anim: bool = false
+var needs_anim_tick: bool = true
 
 
 func _ready() -> void:
@@ -97,13 +173,22 @@ func _ensure_initialized() -> void:
 	_anim_spinner = get_node_or_null("AnimSpinner") as Node3D
 	_anim_turret = get_node_or_null("AnimTurret") as Node3D
 	_anim_piston = get_node_or_null("AnimPiston") as Node3D
+	_repair_leg_a = get_node_or_null("LegSetA") as MeshInstance3D
+	_repair_leg_b = get_node_or_null("LegSetB") as MeshInstance3D
+	_repair_jets = get_node_or_null("JetpackFlames") as MeshInstance3D
 	if _anim_piston != null:
 		_piston_base_y = _anim_piston.position.y
 	if _anim_turret != null:
 		_turret_base_yaw = _anim_turret.rotation.y
+	if _anim_spinner != null:
+		_spinner_base_y = _anim_spinner.position.y
 
 	_lights.clear()
 	_base_light_energies.clear()
+	_light_is_hub_bounce.clear()
+	_is_hub_or_core = (unit_role == "core" or unit_role == "hub")
+	_is_breathing_role = (unit_role == "collector" or unit_role == "capacitor" or unit_role == "drone_bay")
+	_base_emissive_e = _base_emissive_energy()
 	if unit_role == "core" or unit_role == "hub":
 		var is_core: bool = (unit_role == "core")
 		if get_node_or_null("HubCoreLight") == null:
@@ -153,11 +238,13 @@ func _ensure_initialized() -> void:
 		add_child(bounce)
 		_lights.append(bounce)
 		_base_light_energies.append(bounce.light_energy)
+		_light_is_hub_bounce.append(false)
 
 	_resolved_style = _detect_armor_style()
 	_prepare_instance_materials()
 	_apply_pbr_style_textures(_resolved_style)
 	_build_role_fx()
+	_is_geo_collector_cached = _compute_is_geothermal_collector()
 	apply_team_color(_team_color)
 
 
@@ -181,7 +268,7 @@ func _collect_lights(node: Node) -> void:
 				var omni := l as OmniLight3D
 				# Per-unit OmniLights never cast shadows so 4K stays >= 120FPS
 				omni.shadow_enabled = false
-				if omni.name != "HubCoreLight" and omni.name != "HubGroundBounce" and omni.name != "TowerCoreLight":
+				if omni.name != "HubCoreLight" and omni.name != "HubGroundBounce" and omni.name != "TowerCoreLight" and omni.name != "DomeInteriorLight" and omni.name != "ReactorWellLight" and omni.name != "AntiAirOpticLight" and omni.name != "CalibratedGlow":
 					if unit_role == "pylon":
 						omni.light_energy = maxf(omni.light_energy * 1.75, 4.0)
 						omni.omni_range = maxf(omni.omni_range * 1.55, 10.2)
@@ -202,6 +289,7 @@ func _collect_lights(node: Node) -> void:
 				spot.light_volumetric_fog_energy = 1.65
 			_lights.append(l)
 			_base_light_energies.append(l.light_energy)
+			_light_is_hub_bounce.append(l.name == "HubGroundBounce")
 		_collect_lights(child)
 
 
@@ -209,13 +297,14 @@ func _prepare_instance_materials() -> void:
 	_prepare_materials_recursive(self)
 
 	if _shield_dome != null:
-		var sm := _shield_dome.get_active_material(0)
+		var sm := _shield_dome.material_override if _shield_dome.material_override != null else _shield_dome.get_active_material(0)
 		if sm is StandardMaterial3D:
 			_shield_mat = sm.duplicate() as StandardMaterial3D
-			_shield_dome.set_surface_override_material(0, _shield_mat)
+			_shield_dome.material_override = _shield_mat
 		elif sm is ShaderMaterial:
 			var shm := sm.duplicate() as ShaderMaterial
-			_shield_dome.set_surface_override_material(0, shm)
+			_shield_shader_mat = shm
+			_shield_dome.material_override = shm
 
 
 func _prepare_materials_recursive(node: Node) -> void:
@@ -264,6 +353,28 @@ func _prepare_materials_recursive(node: Node) -> void:
 							_incision_mat.metallic = 0.10
 							_incision_mat.roughness = 0.28
 						mi.set_surface_override_material(i, _incision_mat)
+					elif sname == "mat_accent_team" or (base_mat != null and base_mat.resource_name == "mat_accent_team"):
+						if _accent_team_mat == null:
+							_accent_team_mat = (base_mat.duplicate() as StandardMaterial3D) if (base_mat is StandardMaterial3D) else StandardMaterial3D.new()
+						mi.set_surface_override_material(i, _accent_team_mat)
+					elif sname == "mat_dome_glass" or (base_mat != null and base_mat.resource_name == "mat_dome_glass"):
+						if base_mat is ShaderMaterial:
+							if _dome_glass_shader_mat == null:
+								_dome_glass_shader_mat = base_mat.duplicate() as ShaderMaterial
+								_dome_glass_shader_mat.set_shader_parameter("u_phase_seed", _phase_seed)
+							mi.set_surface_override_material(i, _dome_glass_shader_mat)
+						else:
+							if _dome_glass_mat == null:
+								_dome_glass_mat = (base_mat.duplicate() as StandardMaterial3D) if (base_mat is StandardMaterial3D) else StandardMaterial3D.new()
+							mi.set_surface_override_material(i, _dome_glass_mat)
+					elif sname == "mat_hull_titanium" or (base_mat != null and base_mat.resource_name == "mat_hull_titanium"):
+						if _hull_titanium_mat == null:
+							_hull_titanium_mat = (base_mat.duplicate() as StandardMaterial3D) if (base_mat is StandardMaterial3D) else StandardMaterial3D.new()
+						mi.set_surface_override_material(i, _hull_titanium_mat)
+					elif sname == "mat_citadel_armor" or (base_mat != null and base_mat.resource_name == "mat_citadel_armor"):
+						if _citadel_armor_mat == null:
+							_citadel_armor_mat = (base_mat.duplicate() as StandardMaterial3D) if (base_mat is StandardMaterial3D) else StandardMaterial3D.new()
+						mi.set_surface_override_material(i, _citadel_armor_mat)
 		_prepare_materials_recursive(child)
 
 
@@ -279,7 +390,7 @@ func _make_additive_fx_mat(col: Color, alpha: float) -> StandardMaterial3D:
 
 
 func _build_role_fx() -> void:
-	if unit_role == "core" and _fx_core_ring == null:
+	if unit_role == "core" and _fx_core_ring == null and _dome_glass_mat == null and _dome_glass_shader_mat == null and _citadel_armor_mat == null:
 		var tm := TorusMesh.new()
 		tm.inner_radius = 0.90
 		tm.outer_radius = 0.99
@@ -345,27 +456,6 @@ void fragment() {
 		_fx_geo_steam.position = Vector3(0.0, 1.82, 0.0)
 		_fx_geo_steam.visible = false
 		add_child(_fx_geo_steam)
-	elif unit_role == "tower" and _fx_radar_cone == null:
-		var cone_parent: Node3D = _anim_spinner if _anim_spinner != null else _searchlight_pivot
-		if cone_parent != null:
-			var rcm := CylinderMesh.new()
-			rcm.top_radius = 0.68
-			rcm.bottom_radius = 0.04
-			rcm.height = 2.4
-			rcm.radial_segments = 12
-			rcm.rings = 1
-			rcm.cap_top = false
-			rcm.cap_bottom = false
-			_fx_radar_cone_mat = _make_additive_fx_mat(_emissive_color, 0.075)
-			_fx_radar_cone = MeshInstance3D.new()
-			_fx_radar_cone.name = "RoleFx_RadarScanCone"
-			_fx_radar_cone.mesh = rcm
-			_fx_radar_cone.material_override = _fx_radar_cone_mat
-			_fx_radar_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			# Narrow 0.04 tip starts at radar dish (0,0,0.05) and fans forward (+Z) & downward (-Y)
-			_fx_radar_cone.position = Vector3(0.0, -0.41, 1.18)
-			_fx_radar_cone.rotation_degrees = Vector3(110.0, 0.0, 0.0)
-			cone_parent.add_child(_fx_radar_cone)
 	elif unit_role == "shield" and _fx_shield_halo == null:
 		var shm := TorusMesh.new()
 		shm.inner_radius = 0.56
@@ -521,6 +611,23 @@ func apply_team_color(color: Color) -> void:
 		_incision_mat.albedo_color = _emissive_color
 		_incision_mat.emission = _emissive_color
 		_incision_mat.emission_energy_multiplier = 1.35
+	if _accent_team_mat != null:
+		_accent_team_mat.albedo_color = _emissive_color.lerp(_deep_color, 0.35)
+		_accent_team_mat.metallic = 0.45
+		_accent_team_mat.roughness = 0.26
+	if _dome_glass_shader_mat != null:
+		_dome_glass_shader_mat.set_shader_parameter("u_team_color", _emissive_color)
+		_dome_glass_shader_mat.set_shader_parameter("u_phase_seed", _phase_seed)
+	if _dome_glass_mat != null:
+		# Subtle dark-tinted reflective glass with a whisper of team color so interior glow shines cleanly
+		var glass_tint := Color(0.04, 0.045, 0.08, 1.0).lerp(_emissive_color, 0.08)
+		_dome_glass_mat.albedo_color = Color(glass_tint.r, glass_tint.g, glass_tint.b, 0.42)
+	if _hull_titanium_mat != null:
+		# Keep white-grey NASA titanium hull realistic & untinted!
+		_hull_titanium_mat.albedo_color = Color(0.93, 0.94, 0.96, 1.0)
+	if _citadel_armor_mat != null:
+		# Keep dark charcoal/gunmetal fortress armor realistic & untinted!
+		_citadel_armor_mat.albedo_color = Color(0.94, 0.96, 1.0, 1.0)
 
 	var bounce_tint := _light_color
 	for l in _lights:
@@ -533,10 +640,17 @@ func apply_team_color(color: Color) -> void:
 		if _shield_mat != null:
 			_shield_mat.albedo_color = Color(_emissive_color.r, _emissive_color.g, _emissive_color.b, 0.16)
 			_shield_mat.emission = _emissive_color
+		elif _shield_shader_mat != null:
+			_shield_shader_mat.set_shader_parameter("u_color", _emissive_color)
 		else:
 			var ov := _shield_dome.get_surface_override_material(0)
 			if ov is ShaderMaterial:
-				(ov as ShaderMaterial).set_shader_parameter("team_color", _emissive_color)
+				(ov as ShaderMaterial).set_shader_parameter("u_color", _emissive_color)
+	if _coil_emissive_mat != null:
+		_coil_emissive_mat.albedo_color = _emissive_color
+		_coil_emissive_mat.emission = _emissive_color
+	if _coil_accent_mat != null:
+		_coil_accent_mat.albedo_color = _emissive_color.lerp(_deep_color, 0.35)
 
 	if _fx_core_ring_mat != null:
 		_fx_core_ring_mat.albedo_color = Color(_emissive_color.r, _emissive_color.g, _emissive_color.b, 0.42)
@@ -547,6 +661,13 @@ func apply_team_color(color: Color) -> void:
 		_fx_radar_cone_mat.albedo_color = Color(_emissive_color.r, _emissive_color.g, _emissive_color.b, 0.075)
 	if _fx_shield_halo_mat != null:
 		_fx_shield_halo_mat.albedo_color = Color(_emissive_color.r, _emissive_color.g, _emissive_color.b, 0.45)
+
+	# Invalidate cached material/light state so next update_visual refreshes with new livery colors
+	_last_status_mode = -1
+	_last_energy_mult = -1.0
+	_last_surge = -1.0
+	_last_livery_hp_key = -1
+	_last_livery_flash_key = -1
 
 
 func _base_emissive_energy() -> float:
@@ -559,149 +680,536 @@ func _base_emissive_energy() -> float:
 	return 1.25
 
 
+func set_in_flight(v: bool) -> void:
+	if not _initialized:
+		_ensure_initialized()
+	_in_flight = v
+	if v:
+		_c_shield_on = false
+		_last_shield_on = 0
+		_shield_deploy_t = 0.0
+		_last_deploy_prog = -1.0
+		if _shield_dome != null:
+			_shield_dome.visible = false
+		if _fx_shield_halo != null:
+			_fx_shield_halo.visible = false
+		if has_perimeter_coils:
+			_update_perimeter_coils(0.0, 0.0)
+
+
 ## Updates per-frame dynamic unit visuals from simulation entity dictionary.
-func update_visual(entity: Dictionary, dt: float) -> void:
-	_ensure_initialized()
-	_driven_by_update_visual = true
+func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) -> void:
+	if not _initialized:
+		_ensure_initialized()
+	if not _driven_by_update_visual:
+		_driven_by_update_visual = true
+		set_process(false)
 	_time += dt
 
-	var emp_turns: int = int(entity.get("emp_turns", entity.get("empTurns", 0)))
-	var virus_turns: int = int(entity.get("virus_turns", entity.get("virusTurns", 0)))
-	var cooldown: int = int(entity.get("cooldown", entity.get("intercept_cooldown", 0)))
-	var is_emped: bool = bool(entity.get("emped", false)) or emp_turns > 0
-	var is_virus: bool = bool(entity.get("infected", false)) or bool(entity.get("virus", false)) or virus_turns > 0
-	var is_disabled: bool = bool(entity.get("disabled", false)) or is_emped or is_virus
-	var is_powered: bool = bool(entity.get("powered", entity.get("is_powered", true)))
-	var hp: float = float(entity.get("hp", 1.0))
-	var max_hp: float = maxf(1.0, float(entity.get("max_hp", entity.get("maxHp", hp))))
-	var hp_ratio: float = clampf(hp / max_hp, 0.0, 1.0)
-	var hit_flash: float = clampf(float(entity.get("hit_flash", entity.get("hitFlash", 0.0))), 0.0, 1.0)
+	var is_proj: bool = _in_flight or entity.has("vel") or bool(entity.get("creates_structure", false))
+	var parse_state: bool = state_changed or not _has_cached_entity
+	if parse_state:
+		_has_cached_entity = true
+		var emp_turns: int = int(entity.get("emp_turns", 0))
+		var virus_turns: int = int(entity.get("virus_turns", 0))
+		_c_cooldown = int(entity.get("aa_cooldown_cycles", 0))
+		_c_is_emped = emp_turns > 0 or bool(entity.get("emped", false))
+		_c_is_virus = virus_turns > 0 or bool(entity.get("infected", false))
+		var is_disabled: bool = _c_is_emped or _c_is_virus or bool(entity.get("disabled", false))
+		_c_is_powered = bool(entity.get("powered", true))
+		var hp: float = float(entity.get("hp", 1.0))
+		var max_hp: float = maxf(1.0, float(entity.get("max_hp", hp)))
+		_c_hp_ratio = clampf(hp / max_hp, 0.0, 1.0)
+		_c_hit_flash = clampf(float(entity.get("hit_flash", 0.0)), 0.0, 1.0)
+		_c_dome_hit_flash = clampf(float(entity.get("dome_hit_flash", 0.0)), 0.0, 1.0)
+		_c_active = _c_is_powered and not is_disabled
+		_c_proj_ut = int(entity.get("type", 0)) if unit_role == "projectile" else 0
+		if _shield_dome != null:
+			_c_shield_on = false if is_proj else (_c_active and bool(entity.get("shield_active", true)))
+			_c_effect_rad = float(entity.get("effect_radius", 10.5))
+			if _shield_shader_mat != null:
+				var panel_str: String = str(entity.get("shield_panels", ""))
+				if panel_str.is_empty():
+					if _last_shield_panel_mode != 0:
+						_last_shield_panel_mode = 0
+						_shield_shader_mat.set_shader_parameter("u_panel_mode", 0.0)
+				else:
+					if _last_shield_panel_mode != 1:
+						_last_shield_panel_mode = 1
+						_shield_shader_mat.set_shader_parameter("u_panel_mode", 1.0)
+					if panel_str != _last_shield_panels_str:
+						_last_shield_panels_str = panel_str
+						var buf := PackedByteArray()
+						buf.resize(256)
+						buf.fill(255)
+						var plen: int = mini(panel_str.length(), 256)
+						for pi in range(plen):
+							var ch: int = panel_str.unicode_at(pi)
+							if ch <= 48:
+								buf[pi] = 0
+							elif ch == 49:
+								buf[pi] = 85
+							elif ch == 50:
+								buf[pi] = 170
+							else:
+								buf[pi] = 255
+						if _shield_panel_img == null:
+							_shield_panel_img = Image.create_from_data(256, 1, false, Image.FORMAT_R8, buf)
+							_shield_panel_tex = ImageTexture.create_from_image(_shield_panel_img)
+						else:
+							_shield_panel_img.set_data(256, 1, false, Image.FORMAT_R8, buf)
+							_shield_panel_tex.update(_shield_panel_img)
+						_shield_shader_mat.set_shader_parameter("u_panel_state", _shield_panel_tex)
+		_c_has_light_pulse = _c_is_emped or _c_is_virus or unit_role == "pylon" or unit_role == "mine" or _is_breathing_role or (_c_active and _is_hub_or_core)
+		_c_has_part_anim = (_c_active and (
+			_searchlight_pivot != null or _anim_spinner != null or _anim_turret != null or _anim_piston != null
+			or _fx_core_ring != null or _fx_siphon != null or _fx_geo_steam != null
+			or _fx_shield_halo != null or _fx_pylon_arcs != null
+		)) or (unit_role == "projectile" and (_c_proj_ut == 1 or _c_proj_ut == 7))
+		needs_anim_tick = _c_has_light_pulse or _c_has_part_anim or (_shield_dome != null and _c_shield_on and (_c_hit_flash > 0.001 or _c_dome_hit_flash > 0.001 or (has_perimeter_coils and _shield_deploy_t < 1.55)))
 
-	var active: bool = is_powered and not is_disabled
+	var active: bool = _c_active
+	var is_emped: bool = _c_is_emped
+	var is_virus: bool = _c_is_virus
+	var is_powered: bool = _c_is_powered
+	var cooldown: int = _c_cooldown
+	var hp_ratio: float = _c_hp_ratio
+	var hit_flash: float = _c_hit_flash
+	var dome_flash: float = maxf(hit_flash, _c_dome_hit_flash)
 
 	# 1. Tower rotating top searchlight, articulated functional parts & spinning projectiles
-	if _searchlight_pivot != null and active:
-		_searchlight_pivot.rotate_y(searchlight_speed * dt)
-	_animate_functional_parts(dt, active)
-	if unit_role == "projectile" and _mesh_instance != null:
-		var proj_ut: int = int(entity.get("type", 0))
-		if proj_ut == 1: # Bomb & Cluster mini-bomb orbs tumble/spin cleanly in flight
-			_mesh_instance.rotate_y(11.0 * dt)
-			_mesh_instance.rotate_x(6.8 * dt)
-		elif proj_ut == 7: # Cluster triangular capsule spins around its axis before splitting
-			_mesh_instance.rotate_y(9.0 * dt)
+	if _c_has_part_anim or parse_state:
+		if _searchlight_pivot != null and active:
+			_searchlight_pivot.rotate_y(searchlight_speed * dt)
+		_animate_functional_parts(dt, active)
+		if unit_role == "projectile" and _mesh_instance != null:
+			if _c_proj_ut == 1: # Bomb & Cluster mini-bomb orbs tumble/spin cleanly in flight
+				_mesh_instance.rotate_y(11.0 * dt)
+				_mesh_instance.rotate_x(6.8 * dt)
+			elif _c_proj_ut == 7: # Cluster triangular capsule spins around its axis before splitting
+				_mesh_instance.rotate_y(9.0 * dt)
 
-	# 2. Shield dome visibility, radius scaling & hit-fry ripple flash
-	if _shield_dome != null:
-		var shield_on: bool = active and bool(entity.get("shield_active", true))
-		_shield_dome.visible = shield_on
-		if shield_on:
-			var rad: float = float(entity.get("effect_radius", entity.get("effectRadius", 10.5)))
-			if rad > 0.5:
-				var pulse_sc: float = 1.0 + hit_flash * 0.075 * sin(_time * 42.0)
-				_shield_dome.scale = Vector3(rad * pulse_sc, rad * 0.72 * pulse_sc, rad * pulse_sc)
-			var ov := _shield_dome.get_surface_override_material(0)
-			if ov is ShaderMaterial:
-				(ov as ShaderMaterial).set_shader_parameter("u_hit_flash", hit_flash)
+	# 2. Shield dome visibility, radius scaling, perimeter coil deploy sweep & hit-fry ripple flash
+	var b_anim_val: float = float(entity.get("build_anim", 1.0))
+	if _shield_dome != null and (is_proj or b_anim_val < 0.98):
+		if not is_proj:
+			_shield_was_building = true
+		_shield_deploy_t = 0.0
+		_last_deploy_prog = -1.0
+		if _last_shield_on != 0:
+			_last_shield_on = 0
+			_shield_dome.visible = false
+		if has_perimeter_coils:
+			_update_perimeter_coils(0.0, 0.0)
+	elif _shield_dome != null:
+		var shield_on: bool = _c_shield_on
+		if has_perimeter_coils:
+			if shield_on:
+				_shield_deploy_t = minf(_shield_deploy_t + dt, 1.60)
+				if _shield_deploy_t < 1.55:
+					needs_anim_tick = true
+				var coil_t: float = clampf(_shield_deploy_t / 0.85, 0.0, 1.0)
+				var dome_prog: float = clampf((_shield_deploy_t - 0.68) / 0.77, 0.0, 1.0)
+				dome_prog = 1.0 - pow(1.0 - dome_prog, 2.2)
+				_update_perimeter_coils(coil_t, clampf((_shield_deploy_t - 0.20) / 0.60, 0.0, 1.0))
+				if _shield_shader_mat != null and absf(dome_prog - _last_deploy_prog) > 0.002:
+					_last_deploy_prog = dome_prog
+					_shield_shader_mat.set_shader_parameter("u_deploy_progress", dome_prog)
+				if dome_prog <= 0.01:
+					shield_on = false
+			else:
+				# Keep already-built coils seated, dip deploy timer so power restore sweeps dome back up
+				if _shield_coils_configured:
+					_update_perimeter_coils(1.0, 0.08 if not _c_is_powered else 0.25)
+				_shield_deploy_t = minf(_shield_deploy_t, 0.65)
+				_last_deploy_prog = -1.0
+
+		if parse_state or (_c_shield_on and dome_flash > 0.001) or (has_perimeter_coils and _shield_deploy_t < 1.60):
+			var shield_on_i: int = 1 if shield_on else 0
+			if shield_on_i != _last_shield_on:
+				_last_shield_on = shield_on_i
+				_shield_dome.visible = shield_on
+			if shield_on:
+				var rad: float = _c_effect_rad
+				if rad > 0.5 and (absf(rad - _last_shield_rad) > 0.001 or dome_flash > 0.001 or _last_shield_flash > 0.001):
+					_last_shield_rad = rad
+					var pulse_sc: float = 1.0 + dome_flash * 0.075 * sin(_time * 42.0)
+					_shield_dome.scale = Vector3(rad * pulse_sc, rad * 0.72 * pulse_sc, rad * pulse_sc)
+				if _shield_shader_mat != null and absf(dome_flash - _last_shield_flash) > 0.001:
+					_last_shield_flash = dome_flash
+					_shield_shader_mat.set_shader_parameter("u_hit_flash", dome_flash)
 
 	# 3. Light energy modulation (EMP/disabled dimming, Pylon electric flicker, Virus pulse)
-	var energy_mult: float = 1.0
-	if not is_powered:
-		energy_mult = 0.08
-	elif is_emped:
-		# Sputtering short-circuit arcs while EMPed
-		var spark := 0.10 + 0.14 * maxf(0.0, sin(_time * 27.0 + _phase_seed) * cos(_time * 13.0))
-		energy_mult = spark
-	elif is_virus:
-		energy_mult = 0.35 + 0.25 * sin(_time * 6.5 + _phase_seed)
-	elif unit_role == "antiair" and cooldown > 0:
-		energy_mult = 0.35
-	elif unit_role == "pylon":
-		# Crisp high-voltage Tesla coil flicker
-		var f1 := sin(_time * flicker_speed + _phase_seed)
-		var f2 := sin(_time * (flicker_speed * 2.37) + _phase_seed * 1.7)
-		var f3 := cos(_time * (flicker_speed * 0.61) - _phase_seed)
-		energy_mult = 0.78 + 0.34 * clampf(0.5 + 0.35 * f1 + 0.25 * f2 + 0.15 * f3, 0.0, 1.4)
-	elif unit_role == "collector" or unit_role == "capacitor" or unit_role == "drone_bay":
-		# Gentle breathing core glow
-		energy_mult = 0.90 + 0.14 * sin(_time * 2.6 + _phase_seed)
-	var surge: float = 0.0
-	if active and (unit_role == "core" or unit_role == "hub"):
-		# Calm saturated idle glow with punchy reactor pulse surge
-		var breathe := 0.5 + 0.5 * sin(_time * 2.4 + _phase_seed)
-		surge = pow(maxf(0.0, sin(_time * 2.025 + _phase_seed) * cos(_time * 0.675 + _phase_seed * 0.7)), 3.0)
-		energy_mult = 0.88 + 0.08 * breathe + 0.34 * surge
-
-	var light_tint := _light_color
-	var bounce_tint := _light_color.lerp(_emissive_color, 0.12 + 0.18 * surge)
-	if is_virus:
-		light_tint = Color(0.58, 0.98, 0.22, 1.0)
-		bounce_tint = light_tint
-	elif is_emped:
-		light_tint = Color(0.32, 0.62, 0.98, 1.0)
-		bounce_tint = light_tint
-
-	for i in range(_lights.size()):
-		var l := _lights[i]
-		l.light_energy = _base_light_energies[i] * energy_mult
-		if l.name == "HubGroundBounce":
-			l.light_color = bounce_tint
-		else:
-			l.light_color = light_tint
-
-	# 4. Emissive material, incision conduits & livery damage / hit-flash feedback
-	if _emissive_mat != null:
-		if is_virus:
-			_emissive_mat.albedo_color = Color(0.58, 1.0, 0.24, 1.0)
-			_emissive_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
-			_emissive_mat.emission_energy_multiplier = 1.6 * energy_mult
+	if parse_state or _c_has_light_pulse:
+		var energy_mult: float = 1.0
+		var status_mode: int = 0 # 0=normal, 1=emped, 2=virus
+		if not is_powered:
+			energy_mult = 0.08
 		elif is_emped:
-			_emissive_mat.albedo_color = Color(0.26, 0.38, 0.52, 1.0)
-			_emissive_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
-			_emissive_mat.emission_energy_multiplier = 0.75 * energy_mult
-		else:
-			var glow_col := _emissive_color.lerp(_core_hot_color, 0.04 + 0.46 * surge)
-			var base_e: float = _base_emissive_energy() + (2.25 * surge if (unit_role == "core" or unit_role == "hub") else 0.0)
-			_emissive_mat.albedo_color = _emissive_color
-			_emissive_mat.emission = glow_col
-			_emissive_mat.emission_energy_multiplier = base_e * energy_mult
+			status_mode = 1
+			var spark := 0.10 + 0.14 * maxf(0.0, sin(_time * 27.0 + _phase_seed) * cos(_time * 13.0))
+			energy_mult = spark
+		elif is_virus:
+			status_mode = 2
+			energy_mult = 0.35 + 0.25 * sin(_time * 6.5 + _phase_seed)
+		elif unit_role == "antiair" and cooldown > 0:
+			energy_mult = 0.35
+		elif unit_role == "pylon":
+			var f1 := sin(_time * flicker_speed + _phase_seed)
+			var f2 := sin(_time * (flicker_speed * 2.37) + _phase_seed * 1.7)
+			var f3 := cos(_time * (flicker_speed * 0.61) - _phase_seed)
+			energy_mult = 0.78 + 0.34 * clampf(0.5 + 0.35 * f1 + 0.25 * f2 + 0.15 * f3, 0.0, 1.4)
+		elif _is_breathing_role:
+			energy_mult = 0.90 + 0.14 * sin(_time * 2.6 + _phase_seed)
+		elif unit_role == "mine":
+			energy_mult = 0.50 + 0.45 * (0.5 + 0.5 * sin(_time * 2.2 + _phase_seed))
+		var surge: float = 0.0
+		if active and _is_hub_or_core:
+			var breathe := 0.5 + 0.5 * sin(_time * 2.4 + _phase_seed)
+			surge = pow(maxf(0.0, sin(_time * 2.025 + _phase_seed) * cos(_time * 0.675 + _phase_seed * 0.7)), 3.0)
+			energy_mult = 0.88 + 0.08 * breathe + 0.34 * surge
 
-	if _incision_mat != null:
-		if is_virus:
-			_incision_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
-			_incision_mat.emission_energy_multiplier = 1.4 * energy_mult
-		elif is_emped:
-			_incision_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
-			_incision_mat.emission_energy_multiplier = 0.65 * energy_mult
-		else:
-			var seam_col := _emissive_color.lerp(_core_hot_color, 0.06 + 0.38 * surge)
-			_incision_mat.albedo_color = seam_col
-			_incision_mat.emission = seam_col
-			_incision_mat.emission_energy_multiplier = (1.35 + 1.55 * surge) * energy_mult
+		var mode_changed: bool = (status_mode != _last_status_mode)
+		var energy_changed: bool = mode_changed or absf(energy_mult - _last_energy_mult) > 0.004 or absf(surge - _last_surge) > 0.004
 
-	if _livery_mat != null:
-		var base_col := _deep_color
-		if hp_ratio < 0.5:
-			# Subtle darkened scorched tint when below half armor
-			base_col = base_col.lerp(Color(0.18, 0.14, 0.12, 1.0), (0.5 - hp_ratio) * 0.7)
-		if hit_flash > 0.01:
-			base_col = base_col.lerp(Color(1.0, 0.92, 0.78, 1.0), hit_flash * 0.85)
-		_livery_mat.albedo_color = base_col
+		if energy_changed:
+			_last_status_mode = status_mode
+			_last_energy_mult = energy_mult
+			_last_surge = surge
+
+			var light_tint := _light_color
+			var bounce_tint := _light_color.lerp(_emissive_color, 0.12 + 0.18 * surge)
+			if status_mode == 2:
+				light_tint = Color(0.58, 0.98, 0.22, 1.0)
+				bounce_tint = light_tint
+			elif status_mode == 1:
+				light_tint = Color(0.32, 0.62, 0.98, 1.0)
+				bounce_tint = light_tint
+
+			for i in range(_lights.size()):
+				var l := _lights[i]
+				l.light_energy = _base_light_energies[i] * energy_mult
+				if mode_changed or (_light_is_hub_bounce[i] and _is_hub_or_core):
+					l.light_color = bounce_tint if _light_is_hub_bounce[i] else light_tint
+
+			# 4. Emissive material & incision conduits
+			if _emissive_mat != null:
+				if status_mode == 2:
+					if mode_changed:
+						_emissive_mat.albedo_color = Color(0.58, 1.0, 0.24, 1.0)
+						_emissive_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
+					_emissive_mat.emission_energy_multiplier = 1.6 * energy_mult
+				elif status_mode == 1:
+					if mode_changed:
+						_emissive_mat.albedo_color = Color(0.26, 0.38, 0.52, 1.0)
+						_emissive_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
+					_emissive_mat.emission_energy_multiplier = 0.75 * energy_mult
+				else:
+					if mode_changed:
+						_emissive_mat.albedo_color = _emissive_color
+					if mode_changed or _is_hub_or_core:
+						_emissive_mat.emission = _emissive_color.lerp(_core_hot_color, 0.04 + 0.46 * surge)
+					var base_e: float = _base_emissive_e + (2.25 * surge if _is_hub_or_core else 0.0)
+					_emissive_mat.emission_energy_multiplier = base_e * energy_mult
+
+			if _coil_emissive_mat != null:
+				if status_mode == 2:
+					_coil_emissive_mat.albedo_color = Color(0.58, 1.0, 0.24, 1.0)
+					_coil_emissive_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
+					_coil_emissive_mat.emission_energy_multiplier = 1.6 * energy_mult
+				elif status_mode == 1:
+					_coil_emissive_mat.albedo_color = Color(0.26, 0.38, 0.52, 1.0)
+					_coil_emissive_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
+					_coil_emissive_mat.emission_energy_multiplier = 0.75 * energy_mult
+				else:
+					_coil_emissive_mat.albedo_color = _emissive_color
+					_coil_emissive_mat.emission = _emissive_color
+					_coil_emissive_mat.emission_energy_multiplier = 1.45 * energy_mult
+
+			if _incision_mat != null:
+				if status_mode == 2:
+					if mode_changed:
+						_incision_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
+					_incision_mat.emission_energy_multiplier = 1.4 * energy_mult
+				elif status_mode == 1:
+					if mode_changed:
+						_incision_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
+					_incision_mat.emission_energy_multiplier = 0.65 * energy_mult
+				else:
+					if mode_changed or _is_hub_or_core:
+						var seam_col := _emissive_color.lerp(_core_hot_color, 0.06 + 0.38 * surge)
+						_incision_mat.albedo_color = seam_col
+						_incision_mat.emission = seam_col
+					_incision_mat.emission_energy_multiplier = (1.35 + 1.55 * surge) * energy_mult
+
+			if _dome_glass_shader_mat != null:
+				if mode_changed:
+					_dome_glass_shader_mat.set_shader_parameter("u_status_mode", status_mode)
+				_dome_glass_shader_mat.set_shader_parameter("u_energy_mult", energy_mult)
+				_dome_glass_shader_mat.set_shader_parameter("u_surge", surge)
+
+	if parse_state and (_livery_mat != null or _hull_titanium_mat != null or _citadel_armor_mat != null):
+		var hp_key: int = int(round(minf(hp_ratio, 0.5) * 200.0))
+		var flash_key: int = int(round(hit_flash * 200.0))
+		if hp_key != _last_livery_hp_key or flash_key != _last_livery_flash_key:
+			_last_livery_hp_key = hp_key
+			_last_livery_flash_key = flash_key
+			if _livery_mat != null:
+				var base_col := _deep_color
+				if hp_ratio < 0.5:
+					base_col = base_col.lerp(Color(0.18, 0.14, 0.12, 1.0), (0.5 - hp_ratio) * 0.7)
+				if hit_flash > 0.01:
+					base_col = base_col.lerp(Color(1.0, 0.92, 0.78, 1.0), hit_flash * 0.85)
+				_livery_mat.albedo_color = base_col
+			if _hull_titanium_mat != null:
+				var hull_col := Color(0.93, 0.94, 0.96, 1.0)
+				if hp_ratio < 0.5:
+					hull_col = hull_col.lerp(Color(0.32, 0.28, 0.25, 1.0), (0.5 - hp_ratio) * 0.75)
+				if hit_flash > 0.01:
+					hull_col = hull_col.lerp(Color(1.0, 0.92, 0.78, 1.0), hit_flash * 0.85)
+				_hull_titanium_mat.albedo_color = hull_col
+			if _citadel_armor_mat != null:
+				var cit_col := Color(0.94, 0.96, 1.0, 1.0)
+				if hp_ratio < 0.5:
+					cit_col = cit_col.lerp(Color(0.36, 0.30, 0.26, 1.0), (0.5 - hp_ratio) * 0.75)
+				if hit_flash > 0.01:
+					cit_col = cit_col.lerp(Color(1.0, 0.92, 0.78, 1.0), hit_flash * 0.85)
+				_citadel_armor_mat.albedo_color = cit_col
 
 
-func _is_geothermal_collector() -> bool:
+func _compute_is_geothermal_collector() -> bool:
 	if name.to_lower().find("geothermal") != -1:
 		return true
 	if _mesh_instance != null and _mesh_instance.mesh != null and _mesh_instance.mesh.resource_path.to_lower().find("geothermal") != -1:
 		return true
-	var gs := get_node_or_null("/root/GameSession")
-	return gs != null and bool(gs.get("geothermal_vents"))
+	return bool(GameSession.match_config.get("geothermal_vents", GameSession.geothermal_vents))
+
+
+func _is_geothermal_collector() -> bool:
+	return _is_geo_collector_cached
+
+
+static func _get_pylon_smoke_texture() -> Texture2D:
+	if _pylon_smoke_tex != null:
+		return _pylon_smoke_tex
+	var sz: int = 32
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) - half) / half
+			var dy: float = (float(y) - half) / half
+			var r: float = sqrt(dx * dx + dy * dy)
+			var a: float = clampf(1.0 - r, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			img.set_pixel(x, y, Color(0.22, 0.22, 0.25, a))
+	_pylon_smoke_tex = ImageTexture.create_from_image(img)
+	return _pylon_smoke_tex
+
+
+func _create_pylon_smoke_particles() -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.name = "PylonSmoke"
+	gp.position = Vector3(0.0, 0.92, 0.0)
+	gp.amount = 14
+	gp.lifetime = 1.85
+	gp.preprocess = 0.4
+	gp.emitting = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.20
+	pm.direction = Vector3(0.10, 1.0, 0.06)
+	pm.spread = 22.0
+	pm.gravity = Vector3(0.0, 0.35, 0.0)
+	pm.initial_velocity_min = 0.75
+	pm.initial_velocity_max = 1.35
+	pm.scale_min = 0.65
+	pm.scale_max = 1.45
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.32, 0.24, 0.18, 0.78))
+	grad.add_point(0.25, Color(0.16, 0.16, 0.18, 0.72))
+	grad.set_color(grad.get_point_count() - 1, Color(0.10, 0.10, 0.12, 0.0))
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	pm.color_ramp = gtex
+	gp.process_material = pm
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.72, 0.72)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.vertex_color_use_as_albedo = true
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sm.albedo_texture = _get_pylon_smoke_texture()
+	sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qm.material = sm
+	gp.draw_pass_1 = qm
+	return gp
+
+
+func configure_shield_coils(local_positions: Array[Vector3], local_yaws: Array[float], instant: bool = false, knocked_out: Array[bool] = [], emp_disabled: Array[bool] = []) -> void:
+	_ensure_initialized()
+	if not has_perimeter_coils:
+		return
+	var mpath: String = perimeter_coil_mesh_path if not perimeter_coil_mesh_path.is_empty() else SHIELD_COIL_MESH_PATH
+	var coil_mesh: Mesh = _shield_coil_mesh_cache.get(mpath) as Mesh
+	if coil_mesh == null and ResourceLoader.exists(mpath):
+		coil_mesh = ResourceLoader.load(mpath) as Mesh
+		if coil_mesh != null:
+			_shield_coil_mesh_cache[mpath] = coil_mesh
+	if coil_mesh == null:
+		return
+	if _perimeter_coils_root == null:
+		_perimeter_coils_root = Node3D.new()
+		_perimeter_coils_root.name = "PerimeterCoils"
+		add_child(_perimeter_coils_root)
+	if _coil_emissive_mat == null:
+		_coil_emissive_mat = StandardMaterial3D.new()
+		_coil_emissive_mat.emission_enabled = true
+		_coil_emissive_mat.metallic = 0.15
+		_coil_emissive_mat.roughness = 0.10
+		_coil_emissive_mat.albedo_color = _emissive_color
+		_coil_emissive_mat.emission = _emissive_color
+		_coil_emissive_mat.emission_energy_multiplier = 1.45
+	if _coil_dead_emissive_mat == null:
+		_coil_dead_emissive_mat = StandardMaterial3D.new()
+		_coil_dead_emissive_mat.emission_enabled = true
+		_coil_dead_emissive_mat.metallic = 0.35
+		_coil_dead_emissive_mat.roughness = 0.72
+		_coil_dead_emissive_mat.albedo_color = Color(0.09, 0.09, 0.10, 1.0)
+		_coil_dead_emissive_mat.emission = Color(0.45, 0.14, 0.04, 1.0)
+		_coil_dead_emissive_mat.emission_energy_multiplier = 0.28
+	if _coil_emp_emissive_mat == null:
+		_coil_emp_emissive_mat = StandardMaterial3D.new()
+		_coil_emp_emissive_mat.emission_enabled = true
+		_coil_emp_emissive_mat.metallic = 0.25
+		_coil_emp_emissive_mat.roughness = 0.40
+		_coil_emp_emissive_mat.albedo_color = Color(0.22, 0.34, 0.48, 1.0)
+		_coil_emp_emissive_mat.emission = Color(0.34, 0.72, 1.0, 1.0)
+		_coil_emp_emissive_mat.emission_energy_multiplier = 0.42
+	if _coil_accent_mat == null:
+		_coil_accent_mat = StandardMaterial3D.new()
+		_coil_accent_mat.metallic = 0.45
+		_coil_accent_mat.roughness = 0.26
+		_coil_accent_mat.albedo_color = _emissive_color.lerp(_deep_color, 0.35)
+
+	var count: int = mini(local_positions.size(), local_yaws.size())
+	# Reuse existing MeshInstance3D nodes when possible
+	while _coil_nodes.size() > count:
+		var old: MeshInstance3D = _coil_nodes.pop_back()
+		if is_instance_valid(old):
+			old.queue_free()
+	while _coil_smoke_nodes.size() > count:
+		_coil_smoke_nodes.pop_back()
+	_coil_target_pos.resize(count)
+	_coil_knocked_out.resize(count)
+
+	for i in range(count):
+		var is_ko: bool = (i < knocked_out.size() and knocked_out[i])
+		var is_emp: bool = (not is_ko) and (i < emp_disabled.size() and emp_disabled[i])
+		_coil_knocked_out[i] = is_ko
+		var mi: MeshInstance3D
+		var smoke: GPUParticles3D
+		if i < _coil_nodes.size() and is_instance_valid(_coil_nodes[i]):
+			mi = _coil_nodes[i]
+			smoke = _coil_smoke_nodes[i] if i < _coil_smoke_nodes.size() else null
+		else:
+			mi = MeshInstance3D.new()
+			mi.name = "ShieldCoil_%d" % i
+			mi.mesh = coil_mesh
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			smoke = _create_pylon_smoke_particles()
+			mi.add_child(smoke)
+			_perimeter_coils_root.add_child(mi)
+			_coil_nodes.append(mi)
+			_coil_smoke_nodes.append(smoke)
+		var em_mat: StandardMaterial3D = _coil_dead_emissive_mat if is_ko else (_coil_emp_emissive_mat if is_emp else _coil_emissive_mat)
+		var ac_mat: StandardMaterial3D = _coil_dead_emissive_mat if is_ko else (_coil_emp_emissive_mat if is_emp else _coil_accent_mat)
+		if coil_mesh is ArrayMesh:
+			var am := coil_mesh as ArrayMesh
+			for s in range(am.get_surface_count()):
+				var sn := am.surface_get_name(s)
+				if sn == "mat_3_emissive":
+					mi.set_surface_override_material(s, em_mat)
+				elif sn == "mat_accent_team":
+					mi.set_surface_override_material(s, ac_mat)
+		_coil_target_pos[i] = local_positions[i]
+		mi.rotation = Vector3(0.16, local_yaws[i], 0.12) if is_ko else Vector3(0.0, local_yaws[i], 0.0)
+		if smoke != null and is_instance_valid(smoke):
+			smoke.emitting = is_ko
+
+	var first_deploy: bool = not _shield_coils_configured
+	_shield_coils_configured = true
+	if instant and not _shield_was_building:
+		_shield_deploy_t = 1.60
+		_update_perimeter_coils(1.0, 1.0)
+	elif first_deploy or _shield_was_building:
+		_shield_was_building = false
+		_shield_deploy_t = 0.0
+		_last_deploy_prog = -1.0
+		_update_perimeter_coils(0.0, 0.0)
+		needs_anim_tick = true
+	else:
+		_update_perimeter_coils(clampf(_shield_deploy_t / 0.85, 0.0, 1.0), 1.0)
+
+
+func _update_perimeter_coils(coil_progress: float, glow_mult: float) -> void:
+	var n: int = _coil_nodes.size()
+	if n == 0:
+		return
+	var vis: bool = coil_progress > 0.005
+	for i in range(n):
+		var mi: MeshInstance3D = _coil_nodes[i]
+		if not is_instance_valid(mi):
+			continue
+		mi.visible = vis
+		if not vis:
+			continue
+		# Stagger each coil slightly around the ring for a smooth mechanical wave emergence
+		var stagger: float = float(i) * 0.055
+		var local_t: float = clampf((coil_progress - stagger) / maxf(0.25, 1.0 - float(n - 1) * 0.055), 0.0, 1.0)
+		var eased: float = 1.0 - pow(1.0 - local_t, 3.0)
+		var tp: Vector3 = _coil_target_pos[i]
+		mi.position = Vector3(tp.x, tp.y - (1.0 - eased) * 1.05, tp.z)
+	if _coil_emissive_mat != null and _c_is_powered and not _c_is_emped and not _c_is_virus:
+		_coil_emissive_mat.emission_energy_multiplier = 1.45 * clampf(glow_mult, 0.08, 1.2)
+
+
+func aim_turret_world(world_pos: Vector3) -> void:
+	if not _initialized or _anim_turret == null:
+		return
+	if unit_role != "offense" and unit_role != "mortar":
+		return
+	var lp: Vector3 = to_local(world_pos)
+	if lp.x * lp.x + lp.z * lp.z < 0.01:
+		return
+	_turret_target_local_yaw = wrapf(atan2(lp.x, lp.z) - _turret_base_yaw, 0.0, TAU)
+	_turret_aim_timer = 0.25
+
+
+func track_air_target(world_pos: Vector3) -> void:
+	if not _initialized or _anim_turret == null or unit_role != "antiair":
+		return
+	var lp: Vector3 = to_local(world_pos)
+	if lp.x * lp.x + lp.z * lp.z < 0.01:
+		return
+	_aa_target_local_yaw = wrapf(atan2(lp.x, lp.z) - _turret_base_yaw, 0.0, TAU)
+	_aa_track_timer = 0.28
 
 
 func _animate_functional_parts(dt: float, active: bool) -> void:
 	if _anim_spinner != null and active:
 		if unit_role == "core":
-			if _resolved_style == "aetherium":
+			if _dome_glass_mat != null or _dome_glass_shader_mat != null:
+				# Geodesic Lunar Base: slow deliberate interior biolab/reactor core rotation
+				_anim_spinner.rotate_y(0.55 * dt)
+			elif _citadel_armor_mat != null:
+				# Fortified Bastion: steady recessed reactor turbine rotation
+				_anim_spinner.rotate_y(0.85 * dt)
+			elif _resolved_style == "aetherium":
 				_anim_spinner.rotate_y(1.45 * dt)
 				_anim_spinner.rotation.x = sin(_time * 1.35 + _phase_seed) * 0.16
 				_anim_spinner.rotation.z = cos(_time * 1.10 + _phase_seed) * 0.12
@@ -713,34 +1221,64 @@ func _animate_functional_parts(dt: float, active: bool) -> void:
 			else:
 				_anim_spinner.rotate_y(1.30 * dt)
 		elif unit_role == "hub":
-			_anim_spinner.rotate_y(1.65 * dt)
+			_anim_spinner.rotate_y((0.68 if (_dome_glass_mat != null or _dome_glass_shader_mat != null) else (0.95 if _citadel_armor_mat != null else 1.65)) * dt)
 		elif unit_role == "collector":
 			_anim_spinner.rotate_y(2.85 * dt)
 		elif unit_role == "tower":
-			_anim_spinner.rotate_y(1.25 * dt)
+			# Exact lockstep with SearchlightPivot so radar dish, scan cone, and spotlight never drift
+			_anim_spinner.rotate_y(searchlight_speed * dt)
 		elif unit_role == "shield":
 			_anim_spinner.rotate_y(1.85 * dt)
+			_anim_spinner.rotation.x = sin(_time * 1.4 + _phase_seed) * 0.10
+			_anim_spinner.rotation.z = cos(_time * 1.2 + _phase_seed) * 0.10
+		elif unit_role == "capacitor":
+			_anim_spinner.rotate_y(1.35 * dt)
+		elif unit_role == "drone_bay":
+			_anim_spinner.rotate_y(1.45 * dt)
+			_anim_spinner.position.y = _spinner_base_y + sin(_time * 2.8 + _phase_seed) * 0.055
+		elif unit_role == "balloon":
+			_anim_spinner.rotate_y(2.40 * dt)
+		elif unit_role == "crawler":
+			_anim_spinner.rotation.y = sin(_time * 1.9 + _phase_seed) * 0.55
+		elif unit_role == "mine":
+			_anim_spinner.rotate_y(0.85 * dt)
 		elif unit_role == "repair":
 			_anim_spinner.rotate_y(2.45 * dt)
 		elif unit_role == "pylon":
 			_anim_spinner.rotate_y(3.20 * dt)
+		elif unit_role == "projectile":
+			_anim_spinner.rotate_y(2.65 * dt)
 		else:
 			_anim_spinner.rotate_y(1.50 * dt)
 
 	if _anim_turret != null and active:
 		if unit_role == "antiair":
-			# Active sky-tracking sweep with crisp brief target-lock pauses
-			var s_aa: float = sin(_time * 1.15 + _phase_seed)
-			var shaped: float = clampf(s_aa * 1.35, -1.0, 1.0)
-			var micro: float = sin(_time * 4.8 + _phase_seed * 2.1) * 0.06
-			_anim_turret.rotation.y = _turret_base_yaw + shaped * 0.95 + micro
+			if _aa_track_timer > 0.0:
+				_aa_track_timer = maxf(0.0, _aa_track_timer - dt)
+				var diff: float = wrapf(_aa_target_local_yaw - _aa_swivel_angle, -PI, PI)
+				var max_step: float = 6.5 * dt
+				_aa_swivel_angle = wrapf(_aa_swivel_angle + clampf(diff, -max_step, max_step), 0.0, TAU)
+			else:
+				# Full 360-degree tactical sky-sweep with smooth 120-degree radar-sector scan cadences
+				var cd_mult: float = 0.35 if _c_cooldown > 0 else 1.0
+				var sweep_rate: float = (0.78 * cd_mult) * (1.0 + 0.72 * cos(_aa_swivel_angle * 3.0 + _phase_seed))
+				_aa_swivel_angle = wrapf(_aa_swivel_angle + sweep_rate * dt, 0.0, TAU)
+			_anim_turret.rotation.y = _turret_base_yaw + _aa_swivel_angle
 		else:
-			# Deliberate heavy tactical turret sweep (Offense / Mortar)
-			var s_t: float = sin(_time * 0.58 + _phase_seed)
-			_anim_turret.rotation.y = _turret_base_yaw + s_t * 0.68
+			# Full 360-degree live aiming slew + weighted idle surveillance sweep (Offense / Mortar)
+			if _turret_aim_timer > 0.0:
+				_turret_aim_timer = maxf(0.0, _turret_aim_timer - dt)
+				var t_diff: float = wrapf(_turret_target_local_yaw - _turret_swivel_angle, -PI, PI)
+				var t_max: float = (4.2 if unit_role == "offense" else 3.4) * dt
+				_turret_swivel_angle = wrapf(_turret_swivel_angle + clampf(t_diff, -t_max, t_max), 0.0, TAU)
+			else:
+				var base_spd: float = 0.42 if unit_role == "offense" else 0.34
+				var idle_rate: float = base_spd * (1.0 + 0.65 * cos(_turret_swivel_angle * 2.0 + _phase_seed))
+				_turret_swivel_angle = wrapf(_turret_swivel_angle + idle_rate * dt, 0.0, TAU)
+			_anim_turret.rotation.y = _turret_base_yaw + _turret_swivel_angle
 
 	if _anim_piston != null and active:
-		if unit_role == "thumper":
+		if unit_role == "thumper" or (unit_role == "projectile" and _c_proj_ut == 20):
 			# Rhythmic hydraulic seismic pound: slow lift -> apex hold -> sharp slam down
 			var u: float = fposmod(_time * 0.85 + _phase_seed * 0.15915, 1.0)
 			var y_off: float = -0.14
@@ -807,32 +1345,80 @@ func _animate_functional_parts(dt: float, active: bool) -> void:
 		_fx_radar_cone.visible = active
 
 	if _fx_shield_halo != null:
-		_fx_shield_halo.visible = active
-		if active:
+		var show_halo: bool = active and not _in_flight
+		_fx_shield_halo.visible = show_halo
+		if show_halo:
 			_fx_shield_halo.rotate_y(-2.1 * dt)
 			_fx_shield_halo.rotation.x = sin(_time * 2.2 + _phase_seed) * 0.22
 			_fx_shield_halo.rotation.z = cos(_time * 1.9 + _phase_seed) * 0.22
 
 	if _fx_pylon_arcs != null and _fx_pylon_im != null:
-		_fx_pylon_arcs.visible = active
-		_fx_pylon_im.clear_surfaces()
+		if _fx_pylon_arcs.visible != active:
+			_fx_pylon_arcs.visible = active
+			if not active:
+				_fx_pylon_im.clear_surfaces()
+				_last_pylon_step = -1
 		if active:
-			_fx_pylon_im.surface_begin(Mesh.PRIMITIVE_LINES)
-			var col_a := _emissive_color.lerp(Color(0.82, 0.96, 1.0, 1.0), 0.55)
-			col_a.a = 0.92
-			for k in range(3):
-				var a0: float = _time * 3.2 + float(k) * (TAU / 3.0) + _phase_seed
-				var a1: float = a0 + TAU / 3.0
-				var p0 := Vector3(cos(a0) * 0.42, 1.56, sin(a0) * 0.42)
-				var p1 := Vector3(cos(a1) * 0.42, 1.56, sin(a1) * 0.42)
-				var prev := p0
-				for s in range(1, 5):
-					var f: float = float(s) / 4.0
-					var env: float = sin(f * PI)
-					var jit_y: float = sin(_time * 34.0 + float(k * 7 + s * 5) + _phase_seed) * 0.16 * env
-					var jit_r: float = cos(_time * 29.0 - float(k * 11 + s * 3)) * 0.12 * env
-					var cur := p0.lerp(p1, f) + Vector3(cos(a0 + f) * jit_r, jit_y + 0.08 * env, sin(a0 + f) * jit_r)
-					_fx_pylon_im.surface_set_color(col_a); _fx_pylon_im.surface_add_vertex(prev)
-					_fx_pylon_im.surface_set_color(col_a); _fx_pylon_im.surface_add_vertex(cur)
-					prev = cur
-			_fx_pylon_im.surface_end()
+			var p_step: int = int(floor(_time * 24.0))
+			if p_step != _last_pylon_step:
+				_last_pylon_step = p_step
+				_fx_pylon_im.clear_surfaces()
+				_fx_pylon_im.surface_begin(Mesh.PRIMITIVE_LINES)
+				var col_a := _emissive_color.lerp(Color(0.82, 0.96, 1.0, 1.0), 0.55)
+				col_a.a = 0.92
+				var arc_y: float = _anim_spinner.position.y if _anim_spinner != null else 1.56
+				var arc_r: float = 0.28 if _resolved_style == "ironworks" else 0.42
+				for k in range(3):
+					var a0: float = _time * 3.2 + float(k) * (TAU / 3.0) + _phase_seed
+					var a1: float = a0 + TAU / 3.0
+					var p0 := Vector3(cos(a0) * arc_r, arc_y, sin(a0) * arc_r)
+					var p1 := Vector3(cos(a1) * arc_r, arc_y, sin(a1) * arc_r)
+					var prev := p0
+					for s in range(1, 5):
+						var f: float = float(s) / 4.0
+						var env: float = sin(f * PI)
+						var jit_y: float = sin(_time * 34.0 + float(k * 7 + s * 5) + _phase_seed) * 0.16 * env
+						var jit_r: float = cos(_time * 29.0 - float(k * 11 + s * 3)) * 0.12 * env
+						var cur := p0.lerp(p1, f) + Vector3(cos(a0 + f) * jit_r, jit_y + 0.08 * env, sin(a0 + f) * jit_r)
+						_fx_pylon_im.surface_set_color(col_a); _fx_pylon_im.surface_add_vertex(prev)
+						_fx_pylon_im.surface_set_color(col_a); _fx_pylon_im.surface_add_vertex(cur)
+						prev = cur
+				_fx_pylon_im.surface_end()
+
+
+## Animates Repair Drone spider-leg crawling gait vs. jetpack gap-flight mode.
+func set_repair_drone_state(is_flying: bool, horiz_speed: float, dt: float) -> void:
+	if not _initialized:
+		_ensure_initialized()
+	_repair_is_flying = is_flying
+	if is_flying:
+		_repair_walk_phase += dt * 10.0
+		var hover_sway: float = sin(_repair_walk_phase) * 0.05
+		if _repair_leg_a != null:
+			_repair_leg_a.rotation = Vector3(0.24 + hover_sway, 0.0, 0.0)
+			_repair_leg_a.position = Vector3(0.0, -0.025, 0.0)
+		if _repair_leg_b != null:
+			_repair_leg_b.rotation = Vector3(0.24 - hover_sway, 0.0, 0.0)
+			_repair_leg_b.position = Vector3(0.0, -0.025, 0.0)
+		if _mesh_instance != null:
+			_mesh_instance.position.y = sin(_repair_walk_phase * 1.4) * 0.018
+		if _repair_jets != null:
+			_repair_jets.visible = true
+			var flicker: float = 0.90 + 0.34 * sin(_time * 48.0 + _phase_seed) + 0.14 * cos(_time * 73.0)
+			var width_f: float = 0.92 + 0.14 * cos(_time * 41.0 + _phase_seed)
+			_repair_jets.scale = Vector3(width_f, width_f, clampf(flicker, 0.65, 1.42))
+	else:
+		var spd: float = clampf(horiz_speed, 5.0, 26.0)
+		_repair_walk_phase += spd * 2.25 * dt
+		var s: float = sin(_repair_walk_phase)
+		var c: float = cos(_repair_walk_phase)
+		if _repair_leg_a != null:
+			_repair_leg_a.rotation = Vector3(s * 0.18, s * 0.14, c * 0.06)
+			_repair_leg_a.position = Vector3(0.0, maxf(0.0, c) * 0.045, 0.0)
+		if _repair_leg_b != null:
+			_repair_leg_b.rotation = Vector3(-s * 0.18, -s * 0.14, -c * 0.06)
+			_repair_leg_b.position = Vector3(0.0, maxf(0.0, -c) * 0.045, 0.0)
+		if _mesh_instance != null:
+			_mesh_instance.position.y = absf(s) * 0.022
+		if _repair_jets != null:
+			_repair_jets.visible = false

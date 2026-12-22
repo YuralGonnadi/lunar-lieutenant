@@ -11,6 +11,13 @@ const CORE_PATHS := [
 	"res://scenes/units/CoreRustbelt.tscn",
 ]
 
+const HUB_PATHS := [
+	"res://scenes/units/HubIronworks.tscn",
+	"res://scenes/units/Hub.tscn",
+	"res://scenes/units/Hub.tscn",
+	"res://scenes/units/Hub.tscn",
+]
+
 const UNIT_PATHS := {
 	1: "res://scenes/units/Bomb.tscn",
 	2: "res://scenes/units/Repair.tscn",
@@ -40,6 +47,36 @@ const UNIT_PATHS := {
 	26: "res://scenes/units/Mortar.tscn",
 }
 
+const IRONWORKS_UNIT_PATHS := {
+	1: "res://scenes/units/BombIronworks.tscn",
+	2: "res://scenes/units/RepairIronworks.tscn",
+	3: "res://scenes/units/BridgeIronworks.tscn",
+	4: "res://scenes/units/SpikeIronworks.tscn",
+	5: "res://scenes/units/ReclaimIronworks.tscn",
+	6: "res://scenes/units/MineIronworks.tscn",
+	7: "res://scenes/units/ClusterIronworks.tscn",
+	8: "res://scenes/units/AntiAirIronworks.tscn",
+	9: "res://scenes/units/TowerIronworks.tscn",
+	10: "res://scenes/units/EmpIronworks.tscn",
+	11: "res://scenes/units/BalloonIronworks.tscn",
+	12: "res://scenes/units/CrawlerIronworks.tscn",
+	13: "res://scenes/units/MissileIronworks.tscn",
+	14: "res://scenes/units/VirusIronworks.tscn",
+	15: "res://scenes/units/CollectorIronworks.tscn",
+	16: "res://scenes/units/ShieldIronworks.tscn",
+	17: "res://scenes/units/OffenseIronworks.tscn",
+	18: "res://scenes/units/HubIronworks.tscn",
+	19: "res://scenes/units/FlareIronworks.tscn",
+	20: "res://scenes/units/ThumperIronworks.tscn",
+	21: "res://scenes/units/PylonIronworks.tscn",
+	22: "res://scenes/units/CapacitorIronworks.tscn",
+	23: "res://scenes/units/DroneBayIronworks.tscn",
+	24: "res://scenes/units/TsarIronworks.tscn",
+	25: "res://scenes/units/LeechIronworks.tscn",
+	26: "res://scenes/units/MortarIronworks.tscn",
+}
+const COLLECTOR_GEO_PATH := "res://scenes/units/CollectorGeothermal.tscn"
+const COLLECTOR_GEO_IRONWORKS_PATH := "res://scenes/units/CollectorGeothermalIronworks.tscn"
 const MOON_MESH_PATH := "res://assets/meshes/moon_title_sphere.tres"
 
 @export var show_moon_backdrop: bool = false
@@ -129,7 +166,18 @@ func _ready() -> void:
 func set_preview_unit(unit_type: int, faction_id: int, team_color: Color) -> void:
 	if _pivot == null:
 		return
-	var path: String = CORE_PATHS[posmod(faction_id, CORE_PATHS.size())] if unit_type == 0 else str(UNIT_PATHS.get(unit_type, UNIT_PATHS[1]))
+	var path: String = ""
+	var fidx: int = posmod(faction_id, CORE_PATHS.size())
+	if unit_type == 0:
+		path = CORE_PATHS[fidx]
+	elif unit_type == 18:
+		path = HUB_PATHS[fidx]
+	elif unit_type == 15 and GameSession.geothermal_vents:
+		path = COLLECTOR_GEO_IRONWORKS_PATH if (fidx == 0 and ResourceLoader.exists(COLLECTOR_GEO_IRONWORKS_PATH)) else COLLECTOR_GEO_PATH
+	elif fidx == 0 and IRONWORKS_UNIT_PATHS.has(unit_type):
+		path = str(IRONWORKS_UNIT_PATHS[unit_type])
+	else:
+		path = str(UNIT_PATHS.get(unit_type, UNIT_PATHS[1]))
 	var key: String = "%s|%d" % [path, unit_type]
 	if key != _current_key:
 		_current_key = key

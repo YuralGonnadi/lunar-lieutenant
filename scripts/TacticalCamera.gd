@@ -31,10 +31,12 @@ var target_pitch_deg: float = 46.0
 var shake_intensity: float = 0.0
 var input_enabled: bool = true
 var arrows_pan_enabled: bool = true
+var moved_this_frame: bool = true
 
 var _dragging_pan: bool = false
 var _dragging_orbit: bool = false
 var _time_sec: float = 0.0
+var _dirty: bool = true
 
 
 func _ready() -> void:
@@ -52,6 +54,8 @@ func set_world_size(ws: float) -> void:
 	focus_xz.x = GameSession.wrap_coord(focus_xz.x, world_size)
 	focus_xz.y = GameSession.wrap_coord(focus_xz.y, world_size)
 	target_focus_xz = focus_xz
+	_dirty = true
+	moved_this_frame = true
 	_apply_camera_transform()
 
 
@@ -59,8 +63,10 @@ func jump_to(world_x: float, world_z: float, instant: bool = false) -> void:
 	var wx: float = GameSession.wrap_coord(world_x, world_size)
 	var wz: float = GameSession.wrap_coord(world_z, world_size)
 	target_focus_xz = Vector2(wx, wz)
+	_dirty = true
 	if instant:
 		focus_xz = target_focus_xz
+		moved_this_frame = true
 		_apply_camera_transform()
 		camera_moved.emit(focus_xz, deg_to_rad(yaw_deg))
 
@@ -76,12 +82,16 @@ func reset_view(world_x: float, world_z: float, dist: float = 36.0, pitch: float
 	target_yaw_deg = yaw
 	pitch_deg = _clamp_pitch(pitch, distance)
 	target_pitch_deg = pitch_deg
+	_dirty = false
+	moved_this_frame = true
 	_apply_camera_transform()
 	camera_moved.emit(focus_xz, deg_to_rad(yaw_deg))
 
 
 func add_shake(amount: float) -> void:
 	shake_intensity = maxf(shake_intensity, amount)
+	if shake_intensity > 0.001:
+		_dirty = true
 
 
 func get_yaw_rad() -> float:
@@ -110,9 +120,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			target_distance = clampf(target_distance - zoom_step, min_distance, max_distance)
 			target_pitch_deg = _clamp_pitch(target_pitch_deg, target_distance)
+			_dirty = true
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			target_distance = clampf(target_distance + zoom_step, min_distance, max_distance)
 			target_pitch_deg = _clamp_pitch(target_pitch_deg, target_distance)
+			_dirty = true
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				if Input.is_key_pressed(KEY_SHIFT):
@@ -141,47 +153,56 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _dragging_orbit or (_dragging_pan and Input.is_key_pressed(KEY_SHIFT)):
 			target_yaw_deg -= mm.relative.x * 0.25
 			target_pitch_deg = _clamp_pitch(target_pitch_deg + mm.relative.y * 0.20, target_distance)
+			_dirty = true
 		elif _dragging_pan:
-			var basis := _get_pan_basis(target_yaw_deg)
-			var fwd: Vector2 = basis[0]
-			var right: Vector2 = basis[1]
+			var yr: float = deg_to_rad(target_yaw_deg)
+			var sy: float = sin(yr)
+			var cy: float = cos(yr)
 			var drag_scale: float = target_distance * 0.00145
-			target_focus_xz -= right * (mm.relative.x * drag_scale)
-			target_focus_xz += fwd * (mm.relative.y * drag_scale)
-			target_focus_xz.x = GameSession.wrap_coord(target_focus_xz.x, world_size)
-			target_focus_xz.y = GameSession.wrap_coord(target_focus_xz.y, world_size)
+			var dx_m: float = mm.relative.x * drag_scale
+			var dy_m: float = mm.relative.y * drag_scale
+			target_focus_xz.x = GameSession.wrap_coord(target_focus_xz.x - cy * dx_m - sy * dy_m, world_size)
+			target_focus_xz.y = GameSession.wrap_coord(target_focus_xz.y + sy * dx_m - cy * dy_m, world_size)
+			_dirty = true
 
 
 func _process(delta: float) -> void:
 	_time_sec += delta
+	var had_shake: bool = shake_intensity > 0.001
 	if shake_intensity > 0.0:
 		shake_intensity = maxf(0.0, shake_intensity - delta * 1.45)
 
 	if input_enabled:
-		var pan_speed: float = target_distance * 0.95 * delta
-		var basis := _get_pan_basis(target_yaw_deg)
-		var fwd: Vector2 = basis[0]
-		var right: Vector2 = basis[1]
-
-		var pan_delta := Vector2.ZERO
+		var pan_fwd: float = 0.0
+		var pan_right: float = 0.0
 		if Input.is_key_pressed(KEY_W) or (arrows_pan_enabled and Input.is_key_pressed(KEY_UP)):
-			pan_delta += fwd * pan_speed
+			pan_fwd += 1.0
 		if Input.is_key_pressed(KEY_S) or (arrows_pan_enabled and Input.is_key_pressed(KEY_DOWN)):
-			pan_delta -= fwd * pan_speed
+			pan_fwd -= 1.0
 		if Input.is_key_pressed(KEY_A) or (arrows_pan_enabled and Input.is_key_pressed(KEY_LEFT)):
-			pan_delta -= right * pan_speed
+			pan_right -= 1.0
 		if Input.is_key_pressed(KEY_D) or (arrows_pan_enabled and Input.is_key_pressed(KEY_RIGHT)):
-			pan_delta += right * pan_speed
+			pan_right += 1.0
 
-		if pan_delta != Vector2.ZERO:
-			target_focus_xz += pan_delta
-			target_focus_xz.x = GameSession.wrap_coord(target_focus_xz.x, world_size)
-			target_focus_xz.y = GameSession.wrap_coord(target_focus_xz.y, world_size)
+		if pan_fwd != 0.0 or pan_right != 0.0:
+			var pan_speed: float = target_distance * 0.95 * delta
+			var yr: float = deg_to_rad(target_yaw_deg)
+			var sy: float = sin(yr)
+			var cy: float = cos(yr)
+			target_focus_xz.x = GameSession.wrap_coord(target_focus_xz.x + (-sy * pan_fwd + cy * pan_right) * pan_speed, world_size)
+			target_focus_xz.y = GameSession.wrap_coord(target_focus_xz.y + (-cy * pan_fwd - sy * pan_right) * pan_speed, world_size)
+			_dirty = true
 
 		if Input.is_key_pressed(KEY_Q):
 			target_yaw_deg -= orbit_speed_deg * delta
+			_dirty = true
 		if Input.is_key_pressed(KEY_E):
 			target_yaw_deg += orbit_speed_deg * delta
+			_dirty = true
+
+	if not _dirty and not had_shake:
+		moved_this_frame = false
+		return
 
 	target_distance = clampf(target_distance, min_distance, max_distance)
 	target_pitch_deg = _clamp_pitch(target_pitch_deg, target_distance)
@@ -194,6 +215,15 @@ func _process(delta: float) -> void:
 	yaw_deg = lerpf(yaw_deg, target_yaw_deg, alpha)
 	pitch_deg = _clamp_pitch(lerpf(pitch_deg, target_pitch_deg, alpha), distance)
 
+	var rem_xz: Vector2 = GameSession.wrap_delta_2d(focus_xz, target_focus_xz, world_size)
+	if rem_xz.length_squared() < 1e-6 and absf(distance - target_distance) < 1e-4 and absf(yaw_deg - target_yaw_deg) < 1e-4 and absf(pitch_deg - target_pitch_deg) < 1e-4 and shake_intensity <= 0.001:
+		focus_xz = target_focus_xz
+		distance = target_distance
+		yaw_deg = target_yaw_deg
+		pitch_deg = target_pitch_deg
+		_dirty = false
+
+	moved_this_frame = true
 	_apply_camera_transform()
 	camera_moved.emit(focus_xz, deg_to_rad(yaw_deg))
 

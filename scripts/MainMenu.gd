@@ -39,13 +39,28 @@ var _font_semi: Font = null
 @onready var _citadel_title: Label = %CitadelTitle
 @onready var _citadel_desc: Label = %CitadelDesc
 @onready var _settings_overlay: PanelContainer = %SettingsOverlay
+@onready var _config_overlay: PanelContainer = %ConfigOverlay
+@onready var _hotkeys_overlay: PanelContainer = %HotkeysOverlay
 @onready var _gfx_toggle_btn: Button = %SettingsGfxBtn
 @onready var _display_toggle_btn: Button = %SettingsDisplayBtn
 @onready var _hud_layout_toggle_btn: Button = %SettingsHudLayoutBtn
 @onready var _voice_mode_toggle_btn: Button = %SettingsVoiceModeBtn
+@onready var _config_open_btn: Button = %SettingsConfigBtn
+@onready var _hotkeys_open_btn: Button = %SettingsHotkeysBtn
 @onready var _geothermal_toggle_btn: Button = %SettingsGeothermalBtn
 @onready var _units_5e_toggle_btn: Button = %Settings5eUnitsBtn
+@onready var _shield_panel_toggle_btn: Button = %SettingsShieldPanelBtn
+@onready var _shield_pylon_toggle_btn: Button = %SettingsShieldPylonBtn
+@onready var _config_back_btn: Button = %ConfigBackBtn
+@onready var _health_bars_toggle_btn: Button = %SettingsHealthBarsBtn
+@onready var _hotkey_health_bars_btn: Button = %HotkeyHealthBarsBtn
+@onready var _hotkey_home_cam_btn: Button = %HotkeyHomeCamBtn
+@onready var _hotkey_cycle_launcher_btn: Button = %HotkeyCycleLauncherBtn
+@onready var _hotkey_redeem_cap_btn: Button = %HotkeyRedeemCapBtn
+@onready var _hotkeys_reset_btn: Button = %HotkeysResetBtn
+@onready var _hotkeys_back_btn: Button = %HotkeysBackBtn
 @onready var _settings_close_btn: Button = %SettingsCloseBtn
+var _rebinding_action: String = ""
 @onready var _feature_overlay: PanelContainer = %FeatureOverlay
 @onready var _feature_title: Label = %FeatureTitle
 @onready var _feature_desc: Label = %FeatureDesc
@@ -55,6 +70,9 @@ var _font_semi: Font = null
 
 
 func _ready() -> void:
+	# Pre-warm global audio (synchronous clip synthesis) after the first frames render,
+	# so the first button click doesn't stall before its animation starts.
+	get_tree().create_timer(0.35).timeout.connect(func(): AudioController.ensure_global_menu_audio(get_tree()))
 	GameSession.load_settings()
 	GameSession.apply_native_display_resolution()
 	_load_prototype_fonts()
@@ -76,12 +94,30 @@ func _ready() -> void:
 	_display_toggle_btn.pressed.connect(_on_display_toggled)
 	_hud_layout_toggle_btn.pressed.connect(_on_hud_layout_toggled)
 	_voice_mode_toggle_btn.pressed.connect(_on_voice_mode_toggled)
+	_config_open_btn.pressed.connect(func(): _switch_overlay(_settings_overlay, _config_overlay))
+	_hotkeys_open_btn.pressed.connect(func(): _switch_overlay(_settings_overlay, _hotkeys_overlay))
 	_geothermal_toggle_btn.pressed.connect(_on_geothermal_toggled)
 	_units_5e_toggle_btn.pressed.connect(_on_5e_units_toggled)
+	_shield_panel_toggle_btn.pressed.connect(_on_shield_panel_toggled)
+	_shield_pylon_toggle_btn.pressed.connect(_on_shield_pylon_toggled)
+	_config_back_btn.pressed.connect(func(): _switch_overlay(_config_overlay, _settings_overlay))
+	_health_bars_toggle_btn.pressed.connect(_on_health_bars_toggled)
+	_hotkey_health_bars_btn.pressed.connect(func(): _begin_rebind("toggle_health_bars"))
+	_hotkey_home_cam_btn.pressed.connect(func(): _begin_rebind("home_camera"))
+	_hotkey_cycle_launcher_btn.pressed.connect(func(): _begin_rebind("cycle_launcher"))
+	_hotkey_redeem_cap_btn.pressed.connect(func(): _begin_rebind("redeem_capacitor"))
+	_hotkeys_reset_btn.pressed.connect(_on_hotkeys_reset)
+	_hotkeys_back_btn.pressed.connect(func():
+		_rebinding_action = ""
+		_refresh_settings_buttons()
+		_switch_overlay(_hotkeys_overlay, _settings_overlay)
+	)
 	_settings_close_btn.pressed.connect(func(): _close_overlay(_settings_overlay))
 	_feature_close_btn.pressed.connect(func(): _close_overlay(_feature_overlay))
 
 	_settings_overlay.visible = false
+	_config_overlay.visible = false
+	_hotkeys_overlay.visible = false
 	_feature_overlay.visible = false
 	_setup_futuristic_voice_bus()
 	if GameSession.is_transitioning(get_tree()):
@@ -110,11 +146,25 @@ func _apply_moonbase_console_theme() -> void:
 	UIThemeFX.apply_candy_pill_button(_display_toggle_btn, Color(0.86, 0.58, 0.16))
 	UIThemeFX.apply_candy_pill_button(_hud_layout_toggle_btn, Color(0.22, 0.62, 0.86))
 	UIThemeFX.apply_candy_pill_button(_voice_mode_toggle_btn, Color(0.54, 0.36, 0.84))
+	UIThemeFX.apply_candy_pill_button(_config_open_btn, Color(0.18, 0.66, 0.78))
+	UIThemeFX.apply_candy_pill_button(_hotkeys_open_btn, Color(0.28, 0.56, 0.88))
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.50, 0.28, 0.78))
 	UIThemeFX.apply_candy_pill_button(_units_5e_toggle_btn, Color(0.32, 0.42, 0.60))
+	UIThemeFX.apply_candy_pill_button(_shield_panel_toggle_btn, Color(0.42, 0.32, 0.68))
+	UIThemeFX.apply_candy_pill_button(_shield_pylon_toggle_btn, Color(0.42, 0.32, 0.68))
+	UIThemeFX.apply_candy_pill_button(_config_back_btn, Color(0.18, 0.74, 0.38))
+	UIThemeFX.apply_candy_pill_button(_health_bars_toggle_btn, Color(0.18, 0.72, 0.56))
+	UIThemeFX.apply_candy_pill_button(_hotkey_health_bars_btn, Color(0.30, 0.48, 0.76))
+	UIThemeFX.apply_candy_pill_button(_hotkey_home_cam_btn, Color(0.30, 0.48, 0.76))
+	UIThemeFX.apply_candy_pill_button(_hotkey_cycle_launcher_btn, Color(0.30, 0.48, 0.76))
+	UIThemeFX.apply_candy_pill_button(_hotkey_redeem_cap_btn, Color(0.30, 0.48, 0.76))
+	UIThemeFX.apply_candy_pill_button(_hotkeys_reset_btn, Color(0.76, 0.46, 0.16))
+	UIThemeFX.apply_candy_pill_button(_hotkeys_back_btn, Color(0.18, 0.74, 0.38))
 	UIThemeFX.apply_candy_pill_button(_settings_close_btn, Color(0.18, 0.74, 0.38))
 	UIThemeFX.apply_candy_pill_button(_feature_close_btn, Color(0.18, 0.74, 0.38))
 	_settings_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
+	_config_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
+	_hotkeys_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
 	_feature_overlay.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.09, 0.12, 0.21, 0.96), Color(0.72, 0.82, 0.96, 0.98), 14, 24.0, 20.0))
 	_refresh_settings_buttons()
 	_refresh_featured_citadel()
@@ -155,14 +205,53 @@ func _apply_fonts_recursive(node: Node) -> void:
 
 
 func _refresh_settings_buttons() -> void:
-	_gfx_toggle_btn.text = "GRAPHICS: ULTRA RTX 4K (GI)" if _ultra_sdfgi else "GRAPHICS: HIGH 4K (DIRECTX 12)"
+	_gfx_toggle_btn.text = "GRAPHICS: ULTRA (SSIL + SSR)" if _ultra_sdfgi else "GRAPHICS: HIGH"
 	_display_toggle_btn.text = "DISPLAY: FULLSCREEN" if _fullscreen else "DISPLAY: WINDOWED"
 	_hud_layout_toggle_btn.text = "HUD LAYOUT: %s" % GameSession.get_hud_layout_name()
 	_voice_mode_toggle_btn.text = "ANNOUNCER AUDIO: %s" % GameSession.get_voice_mode_name()
 	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % GameSession.get_energy_source_name()
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if GameSession.geothermal_vents else Color(0.50, 0.28, 0.78))
-	_units_5e_toggle_btn.text = "5E PLAYTEST UNITS: %s" % GameSession.get_5e_units_label()
+	_units_5e_toggle_btn.text = "5E BUILDINGS: %s" % GameSession.get_5e_units_label()
 	UIThemeFX.apply_candy_pill_button(_units_5e_toggle_btn, Color(0.18, 0.72, 0.56) if GameSession.enable_5e_units else Color(0.32, 0.42, 0.60))
+	_shield_panel_toggle_btn.text = "SHIELD PANEL DESTRUCTION: %s" % GameSession.get_shield_panel_destruction_label()
+	UIThemeFX.apply_candy_pill_button(_shield_panel_toggle_btn, Color(0.88, 0.34, 0.22) if GameSession.shield_panel_destruction else Color(0.42, 0.32, 0.68))
+	_shield_pylon_toggle_btn.text = "DESTRUCTIBLE SHIELD PYLONS: %s" % GameSession.get_destructible_shield_pylons_label()
+	UIThemeFX.apply_candy_pill_button(_shield_pylon_toggle_btn, Color(0.88, 0.48, 0.16) if GameSession.destructible_shield_pylons else Color(0.42, 0.32, 0.68))
+	_health_bars_toggle_btn.text = "SHOW HEALTH BARS: %s" % GameSession.get_show_health_bars_label()
+	UIThemeFX.apply_candy_pill_button(_health_bars_toggle_btn, Color(0.18, 0.72, 0.56) if GameSession.show_health_bars else Color(0.36, 0.42, 0.56))
+	_refresh_hotkey_btn(_hotkey_health_bars_btn, "toggle_health_bars", "TOGGLE HEALTH BARS KEY")
+	_refresh_hotkey_btn(_hotkey_home_cam_btn, "home_camera", "HOME CAMERA KEY")
+	_refresh_hotkey_btn(_hotkey_cycle_launcher_btn, "cycle_launcher", "CYCLE LAUNCHER KEY")
+	_refresh_hotkey_btn(_hotkey_redeem_cap_btn, "redeem_capacitor", "REDEEM CAPACITOR KEY")
+
+
+func _refresh_hotkey_btn(btn: Button, action_id: String, title: String) -> void:
+	if btn == null:
+		return
+	if _rebinding_action == action_id:
+		btn.text = "%s: PRESS ANY KEY (ESC CANCEL)" % title
+		UIThemeFX.apply_candy_pill_button(btn, Color(0.92, 0.62, 0.14))
+	else:
+		btn.text = "%s: [%s]" % [title, GameSession.get_hotkey_label(action_id)]
+		UIThemeFX.apply_candy_pill_button(btn, Color(0.30, 0.48, 0.76))
+
+
+func _begin_rebind(action_id: String) -> void:
+	_rebinding_action = action_id
+	_refresh_settings_buttons()
+
+
+func _input(event: InputEvent) -> void:
+	if _rebinding_action.is_empty():
+		return
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo:
+			if ke.keycode != KEY_ESCAPE:
+				GameSession.set_hotkey(_rebinding_action, ke.keycode)
+			_rebinding_action = ""
+			_refresh_settings_buttons()
+			get_viewport().set_input_as_handled()
 
 
 func _refresh_featured_citadel() -> void:
@@ -239,6 +328,22 @@ func _open_overlay(overlay: PanelContainer) -> void:
 	tw.tween_property(overlay, "modulate:a", 1.0, 0.24)
 
 
+func _switch_overlay(from_overlay: PanelContainer, to_overlay: PanelContainer) -> void:
+	if _transitioning:
+		return
+	_transitioning = true
+	var tw_out := create_tween()
+	tw_out.tween_property(from_overlay, "modulate:a", 0.0, 0.16)
+	await tw_out.finished
+	from_overlay.visible = false
+	to_overlay.modulate.a = 0.0
+	to_overlay.visible = true
+	var tw_in := create_tween()
+	tw_in.tween_property(to_overlay, "modulate:a", 1.0, 0.18)
+	await tw_in.finished
+	_transitioning = false
+
+
 func _close_overlay(overlay: PanelContainer) -> void:
 	if _transitioning:
 		return
@@ -305,6 +410,27 @@ func _on_geothermal_toggled() -> void:
 
 func _on_5e_units_toggled() -> void:
 	GameSession.toggle_enable_5e_units()
+	_refresh_settings_buttons()
+
+
+func _on_shield_panel_toggled() -> void:
+	GameSession.toggle_shield_panel_destruction()
+	_refresh_settings_buttons()
+
+
+func _on_shield_pylon_toggled() -> void:
+	GameSession.toggle_destructible_shield_pylons()
+	_refresh_settings_buttons()
+
+
+func _on_health_bars_toggled() -> void:
+	GameSession.toggle_show_health_bars()
+	_refresh_settings_buttons()
+
+
+func _on_hotkeys_reset() -> void:
+	_rebinding_action = ""
+	GameSession.reset_hotkeys()
 	_refresh_settings_buttons()
 
 

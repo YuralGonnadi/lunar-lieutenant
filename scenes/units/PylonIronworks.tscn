@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_6mnuy"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/pylon_ironworks.tres" id="2_ihjqt"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/pylon_ironworks_spinner.tres" id="3_tceyp"]
+
+[node name="PylonIronworks" type="Node3D"]
+script = ExtResource("1_6mnuy")
+unit_role = "pylon"
+armor_style = "ironworks"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_ihjqt")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.06, 0)
+mesh = ExtResource("3_tceyp")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.06, 0)
+light_energy = 2.05
+light_volumetric_fog_energy = 0.55
+omni_range = 5.4
+omni_attenuation = 1.45

@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_74bay"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shell_ironworks.tres" id="2_5pu7f"]
+
+[node name="BombIronworks" type="Node3D"]
+script = ExtResource("1_74bay")
+unit_role = "projectile"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_5pu7f")

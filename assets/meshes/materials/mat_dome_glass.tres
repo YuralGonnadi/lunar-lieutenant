@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://shaders/geodesic_frosted_glass.gdshader" id="1_gfsh"]
+
+[resource]
+resource_name = "mat_dome_glass"
+render_priority = 0
+shader = ExtResource("1_gfsh")
+shader_parameter/u_team_color = Color(0.58, 0.24, 1, 1)
+shader_parameter/u_energy_mult = 1.0
+shader_parameter/u_surge = 0.0
+shader_parameter/u_phase_seed = 0.0
+shader_parameter/u_status_mode = 0

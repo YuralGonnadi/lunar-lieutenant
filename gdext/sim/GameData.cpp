@@ -130,7 +130,7 @@ void GameData::loadDefaults() {
         {UnitType::Spike,       "spike",        "Solar Spike",      "SPIKE",     UnitCategory::Ordnance, 3, 1,  0.0f, 2.20f, 3, 0,  0.0f, 0.0f,  1.00f, false, false, true,  false, "Blinding 2x-LoS light orb: 3 dmg on hit + 2 dmg to 1-hop tethered units, or 3 dmg to both ends of a power line."},
         {UnitType::Reclaim,     "reclaim",      "Reclaim Beacon",   "RECLAIM",   UnitCategory::Infra,    3, 1,  0.0f, 1.75f, 0, 0,  0.0f, 1.75f, 0.90f, false, false, false, false, "Salvages friendly unit Armor into Energy."},
         {UnitType::Mine,        "mine",         "Proximity Mine",   "MINE",      UnitCategory::Ordnance, 3, 1,  0.0f, 2.25f, 2, 0,  6.0f, 2.25f, 0.90f, false, false, true,  false, "Scatters 3 stealth proximity mines (2 dmg each)."},
-        {UnitType::Cluster,     "cluster",      "Cluster Bomb",     "CLUSTER",   UnitCategory::Ordnance, 1, 1,  0.0f, 1.30f, 1, 0,  0.0f, 0.0f,  0.90f, false, false, true,  false, "Splits into 5 scouting pellets (1 dmg each, tiny dent)."},
+        {UnitType::Cluster,     "cluster",      "Cluster Bomb",     "CLUSTER",   UnitCategory::Ordnance, 1, 1,  0.0f, 1.30f, 1, 0,  0.0f, 0.0f,  0.90f, false, false, true,  false, "Splits into 3 scouting pellets (1 dmg each, tiny dent)."},
         {UnitType::Flak,        "flak",         "Anti-Air Turret",  "ANTI-AIR",  UnitCategory::Defense,  1, 3,  0.0f, 1.50f, 1, 0, 16.0f, 15.0f, 1.00f, false, false, false, true,  "Launches high-speed homing interceptor missiles within 15u (2-cycle cooldown)."},
         {UnitType::Tower,       "tower",        "Relay Tower",      "TOWER",     UnitCategory::Infra,    1, 3,  0.0f, 1.50f, 1, 0, 36.0f, 0.0f,  1.00f, false, false, false, true,  "Tethered 3-Armor sensor watchtower clearing 36u Fog of War (cannot launch)."},
         {UnitType::Emp,         "emp",          "EMP Pulse",        "EMP",       UnitCategory::Ordnance, 3, 1,  0.0f,13.50f, 0, 0,  0.0f,13.50f, 1.00f, false, false, true,  false, "Disables shields & structures in 13.5u for 1 turn (fries on direct shield dome hit)."},
@@ -153,64 +153,98 @@ void GameData::loadDefaults() {
     };
 }
 
+static bool applyFactionsJson(const JsonVal& fj, std::vector<FactionDef>& factions) {
+    const auto* arr = fj.get("factions");
+    if (!arr || arr->type != JsonVal::Array || arr->arr.size() < 4) return false;
+    for (size_t i = 0; i < arr->arr.size() && i < factions.size(); ++i) {
+        const auto& o = arr->arr[i];
+        factions[i].code = o.getStr("code", factions[i].code);
+        factions[i].name = o.getStr("name", factions[i].name);
+        factions[i].commander = o.getStr("commander", factions[i].commander);
+        factions[i].tagline = o.getStr("tagline", factions[i].tagline);
+        factions[i].coreStyle = o.getStr("coreStyle", factions[i].coreStyle);
+        factions[i].voicePrefix = o.getStr("voicePrefix", factions[i].voicePrefix);
+        if (const auto* tc = o.get("trimColor"); tc && tc->type == JsonVal::Array && tc->arr.size() == 3) {
+            factions[i].trimColor = {
+                static_cast<float>(tc->arr[0].num),
+                static_cast<float>(tc->arr[1].num),
+                static_cast<float>(tc->arr[2].num)
+            };
+        }
+    }
+    return true;
+}
+
+static bool applyUnitsJson(const JsonVal& uj, const GameData& gd, std::vector<UnitDef>& units) {
+    const auto* arr = uj.get("units");
+    if (!arr || arr->type != JsonVal::Array || arr->arr.empty()) return false;
+    int applied = 0;
+    for (size_t i = 0; i < arr->arr.size(); ++i) {
+        const auto& o = arr->arr[i];
+        int idx = gd.unitIndex(o.getStr("id", ""));
+        if (idx < 0) continue;
+        UnitDef& u = units[static_cast<size_t>(idx)];
+        u.id = o.getStr("id", u.id);
+        u.name = o.getStr("name", u.name);
+        u.shortName = o.getStr("shortName", u.shortName);
+        u.category = parseCat(o.getStr("category", "ORDNANCE"));
+        u.cost = o.getInt("cost", u.cost);
+        u.maxHp = o.getInt("maxHp", u.maxHp);
+        u.launchRange = static_cast<float>(o.getNum("launchRange", u.launchRange));
+        u.blastRadius = static_cast<float>(o.getNum("blastRadius", u.blastRadius));
+        u.damage = o.getInt("damage", u.damage);
+        u.energyIncome = o.getInt("energyIncome", u.energyIncome);
+        u.visionRadius = static_cast<float>(o.getNum("visionRadius", u.visionRadius));
+        u.effectRadius = static_cast<float>(o.getNum("effectRadius", u.effectRadius));
+        u.weight = static_cast<float>(o.getNum("weight", u.weight));
+        u.isLauncher = o.getBool("isLauncher", u.isLauncher);
+        u.canBuildStructures = o.getBool("canBuildStructures", u.canBuildStructures);
+        u.isWeapon = o.getBool("isWeapon", u.isWeapon);
+        u.requiresTether = o.getBool("requiresTether", u.requiresTether);
+        u.description = o.getStr("description", u.description);
+        ++applied;
+    }
+    return applied > 0;
+}
+
 bool GameData::load(const std::string& dataDir) {
     initBiomesAndColors();
     loadDefaults();
 
+    bool factionsOk = false;
     JsonVal fj;
     if (JsonParser::loadFile(dataDir + "/factions.json", fj)) {
-        const auto* arr = fj.get("factions");
-        if (arr && arr->type == JsonVal::Array && arr->arr.size() >= 4) {
-            for (size_t i = 0; i < arr->arr.size() && i < _factions.size(); ++i) {
-                const auto& o = arr->arr[i];
-                _factions[i].code = o.getStr("code", _factions[i].code);
-                _factions[i].name = o.getStr("name", _factions[i].name);
-                _factions[i].commander = o.getStr("commander", _factions[i].commander);
-                _factions[i].tagline = o.getStr("tagline", _factions[i].tagline);
-                _factions[i].coreStyle = o.getStr("coreStyle", _factions[i].coreStyle);
-                _factions[i].voicePrefix = o.getStr("voicePrefix", _factions[i].voicePrefix);
-                if (const auto* tc = o.get("trimColor"); tc && tc->type == JsonVal::Array && tc->arr.size() == 3) {
-                    _factions[i].trimColor = {
-                        static_cast<float>(tc->arr[0].num),
-                        static_cast<float>(tc->arr[1].num),
-                        static_cast<float>(tc->arr[2].num)
-                    };
-                }
-            }
+        factionsOk = applyFactionsJson(fj, _factions);
+    }
+
+    bool unitsOk = false;
+    JsonVal uj;
+    if (JsonParser::loadFile(dataDir + "/units.json", uj)) {
+        unitsOk = applyUnitsJson(uj, *this, _units);
+    }
+    return factionsOk && unitsOk;
+}
+
+bool GameData::loadFromJson(const std::string& factionsJson, const std::string& unitsJson) {
+    initBiomesAndColors();
+    loadDefaults();
+
+    bool factionsOk = false;
+    if (!factionsJson.empty()) {
+        JsonVal fj;
+        if (JsonParser::parse(factionsJson, fj)) {
+            factionsOk = applyFactionsJson(fj, _factions);
         }
     }
 
-    JsonVal uj;
-    if (JsonParser::loadFile(dataDir + "/units.json", uj)) {
-        const auto* arr = uj.get("units");
-        if (arr && arr->type == JsonVal::Array) {
-            for (size_t i = 0; i < arr->arr.size(); ++i) {
-                const auto& o = arr->arr[i];
-                int idx = unitIndex(o.getStr("id", ""));
-                if (idx < 0) continue;
-                UnitDef& u = _units[static_cast<size_t>(idx)];
-                u.id = o.getStr("id", u.id);
-                u.name = o.getStr("name", u.name);
-                u.shortName = o.getStr("shortName", u.shortName);
-                u.category = parseCat(o.getStr("category", "ORDNANCE"));
-                u.cost = o.getInt("cost", u.cost);
-                u.maxHp = o.getInt("maxHp", u.maxHp);
-                u.launchRange = static_cast<float>(o.getNum("launchRange", u.launchRange));
-                u.blastRadius = static_cast<float>(o.getNum("blastRadius", u.blastRadius));
-                u.damage = o.getInt("damage", u.damage);
-                u.energyIncome = o.getInt("energyIncome", u.energyIncome);
-                u.visionRadius = static_cast<float>(o.getNum("visionRadius", u.visionRadius));
-                u.effectRadius = static_cast<float>(o.getNum("effectRadius", u.effectRadius));
-                u.weight = static_cast<float>(o.getNum("weight", u.weight));
-                u.isLauncher = o.getBool("isLauncher", u.isLauncher);
-                u.canBuildStructures = o.getBool("canBuildStructures", u.canBuildStructures);
-                u.isWeapon = o.getBool("isWeapon", u.isWeapon);
-                u.requiresTether = o.getBool("requiresTether", u.requiresTether);
-                u.description = o.getStr("description", u.description);
-            }
+    bool unitsOk = false;
+    if (!unitsJson.empty()) {
+        JsonVal uj;
+        if (JsonParser::parse(unitsJson, uj)) {
+            unitsOk = applyUnitsJson(uj, *this, _units);
         }
     }
-    return true;
+    return factionsOk && unitsOk;
 }
 
 const UnitDef& GameData::unit(UnitType t) const {

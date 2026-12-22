@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://shaders/shield_geodesic_dome.gdshader" id="1_3jc5e"]
+
+[resource]
+resource_name = "mat_shield_dome_biosphere"
+render_priority = 0
+shader = ExtResource("1_3jc5e")
+shader_parameter/u_color = Color(0.58, 0.26, 1, 1)
+shader_parameter/u_pulse_speed = 1.35
+shader_parameter/u_opacity = 1.0
+shader_parameter/u_hit_flash = 0.0
+shader_parameter/u_deploy_progress = 1.0

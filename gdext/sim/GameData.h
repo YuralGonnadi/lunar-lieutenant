@@ -108,6 +108,7 @@ struct WeatherEventDef {
 class GameData {
 public:
     bool load(const std::string& dataDir);
+    bool loadFromJson(const std::string& factionsJson, const std::string& unitsJson);
     const UnitDef& unit(UnitType t) const;
     int unitIndex(const std::string& id) const;
     const std::vector<UnitDef>& units() const { return _units; }

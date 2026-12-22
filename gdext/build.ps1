@@ -1,5 +1,14 @@
 $ErrorActionPreference = "Stop"
-$env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:PATH
+if (-not (Get-Command g++ -ErrorAction SilentlyContinue)) {
+    if (Test-Path "C:\msys64\ucrt64\bin\g++.exe") {
+        $env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:PATH
+    } elseif (Test-Path "C:\msys64\mingw64\bin\g++.exe") {
+        $env:PATH = "C:\msys64\mingw64\bin;C:\msys64\usr\bin;" + $env:PATH
+    }
+}
+if (-not (Get-Command g++ -ErrorAction SilentlyContinue)) {
+    throw "g++ not found on PATH (nor in C:\msys64\ucrt64\bin or C:\msys64\mingw64\bin). Install MinGW/MSYS2 g++ or add it to PATH."
+}
 
 $root = Split-Path -Parent $PSScriptRoot
 $outDll = Join-Path $root "bin\libll_sim.windows.release.x86_64.dll"
@@ -16,8 +25,12 @@ $sources = @(
 )
 
 $compileFlags = @(
-    "-std=c++17",
-    "-O2",
+    "-std=c++20",
+    "-O3",
+    "-flto=auto",
+    "-ffp-contract=off",
+    "-fno-math-errno",
+    "-msse4.1",
     "-shared",
     "-Wall",
     "-Wno-unused-function",
@@ -26,6 +39,8 @@ $compileFlags = @(
 )
 
 $linkFlags = @(
+    "-O3",
+    "-flto=auto",
     "-static-libgcc",
     "-static-libstdc++",
     "-Wl,-Bstatic",

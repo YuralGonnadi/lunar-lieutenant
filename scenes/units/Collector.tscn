@@ -2,8 +2,8 @@
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_k5b1w"]
 [ext_resource type="ArrayMesh" path="res://assets/meshes/collector.tres" id="2_n7wgx"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_piston.tres" id="3_plyb8"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_spinner.tres" id="4_ax81e"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_spinner.tres" id="3_plyb8"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_piston.tres" id="4_ax81e"]
 
 [node name="Collector" type="Node3D"]
 script = ExtResource("1_k5b1w")
@@ -12,17 +12,17 @@ unit_role = "collector"
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_n7wgx")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
-light_energy = 1.6
-light_volumetric_fog_energy = 0.55
-omni_range = 5.5
-omni_attenuation = 1.5
-
-[node name="AnimPiston" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.24, 0)
 mesh = ExtResource("3_plyb8")
 
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.26, 0)
+[node name="AnimPiston" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.46, 0)
 mesh = ExtResource("4_ax81e")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+light_energy = 1.5
+light_volumetric_fog_energy = 0.5
+omni_range = 4.8
+omni_attenuation = 1.45

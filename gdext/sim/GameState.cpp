@@ -2,10 +2,279 @@
 #include "../core/JsonMini.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <queue>
 #include <unordered_set>
 
 namespace ll {
+
+namespace {
+
+inline float v3dot(const Vec3& a, const Vec3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+inline Vec3 v3cross(const Vec3& a, const Vec3& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+inline float v3lenSq(const Vec3& a) {
+    return a.x * a.x + a.y * a.y + a.z * a.z;
+}
+
+inline int findShieldPanel(const Vec3& unitDir) {
+    int bestTri = -1;
+    float bestT = 1e30f;
+    for (int i = 0; i < SHIELD_PANEL_COUNT; ++i) {
+        const auto& p = SHIELD_DOME_PANELS[i];
+        const Vec3 v0{p.v0[0], p.v0[1], p.v0[2]};
+        const Vec3 v1{p.v1[0], p.v1[1], p.v1[2]};
+        const Vec3 v2{p.v2[0], p.v2[1], p.v2[2]};
+        const Vec3 e1{v1.x - v0.x, v1.y - v0.y, v1.z - v0.z};
+        const Vec3 e2{v2.x - v0.x, v2.y - v0.y, v2.z - v0.z};
+        const Vec3 h = v3cross(unitDir, e2);
+        const float det = v3dot(e1, h);
+        if (std::fabs(det) < 1e-6f) continue;
+        const float invDet = 1.0f / det;
+        const Vec3 s{-v0.x, -v0.y, -v0.z};
+        const float u = invDet * v3dot(s, h);
+        if (u < -1e-4f || u > 1.0001f) continue;
+        const Vec3 q = v3cross(s, e1);
+        const float v = invDet * v3dot(unitDir, q);
+        if (v < -1e-4f || u + v > 1.0001f) continue;
+        const float t = invDet * v3dot(e2, q);
+        if (t > 0.0f && t < bestT) {
+            bestT = t;
+            bestTri = i;
+        }
+    }
+    if (bestTri >= 0) return bestTri;
+    // Fallback for shared-edge grazes: pick panel center most aligned with unitDir
+    int fallback = 0;
+    float bestDot = -2.0f;
+    for (int i = 0; i < SHIELD_PANEL_COUNT; ++i) {
+        const auto& c = SHIELD_DOME_PANELS[i].center;
+        const float d = unitDir.x * c[0] + unitDir.y * c[1] + unitDir.z * c[2];
+        if (d > bestDot) {
+            bestDot = d;
+            fallback = i;
+        }
+    }
+    return fallback;
+}
+
+inline bool intersectSegmentUnitSphereEntry(const Vec3& a, const Vec3& b, float& outT) {
+    const Vec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+    const float qa = v3dot(d, d);
+    if (qa < 1e-8f) return false;
+    const float qb = 2.0f * v3dot(a, d);
+    const float qc = v3dot(a, a) - 1.0f;
+    const float disc = qb * qb - 4.0f * qa * qc;
+    if (disc < 0.0f) return false;
+    const float sqrtD = std::sqrt(disc);
+    const float inv2a = 0.5f / qa;
+    const float t0 = (-qb - sqrtD) * inv2a;
+    if (t0 >= 0.0f && t0 <= 1.0f) {
+        const Vec3 hit{a.x + d.x * t0, a.y + d.y * t0, a.z + d.z * t0};
+        if (v3dot(hit, d) < 0.0f) {
+            outT = t0;
+            return true;
+        }
+    }
+    // Outside-to-inside fallback when numerical drift places endpoint right on the shell
+    if (v3dot(a, a) > 1.0f && v3dot(b, b) <= 1.0f) {
+        outT = clampf(t0, 0.0f, 1.0f);
+        return true;
+    }
+    return false;
+}
+
+inline void collapseFloatingShieldPanels(Entity& sh) {
+    std::array<uint8_t, SHIELD_PANEL_COUNT> visited{};
+    std::queue<int> q;
+    for (int i = 0; i < SHIELD_PANEL_COUNT; ++i) {
+        if (SHIELD_DOME_PANELS[i].isBaseRim && sh.panelHp[i] > 0) {
+            visited[i] = 1;
+            q.push(i);
+        }
+    }
+    while (!q.empty()) {
+        const int cur = q.front();
+        q.pop();
+        for (int k = 0; k < 3; ++k) {
+            const int nb = SHIELD_DOME_PANELS[cur].neighbors[k];
+            if (nb >= 0 && nb < SHIELD_PANEL_COUNT && !visited[nb] && sh.panelHp[nb] > 0) {
+                visited[nb] = 1;
+                q.push(nb);
+            }
+        }
+    }
+    for (int i = 0; i < SHIELD_PANEL_COUNT; ++i) {
+        if (sh.panelHp[i] > 0 && !visited[i]) {
+            sh.panelHp[i] = 0;
+            sh.panelRegenTurns[i] = static_cast<uint8_t>(SHIELD_PANEL_REGEN_TURNS);
+        }
+    }
+}
+
+inline void damageShieldPanel(Entity& sh, int pid, int dmg, bool splashNeighbors) {
+    if (pid < 0 || pid >= SHIELD_PANEL_COUNT) return;
+    if (sh.panelHp[pid] > 0) {
+        int nhp = static_cast<int>(sh.panelHp[pid]) - dmg;
+        sh.panelHp[pid] = static_cast<uint8_t>(std::max(0, nhp));
+        sh.panelRegenTurns[pid] = static_cast<uint8_t>(SHIELD_PANEL_REGEN_TURNS);
+    }
+    if (splashNeighbors) {
+        for (int k = 0; k < 3; ++k) {
+            const int nb = SHIELD_DOME_PANELS[pid].neighbors[k];
+            if (nb >= 0 && nb < SHIELD_PANEL_COUNT && sh.panelHp[nb] > 0) {
+                sh.panelHp[nb] = static_cast<uint8_t>(std::max(0, static_cast<int>(sh.panelHp[nb]) - 1));
+                sh.panelRegenTurns[nb] = static_cast<uint8_t>(SHIELD_PANEL_REGEN_TURNS);
+            }
+        }
+    }
+    collapseFloatingShieldPanels(sh);
+}
+
+inline float shieldPylonClearance(UnitType t) {
+    if (t == UnitType::CommandCore) return 2.25f;
+    switch (t) {
+        case UnitType::Flak:
+        case UnitType::Tower:
+        case UnitType::Collector:
+        case UnitType::Shield:
+        case UnitType::Cannon:
+        case UnitType::Hub:
+        case UnitType::Pylon:
+        case UnitType::Capacitor:
+        case UnitType::DroneBay:
+        case UnitType::MortarHub:
+            return 1.65f;
+        case UnitType::Bridge:
+        case UnitType::Mine:
+        case UnitType::Crawler:
+            return 1.20f;
+        default:
+            return 0.0f;
+    }
+}
+
+inline float wrapAngle0ToTau(float a) {
+    float r = std::fmod(a, TAU);
+    if (r < 0.0f) r += TAU;
+    return r;
+}
+
+inline Vec2 shieldPylonWorldXZ(const Entity& sh, int k, float worldSize) {
+    constexpr float DOME_RX = 10.5f;
+    const float ang = sh.pylonAngles[k];
+    return {
+        wrapCoord(sh.pos.x + std::cos(ang) * DOME_RX, worldSize),
+        wrapCoord(sh.pos.y + std::sin(ang) * DOME_RX, worldSize)
+    };
+}
+
+inline void initShieldPylons(Entity& sh, const std::vector<Entity>& entities, const std::vector<PlayerState>& players, float worldSize) {
+    const int facId = (sh.ownerId >= 0 && sh.ownerId < static_cast<int>(players.size())) ? players[sh.ownerId].cfg.factionId : 0;
+    const int targetCount = (facId == 0) ? 6 : 8; // Ironworks = 6 triangular pylons, Biosphere & others = 8 coils
+    constexpr float DOME_RX = 10.5f;
+    const float halfSectorDeg = 180.0f / static_cast<float>(targetCount);
+    std::vector<float> offsetsDeg;
+    offsetsDeg.reserve(16);
+    offsetsDeg.push_back(0.0f);
+    for (int s = 1; s <= 7; ++s) {
+        const float d = halfSectorDeg * (static_cast<float>(s) / 8.0f);
+        offsetsDeg.push_back(d);
+        offsetsDeg.push_back(-d);
+    }
+    offsetsDeg.push_back(halfSectorDeg);
+
+    std::vector<float> bestAngles;
+    for (float deg : offsetsDeg) {
+        const float offRad = deg * (PI / 180.0f);
+        std::vector<float> clearAngles;
+        clearAngles.reserve(targetCount);
+        for (int k = 0; k < targetCount; ++k) {
+            const float ang = wrapAngle0ToTau(static_cast<float>(k) * (TAU / static_cast<float>(targetCount)) + offRad);
+            const Vec2 ptXZ{
+                wrapCoord(sh.pos.x + std::cos(ang) * DOME_RX, worldSize),
+                wrapCoord(sh.pos.y + std::sin(ang) * DOME_RX, worldSize)
+            };
+            bool blocked = false;
+            for (const auto& other : entities) {
+                if (!other.alive || other.id == sh.id) continue;
+                const float clr = shieldPylonClearance(other.type);
+                if (clr <= 0.0f) continue;
+                if (wrapDist2D(ptXZ, other.pos, worldSize) < clr) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked) clearAngles.push_back(ang);
+        }
+        if (static_cast<int>(clearAngles.size()) == targetCount) {
+            bestAngles = std::move(clearAngles);
+            break;
+        }
+        if (clearAngles.size() > bestAngles.size()) {
+            bestAngles = std::move(clearAngles);
+        }
+    }
+    if (bestAngles.size() < 2) {
+        bestAngles.clear();
+        for (int k = 0; k < targetCount; ++k) {
+            bestAngles.push_back(wrapAngle0ToTau(static_cast<float>(k) * (TAU / static_cast<float>(targetCount))));
+        }
+    }
+    std::sort(bestAngles.begin(), bestAngles.end());
+    sh.pylonCount = std::min(Entity::MAX_SHIELD_PYLONS, static_cast<int>(bestAngles.size()));
+    sh.pylonAngles.fill(0.0f);
+    sh.pylonKnockedOut.fill(0);
+    sh.pylonEmpTurns.fill(0);
+    for (int i = 0; i < sh.pylonCount; ++i) {
+        sh.pylonAngles[i] = bestAngles[i];
+    }
+}
+
+inline bool isPylonOffline(const Entity& sh, int k) {
+    return (sh.pylonKnockedOut[k] != 0) || (sh.pylonEmpTurns[k] > 0);
+}
+
+inline bool hasAnyOfflinePylon(const Entity& sh) {
+    for (int k = 0; k < sh.pylonCount; ++k) {
+        if (isPylonOffline(sh, k)) return true;
+    }
+    return false;
+}
+
+inline bool isShieldPanelPoweredByPylons(const Entity& sh, int pid, bool checkPylons) {
+    if (!checkPylons || sh.pylonCount < 2) return true;
+    const auto& c = SHIELD_DOME_PANELS[pid].center;
+    const float cosY = std::cos(sh.yaw);
+    const float sinY = std::sin(sh.yaw);
+    const float wx = c[0] * cosY + c[2] * sinY;
+    const float wz = -c[0] * sinY + c[2] * cosY;
+    const float pAng = wrapAngle0ToTau(std::atan2(wz, wx));
+    const int n = sh.pylonCount;
+    int m = n - 1;
+    for (int i = 0; i < n; ++i) {
+        if (pAng >= sh.pylonAngles[i]) {
+            m = i;
+        } else {
+            break;
+        }
+    }
+    const int nextM = (m + 1) % n;
+    return (!isPylonOffline(sh, m) && !isPylonOffline(sh, nextM));
+}
+
+inline uint8_t effectiveShieldPanelHp(const Entity& sh, int pid, bool panelDestr, bool checkPylons) {
+    if (checkPylons && !isShieldPanelPoweredByPylons(sh, pid, true)) return 0;
+    if (panelDestr) return sh.panelHp[pid];
+    return static_cast<uint8_t>(SHIELD_PANEL_MAX_HP);
+}
+
+} // namespace
 
 void GameState::startMatch(const MatchConfig& cfg) {
     config = cfg;
@@ -34,6 +303,15 @@ void GameState::startMatch(const MatchConfig& cfg) {
     nextEntityId = 1;
     nextProjId = 1;
     nextCmdSeq = 1;
+    ++stateVersion;
+    staticFogCacheValid_ = false;
+    teamFogSlotCount_ = 0;
+    playerFogEpoch_.fill(0);
+    entityIdToIdx_.clear();
+    entityIdToIdxCount_ = 0;
+    bridgeEntityIdxs_.clear();
+    lastEntityTerrainVer_ = 0;
+    lastTetherWaterVer_ = 0;
     roundNumber = 1;
     winnerId = -1;
     winnerTeam = -1;
@@ -47,11 +325,14 @@ void GameState::startMatch(const MatchConfig& cfg) {
         PlayerState ps;
         ps.id = static_cast<int>(players.size());
         ps.cfg = cfg.players[i];
+        if (ps.cfg.rosterSlot < 0) ps.cfg.rosterSlot = i;
         ps.energy = STARTING_ENERGY; // Exact 11E start
         ps.pendingReclaim = 0;
         ps.passedRound = false;
         ps.alive = true;
-        ps.fog.assign(Terrain::GRID * Terrain::GRID, cfg.fogEnabled ? 0.0f : 1.0f);
+        if (!cfg.fogEnabled) {
+            ps.fog.assign(Terrain::GRID * Terrain::GRID, 1.0f);
+        }
 
         Vec2 sp = terrain.spawnPoints[i % terrain.spawnPoints.size()];
         Entity core;
@@ -100,18 +381,51 @@ void GameState::updateWind() {
     solarWind = {std::cos(ang) * mag, std::sin(ang) * mag};
 }
 
-const Entity* GameState::findEntity(int id) const {
-    for (const auto& e : entities) {
-        if (e.id == id && e.alive) return &e;
+void GameState::syncEntityIdIndex() const {
+    if (entityIdToIdxCount_ == entities.size()) return;
+    if (entityIdToIdxCount_ > entities.size()) {
+        entityIdToIdx_.clear();
+        bridgeEntityIdxs_.clear();
+        entityIdToIdxCount_ = 0;
     }
-    return nullptr;
+    for (size_t i = entityIdToIdxCount_; i < entities.size(); ++i) {
+        int id = entities[i].id;
+        if (id >= 0) {
+            if (static_cast<size_t>(id) >= entityIdToIdx_.size()) {
+                entityIdToIdx_.resize(static_cast<size_t>(id) + 32, -1);
+            }
+            entityIdToIdx_[static_cast<size_t>(id)] = static_cast<int>(i);
+        }
+        if (entities[i].type == UnitType::Bridge) {
+            bridgeEntityIdxs_.push_back(i);
+        }
+    }
+    entityIdToIdxCount_ = entities.size();
+}
+
+const Entity* GameState::findAnyEntityById(int id) const {
+    syncEntityIdIndex();
+    if (id < 0 || static_cast<size_t>(id) >= entityIdToIdx_.size()) return nullptr;
+    int idx = entityIdToIdx_[static_cast<size_t>(id)];
+    return (idx >= 0 && static_cast<size_t>(idx) < entities.size()) ? &entities[static_cast<size_t>(idx)] : nullptr;
+}
+
+const Entity* GameState::findEntity(int id) const {
+    syncEntityIdIndex();
+    if (id < 0 || static_cast<size_t>(id) >= entityIdToIdx_.size()) return nullptr;
+    int idx = entityIdToIdx_[static_cast<size_t>(id)];
+    if (idx < 0 || static_cast<size_t>(idx) >= entities.size()) return nullptr;
+    const auto& e = entities[static_cast<size_t>(idx)];
+    return e.alive ? &e : nullptr;
 }
 
 Entity* GameState::findEntityMut(int id) {
-    for (auto& e : entities) {
-        if (e.id == id && e.alive) return &e;
-    }
-    return nullptr;
+    syncEntityIdIndex();
+    if (id < 0 || static_cast<size_t>(id) >= entityIdToIdx_.size()) return nullptr;
+    int idx = entityIdToIdx_[static_cast<size_t>(id)];
+    if (idx < 0 || static_cast<size_t>(idx) >= entities.size()) return nullptr;
+    auto& e = entities[static_cast<size_t>(idx)];
+    return e.alive ? &e : nullptr;
 }
 
 int GameState::activeHumanCount() const {
@@ -175,7 +489,10 @@ bool GameState::canLaunchUnit(int playerId, int launcherId, UnitType t, std::str
 }
 
 Vec3 GameState::computeLaunchVelocity(int launcherId, float aimAngleRad, float power01, UnitType payloadType) const {
-    const auto* e = findEntity(launcherId);
+    return computeLaunchVelocityForEntity(findEntity(launcherId), aimAngleRad, power01, payloadType);
+}
+
+Vec3 GameState::computeLaunchVelocityForEntity(const Entity* e, float aimAngleRad, float power01, UnitType payloadType) const {
     float rangeMax = 26.0f;
     if (e) rangeMax = GameData::instance().unit(e->type).launchRange;
     const UnitDef& pDef = GameData::instance().unit(payloadType);
@@ -219,43 +536,143 @@ Vec3 GameState::computeLaunchVelocity(int launcherId, float aimAngleRad, float p
     return {std::cos(aimAngleRad) * horiz, vert, std::sin(aimAngleRad) * horiz};
 }
 
-std::vector<Vec3> GameState::previewArc(int launcherId, float aimAngleRad, float power01, int steps, UnitType payloadType) const {
-    std::vector<Vec3> pts;
+BallisticSimResult GameState::simulateBallisticPath(
+    int launcherId, float aimAngleRad, float power01, UnitType payloadType, bool recordPoints, int maxSteps) const {
+    BallisticSimResult res;
     const auto* e = findEntity(launcherId);
-    if (!e) return pts;
-    Vec3 vel = computeLaunchVelocity(launcherId, aimAngleRad, power01, payloadType);
-    Vec3 relPos{e->pos.x, e->y + 1.25f, e->pos.y};
-    float totalT = (2.0f * vel.y) / GRAVITY + 0.65f;
-    float dt = totalT / static_cast<float>(steps);
-    pts.reserve(steps + 1);
-    pts.push_back(relPos);
-    for (int i = 0; i < steps; ++i) {
-        vel.y -= GRAVITY * dt;
-        relPos += vel * dt;
-        float h = terrain.heightAt(relPos.x, relPos.z);
-        bool overBridge = isSupportedByBridge({relPos.x, relPos.z});
-        const bool isStruct = !GameData::instance().unit(payloadType).isWeapon &&
-                              payloadType != UnitType::Repair && payloadType != UnitType::Reclaim &&
-                              payloadType != UnitType::Flare && payloadType != UnitType::Thumper &&
-                              payloadType != UnitType::Mine;
-        if (terrain.isUnderwater(relPos.x, relPos.z)) {
-            if (payloadType == UnitType::Bridge || (!isStruct && !overBridge)) {
-                h = std::max(h, terrain.liquidSurfaceAt(relPos.x, relPos.z));
-            } else if (overBridge && payloadType != UnitType::Scout && payloadType != UnitType::BunkerBuster) {
-                h = std::max(h, terrain.liquidSurfaceAt(relPos.x, relPos.z) + 0.18f);
-            }
-        } else if (isStruct && payloadType != UnitType::Bridge && payloadType != UnitType::Scout &&
-                   payloadType != UnitType::BunkerBuster && overBridge) {
-            h = std::max(h, terrain.liquidSurfaceAt(relPos.x, relPos.z) + 0.18f);
-        }
-        if (relPos.y <= h && i > 2) {
-            relPos.y = h;
-            pts.push_back(relPos);
-            break;
-        }
-        pts.push_back(relPos);
+    if (!e) return res;
+
+    Vec3 vel = computeLaunchVelocityForEntity(e, aimAngleRad, power01, payloadType);
+    const bool isTsar = (payloadType == UnitType::BunkerBuster);
+    Vec3 pos = isTsar
+        ? Vec3{e->pos.x, e->y - 0.65f, e->pos.y}
+        : Vec3{e->pos.x, e->y + 1.3f, e->pos.y};
+    if (isTsar) vel.y = -std::abs(vel.y);
+
+    const bool isStruct = !GameData::instance().unit(payloadType).isWeapon &&
+                          payloadType != UnitType::Repair && payloadType != UnitType::Reclaim &&
+                          payloadType != UnitType::Flare && payloadType != UnitType::Thumper &&
+                          payloadType != UnitType::Mine;
+    const float ws = terrain.worldSize;
+    const float highClearanceY = terrain.maxSurfaceHeight + 0.25f;
+    constexpr float dt = 1.0f / 60.0f;
+    float age = 0.0f;
+
+    Vec2 flareTargetXZ{};
+    if (payloadType == UnitType::Flare) {
+        float tFlight = (2.0f * std::max(0.1f, vel.y)) / GRAVITY;
+        flareTargetXZ = {wrapCoord(pos.x + vel.x * tFlight, ws),
+                         wrapCoord(pos.z + vel.z * tFlight, ws)};
     }
-    return pts;
+
+    if (recordPoints) {
+        res.points.reserve(static_cast<size_t>(std::min(maxSteps + 1, 384)));
+        res.points.push_back(pos);
+    }
+
+    for (int step = 0; step < maxSteps; ++step) {
+        age += dt;
+        if (isTsar) {
+            vel.y += GRAVITY * dt;
+            pos += vel * dt;
+            pos.x = wrapCoord(pos.x, ws);
+            pos.z = wrapCoord(pos.z, ws);
+            if (age >= 0.25f && vel.y > 0.0f) {
+                float surfH = terrain.heightAt(pos.x, pos.z);
+                if (pos.y >= surfH) {
+                    pos.y = surfH;
+                    if (recordPoints) res.points.push_back(pos);
+                    res.landedXZ = {pos.x, pos.z};
+                    res.landedPos = pos;
+                    res.hitSurface = true;
+                    return res;
+                }
+            }
+            if (recordPoints) res.points.push_back(pos);
+            continue;
+        }
+
+        vel.x += solarWind.x * WIND_ACCEL_SCALE * dt;
+        vel.z += solarWind.y * WIND_ACCEL_SCALE * dt;
+        vel.y -= GRAVITY * dt;
+        pos += vel * dt;
+        pos.x = wrapCoord(pos.x, ws);
+        pos.z = wrapCoord(pos.z, ws);
+
+        if (payloadType == UnitType::Scout) {
+            if (vel.y <= 0.0f) {
+                float objY = balloonObjectiveYAt(pos.x, pos.z);
+                if (pos.y <= objY) {
+                    pos.y = objY;
+                    if (recordPoints) res.points.push_back(pos);
+                    res.landedXZ = {pos.x, pos.z};
+                    res.landedPos = pos;
+                    res.hitSurface = true;
+                    return res;
+                }
+            }
+            if (recordPoints) res.points.push_back(pos);
+            continue;
+        }
+
+        if (payloadType == UnitType::Flare) {
+            Vec2 p2{pos.x, pos.z};
+            if ((vel.y <= 0.4f && age >= 0.35f) || wrapDistSq2D(p2, flareTargetXZ, ws) <= 2.25f) {
+                if (recordPoints) res.points.push_back(pos);
+                res.landedXZ = {pos.x, pos.z};
+                res.landedPos = pos;
+                res.hitSurface = true;
+                return res;
+            }
+            if (recordPoints) res.points.push_back(pos);
+            continue;
+        }
+
+        if (step > 3 && pos.y <= highClearanceY) {
+            float h = terrain.heightAt(pos.x, pos.z);
+            bool overBridge = isSupportedByBridge({pos.x, pos.z});
+            if (terrain.isUnderwater(pos.x, pos.z)) {
+                if (payloadType == UnitType::Bridge || (!isStruct && !overBridge)) {
+                    h = std::max(h, terrain.liquidSurfaceAt(pos.x, pos.z));
+                } else if (overBridge && payloadType != UnitType::Scout && payloadType != UnitType::BunkerBuster) {
+                    h = std::max(h, terrain.liquidSurfaceAt(pos.x, pos.z) + 0.18f);
+                }
+            } else if (isStruct && payloadType != UnitType::Bridge && payloadType != UnitType::Scout &&
+                       payloadType != UnitType::BunkerBuster && overBridge) {
+                h = std::max(h, terrain.liquidSurfaceAt(pos.x, pos.z) + 0.18f);
+            }
+
+            if (pos.y <= h) {
+                pos.y = h;
+                if (recordPoints) res.points.push_back(pos);
+                res.landedXZ = {pos.x, pos.z};
+                res.landedPos = pos;
+                res.hitSurface = true;
+                if (vel.y > 0.0f) res.hitWallEarly = true;
+                return res;
+            }
+        }
+        if (recordPoints) res.points.push_back(pos);
+    }
+
+    res.landedXZ = {pos.x, pos.z};
+    res.landedPos = pos;
+    return res;
+}
+
+std::vector<Vec3> GameState::previewArc(int launcherId, float aimAngleRad, float power01, int steps, UnitType payloadType) const {
+    BallisticSimResult simRes = simulateBallisticPath(launcherId, aimAngleRad, power01, payloadType, true, 360);
+    if (simRes.points.empty() || steps <= 0) return simRes.points;
+    if (static_cast<int>(simRes.points.size()) <= steps + 1) return simRes.points;
+
+    std::vector<Vec3> sampled;
+    sampled.reserve(static_cast<size_t>(steps + 1));
+    size_t lastIdx = simRes.points.size() - 1;
+    for (int i = 0; i <= steps; ++i) {
+        size_t idx = (static_cast<size_t>(i) * lastIdx) / static_cast<size_t>(steps);
+        sampled.push_back(simRes.points[idx]);
+    }
+    return sampled;
 }
 
 static float distPtSeg2D(Vec2 p, Vec2 a, Vec2 b) {
@@ -284,10 +701,13 @@ static bool segsIntersectOrClose2D(Vec2 a, Vec2 b, Vec2 c, Vec2 d, float minClea
 }
 
 bool GameState::isSupportedByBridge(Vec2 pos) const {
-    for (const auto& e : entities) {
-        if (e.alive && e.type == UnitType::Bridge) {
-            if (wrapDist2D(e.pos, pos, terrain.worldSize) <= 3.2f) return true;
-        }
+    syncEntityIdIndex();
+    if (bridgeEntityIdxs_.empty()) return false;
+    const float ws = terrain.worldSize;
+    constexpr float maxDistSq = 3.2f * 3.2f;
+    for (size_t idx : bridgeEntityIdxs_) {
+        const auto& e = entities[idx];
+        if (e.alive && wrapDistSq2D(e.pos, pos, ws) <= maxDistSq) return true;
     }
     return false;
 }
@@ -487,16 +907,36 @@ AimBlockInfo GameState::checkAimBlock(int launcherId, UnitType t, float aimAngle
     }
 
     // 3. Blue water crossing warning along tether ray (purple Energy Pools remain valid!)
-    Vec2 aimEnd{wrapCoord(launcher->pos.x + dir.x * maxR, ws),
-                wrapCoord(launcher->pos.y + dir.y * maxR, ws)};
-    if (tetherCrossesWater(launcher->pos, aimEnd)) {
-        for (int i = 1; i <= 48; ++i) {
-            float dStep = (static_cast<float>(i) / 48.0f) * maxR;
-            Vec2 pt{wrapCoord(launcher->pos.x + dir.x * dStep, ws),
-                    wrapCoord(launcher->pos.y + dir.y * dStep, ws)};
-            if (terrain.waterDepthAt(pt.x, pt.y) > 0.14f && !isSupportedByBridge(pt)) {
-                recordCandidate(false, dStep, pt, -1, "WATER BLOCKS TETHER");
-                break;
+    // Single-pass 48-sample check matching tetherCrossesWater() thresholds
+    {
+        Vec2 aimEnd{wrapCoord(launcher->pos.x + dir.x * maxR, ws),
+                    wrapCoord(launcher->pos.y + dir.y * maxR, ws)};
+        Vec2 delta = wrapDelta2D(launcher->pos, aimEnd, ws);
+        float segLen = delta.len();
+        if (segLen >= 1e-4f) {
+            float maxUnsupportedWater = (isSupportedByBridge(launcher->pos) || isSupportedByBridge(aimEnd)) ? 6.5f : 3.5f;
+            constexpr int steps = 48;
+            float stepLen = segLen / static_cast<float>(steps);
+            float unsupportedWaterLen = 0.0f;
+            bool foundFirst = false;
+            float firstD = 0.0f;
+            Vec2 firstPt{};
+            for (int i = 1; i <= steps; ++i) {
+                float t = static_cast<float>(i) / static_cast<float>(steps);
+                Vec2 pt{wrapCoord(launcher->pos.x + delta.x * t, ws),
+                        wrapCoord(launcher->pos.y + delta.y * t, ws)};
+                if (terrain.waterDepthAt(pt.x, pt.y) > 0.14f && !isSupportedByBridge(pt)) {
+                    if (!foundFirst) {
+                        foundFirst = true;
+                        firstD = t * maxR;
+                        firstPt = pt;
+                    }
+                    unsupportedWaterLen += stepLen;
+                    if (unsupportedWaterLen > maxUnsupportedWater) {
+                        recordCandidate(false, firstD, firstPt, -1, "WATER BLOCKS TETHER");
+                        break;
+                    }
+                }
             }
         }
     }
@@ -513,6 +953,7 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
         recorded.seq = nextCmdSeq++;
         replay.commands.push_back(recorded);
         players[cmd.playerId].passedRound = true;
+        ++stateVersion;
         advanceNextTurn();
         return true;
     }
@@ -536,6 +977,7 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
         spawnParticles({cap->pos.x, cap->y + 0.8f, cap->pos.y}, {0.35f, 0.96f, 1.0f}, 20, 6.0f);
         pendingAudio.push_back({"tether_lock", "", cmd.playerId});
         lastEventNotice = "REDEEMED +" + std::to_string(gained) + "E FROM CAPACITOR";
+        ++stateVersion;
         advanceNextTurn();
         return true;
     }
@@ -606,6 +1048,7 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
     projectiles.push_back(std::move(proj));
 
     phase = Phase::ProjectileFlight;
+    ++stateVersion;
     if (t == UnitType::Repair) {
         pendingAudio.push_back({"repair_launch", "", cmd.playerId});
     } else if (def.isWeapon) {
@@ -619,61 +1062,99 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
 void GameState::forceEndTurn(int playerId) {
     if (playerId != currentTurnPlayer || phase == Phase::GameOver) return;
     players[playerId].passedRound = true;
+    ++stateVersion;
     advanceNextTurn();
+}
+
+bool GameState::setPlayerKind(int playerId, PlayerKind kind) {
+    if (playerId < 0 || playerId >= static_cast<int>(players.size())) return false;
+    players[playerId].cfg.kind = kind;
+    ++stateVersion;
+    return true;
 }
 
 void GameState::step(float dt) {
     dt = clampf(dt, 0.0f, 0.05f);
+    bool mutated = false;
 
     if (terrain.waterFlowTimer > 0.0f) {
-        terrain.stepWaterFlow(dt, 6);
+        bool waterMoved = terrain.stepWaterFlow(dt, 6);
         terrain.waterFlowTimer = std::max(0.0f, terrain.waterFlowTimer - dt);
-        for (size_t i = 0; i < players.size(); ++i) {
-            if (players[i].alive) recomputeTetherConnectivity(static_cast<int>(i), -1);
+        if (waterMoved || terrain.terrainVersion != lastTetherWaterVer_) {
+            lastTetherWaterVer_ = terrain.terrainVersion;
+            for (size_t i = 0; i < players.size(); ++i) {
+                if (players[i].alive) recomputeTetherConnectivity(static_cast<int>(i), -1);
+            }
         }
+        mutated = true;
     }
 
-    for (auto& fz : flareZones) fz.age += dt;
-    for (auto& bt : burningTethers) bt.age += dt;
-    burningTethers.erase(std::remove_if(burningTethers.begin(), burningTethers.end(),
-        [](const BurningTether& bt) { return bt.age >= bt.duration; }), burningTethers.end());
+    if (!flareZones.empty()) {
+        for (auto& fz : flareZones) fz.age += dt;
+        mutated = true;
+    }
+    if (!burningTethers.empty()) {
+        for (auto& bt : burningTethers) bt.age += dt;
+        burningTethers.erase(std::remove_if(burningTethers.begin(), burningTethers.end(),
+            [](const BurningTether& bt) { return bt.age >= bt.duration; }), burningTethers.end());
+        mutated = true;
+    }
 
+    const bool terrainChangedForEnts = (terrain.terrainVersion != lastEntityTerrainVer_);
+    lastEntityTerrainVer_ = terrain.terrainVersion;
     for (auto& e : entities) {
-        if (e.buildAnim < 1.0f) e.buildAnim = std::min(1.0f, e.buildAnim + dt * 3.8f);
-        if (e.hitFlash > 0.0f) e.hitFlash = std::max(0.0f, e.hitFlash - dt * 3.5f);
-        if (e.alive && e.type == UnitType::Scout) {
-            e.y = balloonObjectiveYAt(e.pos.x, e.pos.y);
-        } else if (e.alive && (e.type == UnitType::Bridge ||
-                   (e.type == UnitType::Collector && (e.linkedVentIdx >= 0 || terrain.isInEnergyPool(e.pos.x, e.pos.y))))) {
-            e.y = terrain.liquidSurfaceAt(e.pos.x, e.pos.y);
+        bool freshlyAnimating = false;
+        if (e.buildAnim < 1.0f) {
+            e.buildAnim = std::min(1.0f, e.buildAnim + dt * 3.8f);
+            mutated = true;
+            freshlyAnimating = true;
+        }
+        if (e.hitFlash > 0.0f) {
+            e.hitFlash = std::max(0.0f, e.hitFlash - dt * 3.5f);
+            mutated = true;
+        }
+        if (e.domeHitFlash > 0.0f) {
+            e.domeHitFlash = std::max(0.0f, e.domeHitFlash - dt * 3.0f);
+            mutated = true;
+        }
+        if ((terrainChangedForEnts || freshlyAnimating) && e.alive) {
+            if (e.type == UnitType::Scout) {
+                float ny = balloonObjectiveYAt(e.pos.x, e.pos.y);
+                if (ny != e.y) { e.y = ny; mutated = true; }
+            } else if (e.type == UnitType::Bridge ||
+                       (e.type == UnitType::Collector && (e.linkedVentIdx >= 0 || terrain.isInEnergyPool(e.pos.x, e.pos.y)))) {
+                float ny = terrain.liquidSurfaceAt(e.pos.x, e.pos.y);
+                if (ny != e.y) { e.y = ny; mutated = true; }
+            }
         }
     }
-    for (auto& ex : explosions) ex.age += dt;
-    explosions.erase(std::remove_if(explosions.begin(), explosions.end(),
-        [](const FxExplosion& ex) { return ex.age >= ex.duration; }), explosions.end());
-    for (auto& b : beams) b.age += dt;
-    beams.erase(std::remove_if(beams.begin(), beams.end(),
-        [](const FxBeam& b) { return b.age >= b.duration; }), beams.end());
-    for (auto& pt : particles) {
-        pt.age += dt;
-        pt.vel.y -= GRAVITY * 0.45f * dt;
-        pt.pos += pt.vel * dt;
+    if (!explosions.empty()) {
+        for (auto& ex : explosions) ex.age += dt;
+        explosions.erase(std::remove_if(explosions.begin(), explosions.end(),
+            [](const FxExplosion& ex) { return ex.age >= ex.duration; }), explosions.end());
+        mutated = true;
     }
-    particles.erase(std::remove_if(particles.begin(), particles.end(),
-        [](const FxParticle& p) { return p.age >= p.life; }), particles.end());
+    if (!beams.empty()) {
+        for (auto& b : beams) b.age += dt;
+        beams.erase(std::remove_if(beams.begin(), beams.end(),
+            [](const FxBeam& b) { return b.age >= b.duration; }), beams.end());
+        mutated = true;
+    }
 
     if (phase == Phase::PlayerAim) {
         if (config.turnTimeSec > 0) {
-            turnClock -= dt;
-            if (turnClock <= 0.0f) {
+            turnClock = std::max(0.0f, turnClock - dt);
+            if (autoTimeoutEnabled && turnClock <= 0.0f) {
                 turnClock = 0.0f;
                 players[currentTurnPlayer].passedRound = true;
+                mutated = true;
                 advanceNextTurn();
             }
         }
     } else if (phase == Phase::ProjectileFlight) {
         stepProjectiles(dt);
         recomputeAllFog();
+        mutated = true;
         bool anyAlive = false;
         for (const auto& p : projectiles) if (p.alive) { anyAlive = true; break; }
         if (!anyAlive) {
@@ -687,9 +1168,14 @@ void GameState::step(float dt) {
         }
     } else if (phase == Phase::ResolveDelay) {
         resolveTimer -= dt;
+        mutated = true;
         if (resolveTimer <= 0.0f) {
             advanceNextTurn();
         }
+    }
+
+    if (mutated) {
+        ++stateVersion;
     }
 }
 
@@ -975,25 +1461,43 @@ void GameState::stepProjectiles(float dt) {
                 for (const auto& e : entities) {
                     if (!e.alive || e.stealth) continue;
                     if (players[e.ownerId].cfg.team == players[p.ownerId].cfg.team) continue;
-                    if (visibilityAt(p.ownerId, e.pos) < 0.3f) continue;
 
-                    Vec2 d2 = wrapDelta2D(p2, e.pos, terrain.worldSize);
-                    if (e.type == UnitType::Scout && p.age < 3.2f) {
-                        float dy = e.y - p.pos.y;
-                        float d3 = std::sqrt(d2.x * d2.x + dy * dy + d2.y * d2.y);
-                        if (d3 <= 14.5f && d3 > 0.3f && d3 < bestScoreD) {
-                            bestScoreD = d3;
-                            steerDir3D = Vec3{d2.x, dy, d2.y}.normalized();
-                            foundTarget = true;
-                            targetIsBalloon = true;
+                    if (visibilityAt(p.ownerId, e.pos) >= 0.3f) {
+                        Vec2 d2 = wrapDelta2D(p2, e.pos, terrain.worldSize);
+                        if (e.type == UnitType::Scout && p.age < 3.2f) {
+                            float dy = e.y - p.pos.y;
+                            float d3 = std::sqrt(d2.x * d2.x + dy * dy + d2.y * d2.y);
+                            if (d3 <= 14.5f && d3 > 0.3f && d3 < bestScoreD) {
+                                bestScoreD = d3;
+                                steerDir3D = Vec3{d2.x, dy, d2.y}.normalized();
+                                foundTarget = true;
+                                targetIsBalloon = true;
+                            }
+                        } else if (e.type != UnitType::Scout && p.vel.y < 1.5f) {
+                            float d2Len = d2.len();
+                            if (d2Len < 12.0f && d2Len > 0.3f && d2Len < bestScoreD) {
+                                bestScoreD = d2Len;
+                                steerDir3D = Vec3{d2.x, (e.y + 0.5f) - p.pos.y, d2.y}.normalized();
+                                foundTarget = true;
+                                targetIsBalloon = false;
+                            }
                         }
-                    } else if (e.type != UnitType::Scout && p.vel.y < 1.5f) {
-                        float d2Len = d2.len();
-                        if (d2Len < 12.0f && d2Len > 0.3f && d2Len < bestScoreD) {
-                            bestScoreD = d2Len;
-                            steerDir3D = Vec3{d2.x, (e.y + 0.5f) - p.pos.y, d2.y}.normalized();
-                            foundTarget = true;
-                            targetIsBalloon = false;
+                    }
+
+                    if (config.destructibleShieldPylons && e.type == UnitType::Shield && e.pylonCount > 0 && p.vel.y < 1.5f) {
+                        for (int k = 0; k < e.pylonCount; ++k) {
+                            if (e.pylonKnockedOut[k] != 0) continue;
+                            Vec2 pyXZ = shieldPylonWorldXZ(e, k, terrain.worldSize);
+                            if (visibilityAt(p.ownerId, pyXZ) < 0.3f) continue;
+                            Vec2 d2 = wrapDelta2D(p2, pyXZ, terrain.worldSize);
+                            float d2Len = d2.len();
+                            if (d2Len < 12.0f && d2Len > 0.3f && d2Len < bestScoreD) {
+                                bestScoreD = d2Len;
+                                float pyY = terrain.heightAt(pyXZ.x, pyXZ.y) + 0.55f;
+                                steerDir3D = Vec3{d2.x, pyY - p.pos.y, d2.y}.normalized();
+                                foundTarget = true;
+                                targetIsBalloon = false;
+                            }
                         }
                     }
                 }
@@ -1011,6 +1515,7 @@ void GameState::stepProjectiles(float dt) {
                 }
             }
 
+            const Vec3 prevPos = p.pos;
             p.pos += p.vel * subDt;
             p.pos.x = wrapCoord(p.pos.x, terrain.worldSize);
             p.pos.z = wrapCoord(p.pos.z, terrain.worldSize);
@@ -1048,14 +1553,120 @@ void GameState::stepProjectiles(float dt) {
             checkFlakInterception(p, newlySpawned);
             if (!p.alive) break;
 
-            // Enemy Shield 3D dome surface interception: fries BOTH incoming weapons AND thrown buildings!
+            // Direct hit against active enemy Shield perimeter pylons (when Destructible Shield Pylons is enabled)
+            if (config.destructibleShieldPylons && !isTreatyActive() &&
+                p.type != UnitType::Emp && p.type != UnitType::Repair &&
+                p.type != UnitType::Reclaim && p.type != UnitType::Flare) {
+                Vec2 p2{p.pos.x, p.pos.z};
+                bool hitPylon = false;
+                for (auto& sh : entities) {
+                    if (!sh.alive || sh.type != UnitType::Shield || sh.pylonCount <= 0) continue;
+                    if (players[sh.ownerId].cfg.team == players[p.ownerId].cfg.team) continue;
+                    for (int k = 0; k < sh.pylonCount; ++k) {
+                        if (sh.pylonKnockedOut[k] != 0) continue;
+                        const Vec2 pyXZ = shieldPylonWorldXZ(sh, k, terrain.worldSize);
+                        const float pyY = terrain.heightAt(pyXZ.x, pyXZ.y) + 0.55f;
+                        const Vec2 d2 = wrapDelta2D(p2, pyXZ, terrain.worldSize);
+                        const float dy = pyY - p.pos.y;
+                        if (d2.x * d2.x + dy * dy + d2.y * d2.y <= 1.35f * 1.35f) {
+                            sh.pylonKnockedOut[k] = 1;
+                            sh.domeHitFlash = 1.0f;
+                            p.alive = false;
+                            Vec3 pyWorld{pyXZ.x, pyY, pyXZ.y};
+                            explosions.push_back({pyWorld, 2.8f, 0.0f, 0.55f, {1.0f, 0.56f, 0.16f}});
+                            spawnParticles(pyWorld, {1.0f, 0.62f, 0.20f}, 24, 7.5f);
+                            pendingAudio.push_back({"explosion_small", "", p.ownerId});
+                            lastEventNotice = "SHIELD PYLON KNOCKED OUT!";
+                            if (!p.createsStructure && p.damage > 0) {
+                                applyBlastDamage(p.ownerId, pyXZ, p.blastRadius, p.damage, false, p.type == UnitType::Virus);
+                            }
+                            hitPylon = true;
+                            break;
+                        }
+                    }
+                    if (hitPylon) break;
+                }
+            }
+            if (!p.alive) break;
+
+            // Enemy Shield 3D ellipsoidal dome surface interception (rx=10.5, ry=7.56 matching rendered dome):
+            // fries BOTH incoming weapons AND thrown buildings!
             // Direct EMP hit into a Shield dome fries the EMP with ZERO damage to the Shield (must land outside dome!)
             {
                 Vec2 p2{p.pos.x, p.pos.z};
+                Vec2 prev2{prevPos.x, prevPos.z};
                 for (auto& sh : entities) {
                     if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0) continue;
                     if (players[sh.ownerId].cfg.team == players[p.ownerId].cfg.team) continue;
-                    if (wrapDist2D(sh.pos, p2, terrain.worldSize) <= 10.5f && p.pos.y <= sh.y + 5.2f) {
+                    constexpr float DOME_RX = 10.5f;
+                    constexpr float DOME_RY = 10.5f * 0.72f;
+                    const bool checkPylons = config.destructibleShieldPylons || hasAnyOfflinePylon(sh);
+                    const bool panelOrPylonMode = config.shieldPanelDestruction || checkPylons;
+                    if (panelOrPylonMode) {
+                        const Vec2 dPrev = wrapDelta2D(sh.pos, prev2, terrain.worldSize);
+                        const Vec2 dCurr = wrapDelta2D(sh.pos, p2, terrain.worldSize);
+                        const float cosY = std::cos(-sh.yaw);
+                        const float sinY = std::sin(-sh.yaw);
+                        // Clamp vertical offset >= 0 so downhill crater slopes never let shots sneak beneath the rim!
+                        const float dyPrev = std::max(0.0f, prevPos.y - sh.y);
+                        const float dyCurr = std::max(0.0f, p.pos.y - sh.y);
+                        const Vec3 a{
+                            (dPrev.x * cosY + dPrev.y * sinY) / DOME_RX,
+                            dyPrev / DOME_RY,
+                            (-dPrev.x * sinY + dPrev.y * cosY) / DOME_RX
+                        };
+                        const Vec3 b{
+                            (dCurr.x * cosY + dCurr.y * sinY) / DOME_RX,
+                            dyCurr / DOME_RY,
+                            (-dCurr.x * sinY + dCurr.y * cosY) / DOME_RX
+                        };
+                        float hitT = 0.0f;
+                        if (!intersectSegmentUnitSphereEntry(a, b, hitT)) continue;
+                        const Vec3 hitLocal{a.x + (b.x - a.x) * hitT, a.y + (b.y - a.y) * hitT, a.z + (b.z - a.z) * hitT};
+                        const float hLen = std::sqrt(v3lenSq(hitLocal));
+                        const Vec3 unitDir = (hLen > 1e-6f) ? Vec3{hitLocal.x / hLen, hitLocal.y / hLen, hitLocal.z / hLen} : Vec3{0.0f, 1.0f, 0.0f};
+                        const int pid = findShieldPanel(unitDir);
+                        if (effectiveShieldPanelHp(sh, pid, config.shieldPanelDestruction, checkPylons) == 0) {
+                            continue; // Clean breach (broken panel or offline/EMP'd pylon sector): pass through!
+                        }
+
+                        const Vec3 hitWorld{
+                            wrapCoord(prevPos.x + (p.pos.x - prevPos.x) * hitT, terrain.worldSize),
+                            prevPos.y + (p.pos.y - prevPos.y) * hitT,
+                            wrapCoord(prevPos.z + (p.pos.z - prevPos.z) * hitT, terrain.worldSize)
+                        };
+                        p.pos = hitWorld;
+                        p.alive = false;
+                        if (p.createsStructure && GameData::instance().unit(p.type).requiresTether) {
+                            if (const Entity* par = findEntity(p.launcherId)) {
+                                Vec3 pcol = GameData::instance().colors()[players[p.ownerId].cfg.colorId % 8].emissive;
+                                burningTethers.push_back({par->pos, Vec2{hitWorld.x, hitWorld.z}, pcol, 0.0f, 0.72f, true, 1.0f});
+                            }
+                        }
+                        explosions.push_back({hitWorld, 3.0f, 0.0f, 0.45f, {0.22f, 0.92f, 1.0f}});
+                        spawnParticles(hitWorld, {0.28f, 0.96f, 1.0f}, 22, 7.2f);
+                        pendingAudio.push_back({"shield_hit", "", sh.ownerId});
+                        sh.domeHitFlash = 1.0f; // Ripple dome ONLY; NEVER damage or flash the Shield Generator UNIT!
+                        if (p.type == UnitType::Emp) {
+                            lastEventNotice = "EMP FRIED BY ENEMY SHIELD";
+                        } else if (config.shieldPanelDestruction) {
+                            if (!isTreatyActive()) {
+                                const int panelDmg = p.createsStructure ? 1 : std::max(1, p.damage);
+                                const bool splash = (!p.createsStructure && p.blastRadius >= 2.2f);
+                                damageShieldPanel(sh, pid, panelDmg, splash);
+                                lastEventNotice = (sh.panelHp[pid] == 0) ? "SHIELD PANEL BREACHED!" : "SHIELD PANEL DAMAGED";
+                            }
+                        } else {
+                            // Destructible Shield Pylons active without Panel Destruction: intact sector absorbs without harming Shield UNIT
+                            lastEventNotice = "INTERCEPTED BY ENEMY SHIELD";
+                        }
+                        break;
+                    }
+                    float r2d = wrapDist2D(sh.pos, p2, terrain.worldSize);
+                    float dy = std::max(0.0f, p.pos.y - sh.y);
+                    float nx = r2d / DOME_RX;
+                    float ny = dy / DOME_RY;
+                    if (r2d <= DOME_RX && (nx * nx + ny * ny) <= 1.0f) {
                         p.alive = false;
                         if (p.createsStructure && GameData::instance().unit(p.type).requiresTether) {
                             if (const Entity* par = findEntity(p.launcherId)) {
@@ -1066,7 +1677,7 @@ void GameState::stepProjectiles(float dt) {
                         explosions.push_back({p.pos, 3.2f, 0.0f, 0.50f, {0.22f, 0.92f, 1.0f}});
                         spawnParticles(p.pos, {0.28f, 0.96f, 1.0f}, 24, 7.5f);
                         pendingAudio.push_back({"shield_hit", "", sh.ownerId});
-                        sh.hitFlash = 1.0f;
+                        sh.domeHitFlash = 1.0f;
                         if (p.type == UnitType::Emp) {
                             lastEventNotice = "EMP FRIED BY ENEMY SHIELD";
                         } else {
@@ -1074,9 +1685,14 @@ void GameState::stepProjectiles(float dt) {
                             if (!isTreatyActive()) {
                                 int drain = p.createsStructure ? 1 : std::min(2, std::max(1, p.damage / 2));
                                 sh.hp -= drain;
+                                sh.hitFlash = 1.0f;
                                 if (sh.hp <= 0) {
                                     sh.alive = false;
-                                    recomputeTetherConnectivity(sh.ownerId, p.ownerId);
+                                    std::unordered_set<int> affected;
+                                    processEntityDestructions({sh.id}, p.ownerId, affected);
+                                    for (int own : affected) {
+                                        recomputeTetherConnectivity(own, p.ownerId);
+                                    }
                                 }
                             }
                         }
@@ -1145,9 +1761,10 @@ void GameState::stepProjectiles(float dt) {
 }
 
 int GameState::checkShieldMitigation(int victimOwner, Vec2 hitPos, int rawDmg) {
-    if (rawDmg <= 0) return 0;
+    if (rawDmg <= 0 || config.shieldPanelDestruction || config.destructibleShieldPylons) return rawDmg;
     for (auto& e : entities) {
         if (!e.alive || e.type != UnitType::Shield || e.empTurns > 0 || e.virusTurns > 0) continue;
+        if (hasAnyOfflinePylon(e)) continue;
         if (players[e.ownerId].cfg.team != players[victimOwner].cfg.team) continue;
         if (wrapDist2D(e.pos, hitPos, terrain.worldSize) <= 10.5f) {
             int absorbed = std::min(rawDmg, std::min(e.hp, 2));
@@ -1170,14 +1787,47 @@ void GameState::handleUtilityImpact(const Projectile& p, Vec2 center) {
         bool repaired = false;
         for (auto& e : entities) {
             if (!e.alive || e.ownerId != p.ownerId) continue;
+            bool shieldNeedsRepair = false;
+            if (e.type == UnitType::Shield) {
+                for (int pi = 0; pi < SHIELD_PANEL_COUNT; ++pi) {
+                    if (e.panelHp[pi] < SHIELD_PANEL_MAX_HP) { shieldNeedsRepair = true; break; }
+                }
+                if (!shieldNeedsRepair) {
+                    for (int k = 0; k < e.pylonCount; ++k) {
+                        if (isPylonOffline(e, k)) { shieldNeedsRepair = true; break; }
+                    }
+                }
+            }
             if (wrapDist2D(e.pos, center, terrain.worldSize) <= p.blastRadius &&
-                (e.hp < e.maxHp || e.virusTurns > 0 || e.leechTurns > 0)) {
+                (e.hp < e.maxHp || e.virusTurns > 0 || e.leechTurns > 0 || shieldNeedsRepair)) {
                 e.hp = std::min(e.maxHp, e.hp + 2);
                 e.virusTurns = 0;
                 e.leechTurns = 0;
                 e.leechOwner = -1;
                 e.hitFlash = 0.6f;
                 repaired = true;
+                if (e.type == UnitType::Shield && shieldNeedsRepair) {
+                    e.panelHp.fill(static_cast<uint8_t>(SHIELD_PANEL_MAX_HP));
+                    e.panelRegenTurns.fill(0);
+                    e.pylonKnockedOut.fill(0);
+                    e.pylonEmpTurns.fill(0);
+                    e.domeHitFlash = 0.75f;
+                    lastEventNotice = "SHIELD FULLY RESTORED!";
+                }
+            }
+            if (e.type == UnitType::Shield && e.pylonCount > 0) {
+                for (int k = 0; k < e.pylonCount; ++k) {
+                    if (!isPylonOffline(e, k)) continue;
+                    const Vec2 pyXZ = shieldPylonWorldXZ(e, k, terrain.worldSize);
+                    if (wrapDist2D(pyXZ, center, terrain.worldSize) <= p.blastRadius + 1.15f) {
+                        e.pylonKnockedOut[k] = 0;
+                        e.pylonEmpTurns[k] = 0;
+                        e.domeHitFlash = 0.65f;
+                        repaired = true;
+                        lastEventNotice = "SHIELD PYLON REPAIRED!";
+                        spawnParticles({pyXZ.x, terrain.heightAt(pyXZ.x, pyXZ.y) + 0.6f, pyXZ.y}, {0.32f, 0.96f, 0.56f}, 16, 5.0f);
+                    }
+                }
             }
         }
         explosions.push_back({{center.x, terrain.heightAt(center.x, center.y) + 0.6f, center.y}, p.blastRadius, 0.0f, 0.6f, {0.32f, 0.96f, 0.56f}});
@@ -1261,9 +1911,9 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
 
     // Proximity Mine: scatters 3 stealth mines (2 dmg each) in a ~2.2u triangle!
     if (p.type == UnitType::Mine) {
-        // Check enemy Shield dome first
-        for (auto& sh : entities) {
-            if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0) continue;
+        // Check enemy Shield dome first (skipped in panel/pylon destruction modes or when a pylon is EMP'd)
+        if (!config.shieldPanelDestruction && !config.destructibleShieldPylons) for (auto& sh : entities) {
+            if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0 || hasAnyOfflinePylon(sh)) continue;
             if (players[sh.ownerId].cfg.team == players[p.ownerId].cfg.team) continue;
             if (wrapDist2D(sh.pos, h2, terrain.worldSize) <= 10.5f) {
                 explosions.push_back({hitPos, 3.2f, 0.0f, 0.50f, {0.22f, 0.92f, 1.0f}});
@@ -1334,8 +1984,9 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
         };
 
         // Double-check enemy Shield dome: no enemy structure can ever land inside an active enemy Shield!
-        for (auto& sh : entities) {
-            if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0) continue;
+        // (Skipped in panel/pylon destruction modes or when a pylon is EMP'd so deployments flown through a breach can land inside.)
+        if (!config.shieldPanelDestruction && !config.destructibleShieldPylons) for (auto& sh : entities) {
+            if (!sh.alive || sh.type != UnitType::Shield || sh.empTurns > 0 || sh.virusTurns > 0 || hasAnyOfflinePylon(sh)) continue;
             if (players[sh.ownerId].cfg.team == players[p.ownerId].cfg.team) continue;
             if (wrapDist2D(sh.pos, h2, terrain.worldSize) <= 10.5f) {
                 emitReverseBurn();
@@ -1348,7 +1999,11 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
                     sh.hitFlash = 1.0f;
                     if (sh.hp <= 0) {
                         sh.alive = false;
-                        recomputeTetherConnectivity(sh.ownerId, p.ownerId);
+                        std::unordered_set<int> affected;
+                        processEntityDestructions({sh.id}, p.ownerId, affected);
+                        for (int own : affected) {
+                            recomputeTetherConnectivity(own, p.ownerId);
+                        }
                     }
                 }
                 return;
@@ -1437,6 +2092,10 @@ void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
             ne.maxHp = def.maxHp;
             ne.buildAnim = 0.05f;
             ne.stealth = (p.type == UnitType::Mine);
+            if (p.type == UnitType::Shield) {
+                ne.initShieldPanels();
+                initShieldPylons(ne, entities, players, terrain.worldSize);
+            }
             entities.push_back(ne);
             players[p.ownerId].stats.structuresBuilt += 1;
             pendingAudio.push_back({"tether_lock", "", p.ownerId});
@@ -1683,9 +2342,7 @@ void GameState::handleSpikeImpact(const Projectile& p, Vec3 hitPos) {
     // 4. Apply collected Spike damage cleanly (Shield takes full direct/chain dmg without double-mitigation; 4 HP survives 3 dmg with 1 HP)
     bool hitHostile = false;
     std::unordered_set<int> affectedOwners;
-    std::vector<Entity> violentDeadHubs;
-    std::vector<Entity> violentDeadCrawlers;
-    std::vector<Entity> violentDeadCaps;
+    std::vector<int> newlyDeadIds;
 
     for (const auto& entry : dmgList) {
         Entity* e = findEntityMut(entry.first);
@@ -1704,46 +2361,12 @@ void GameState::handleSpikeImpact(const Projectile& p, Vec3 hitPos) {
             e->alive = false;
             affectedOwners.insert(e->ownerId);
             if (e->ownerId != p.ownerId) players[p.ownerId].stats.targetsWrecked += 1;
-            if (e->type == UnitType::CommandCore) {
-                triggerCoreCollapse(e->id, p.ownerId);
-            } else if (e->type == UnitType::Hub || e->type == UnitType::Collector) {
-                violentDeadHubs.push_back(*e);
-            } else if (e->type == UnitType::Crawler) {
-                violentDeadCrawlers.push_back(*e);
-            } else if (e->type == UnitType::Capacitor) {
-                violentDeadCaps.push_back(*e);
-            } else {
-                explosions.push_back({{e->pos.x, e->y + 0.8f, e->pos.y}, 3.6f, 0.0f, 0.65f, {1.0f, 0.72f, 0.30f}});
-                spawnParticles({e->pos.x, e->y + 0.8f, e->pos.y}, {1.0f, 0.80f, 0.35f}, 18, 7.0f);
-            }
+            newlyDeadIds.push_back(e->id);
         }
     }
     (void)hitPowerLine;
 
-    for (const auto& deadHub : violentDeadHubs) {
-        triggerHubExplosion(deadHub, p.ownerId);
-        affectedOwners.insert(deadHub.ownerId);
-    }
-    for (const auto& deadCr : violentDeadCrawlers) {
-        terrain.deformCrater(deadCr.pos.x, deadCr.pos.y, 2.0f, 0.75f);
-        explosions.push_back({{deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, 2.75f, 0.0f, 0.75f, {1.0f, 0.52f, 0.2f}});
-        spawnParticles({deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, {1.0f, 0.65f, 0.25f}, 26, 8.5f);
-        pendingAudio.push_back({"explosion_large", "", deadCr.ownerId});
-        if (!isTreatyActive()) {
-            applyBlastDamage(p.ownerId, deadCr.pos, 2.75f, 4, false, false);
-        }
-    }
-    for (const auto& deadCap : violentDeadCaps) {
-        float capR = (2.25f + static_cast<float>(deadCap.storedEnergy) * 0.58f) * 2.0f;
-        terrain.deformCrater(deadCap.pos.x, deadCap.pos.y, capR * 0.65f, 0.75f + static_cast<float>(deadCap.storedEnergy) * 0.12f);
-        explosions.push_back({{deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, capR, 0.0f, 0.90f, {0.32f, 0.90f, 1.0f}});
-        spawnParticles({deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, {0.38f, 0.92f, 1.0f}, 30, 9.5f);
-        pendingAudio.push_back({"explosion_core", "", deadCap.ownerId});
-        if (!isTreatyActive()) {
-            applyBlastDamage(p.ownerId, deadCap.pos, capR, 3, false, false);
-        }
-        affectedOwners.insert(deadCap.ownerId);
-    }
+    processEntityDestructions(newlyDeadIds, p.ownerId, affectedOwners);
 
     for (int own : affectedOwners) {
         recomputeTetherConnectivity(own, p.ownerId);
@@ -1755,7 +2378,7 @@ void GameState::handleSpikeImpact(const Projectile& p, Vec3 hitPos) {
     }
 }
 
-void GameState::triggerHubExplosion(const Entity& hub, int attackerId) {
+void GameState::triggerHubExplosion(const Entity& hub, int attackerId, std::vector<int>* outKilledIds) {
     // Doubled explosion radii: Powered Collectors explode in 10.50u; Hubs/Cores/Unpowered Collectors in 7.50u!
     Vec2 h2 = hub.pos;
     bool poweredCollector = (hub.type == UnitType::Collector && hub.linkedVentIdx >= 0);
@@ -1775,8 +2398,107 @@ void GameState::triggerHubExplosion(const Entity& hub, int attackerId) {
             e.hitFlash = 1.0f;
             if (e.hp <= 0) {
                 e.alive = false;
-                if (attackerId >= 0 && e.ownerId != attackerId) players[attackerId].stats.targetsWrecked += 1;
+                if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && e.ownerId != attackerId) {
+                    players[attackerId].stats.targetsWrecked += 1;
+                }
+                if (outKilledIds) outKilledIds->push_back(e.id);
             }
+        }
+    }
+}
+
+void GameState::processEntityDestructions(const std::vector<int>& initialDeadIds, int attackerId, std::unordered_set<int>& affectedOwners) {
+    if (initialDeadIds.empty()) return;
+    std::queue<int> q;
+    std::unordered_set<int> processed;
+    for (int id : initialDeadIds) {
+        if (processed.insert(id).second) q.push(id);
+    }
+
+    auto findAnyById = [&](int id) -> const Entity* {
+        for (const auto& ent : entities) {
+            if (ent.id == id) return &ent;
+        }
+        return nullptr;
+    };
+
+    while (!q.empty()) {
+        int deadId = q.front();
+        q.pop();
+        const Entity* ePtr = findAnyById(deadId);
+        if (!ePtr) continue;
+        Entity dead = *ePtr;
+        affectedOwners.insert(dead.ownerId);
+
+        std::vector<int> secondaryKilled;
+        if (dead.type == UnitType::CommandCore) {
+            triggerCoreCollapse(dead.id, attackerId, &secondaryKilled);
+        } else if (dead.type == UnitType::Hub || dead.type == UnitType::Collector) {
+            triggerHubExplosion(dead, attackerId, &secondaryKilled);
+        } else if (dead.type == UnitType::Crawler) {
+            terrain.deformCrater(dead.pos.x, dead.pos.y, 2.0f, 0.75f);
+            explosions.push_back({{dead.pos.x, dead.y + 0.5f, dead.pos.y}, 2.75f, 0.0f, 0.75f, {1.0f, 0.52f, 0.2f}});
+            spawnParticles({dead.pos.x, dead.y + 0.5f, dead.pos.y}, {1.0f, 0.65f, 0.25f}, 26, 8.5f);
+            pendingAudio.push_back({"explosion_large", "", dead.ownerId});
+            if (!isTreatyActive()) {
+                int blastAttacker = attackerId >= 0 ? attackerId : dead.ownerId;
+                for (auto& e : entities) {
+                    if (!e.alive || e.id == dead.id || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                    if (wrapDist2D(e.pos, dead.pos, terrain.worldSize) <= 2.75f) {
+                        int finalDmg = checkShieldMitigation(e.ownerId, e.pos, 4);
+                        if (finalDmg > 0) {
+                            e.hp -= finalDmg;
+                            e.hitFlash = 1.0f;
+                            if (blastAttacker >= 0 && blastAttacker < static_cast<int>(players.size()) && e.ownerId != blastAttacker) {
+                                players[blastAttacker].stats.directHits += 1;
+                            }
+                            if (e.hp <= 0) {
+                                e.alive = false;
+                                if (blastAttacker >= 0 && blastAttacker < static_cast<int>(players.size()) && e.ownerId != blastAttacker) {
+                                    players[blastAttacker].stats.targetsWrecked += 1;
+                                }
+                                secondaryKilled.push_back(e.id);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (dead.type == UnitType::Capacitor) {
+            float capR = (2.25f + static_cast<float>(dead.storedEnergy) * 0.58f) * 2.0f;
+            terrain.deformCrater(dead.pos.x, dead.pos.y, capR * 0.65f, 0.75f + static_cast<float>(dead.storedEnergy) * 0.12f);
+            explosions.push_back({{dead.pos.x, dead.y + 0.7f, dead.pos.y}, capR, 0.0f, 0.90f, {0.32f, 0.90f, 1.0f}});
+            spawnParticles({dead.pos.x, dead.y + 0.7f, dead.pos.y}, {0.38f, 0.92f, 1.0f}, 30, 9.5f);
+            pendingAudio.push_back({"explosion_core", "", dead.ownerId});
+            if (!isTreatyActive()) {
+                int blastAttacker = attackerId >= 0 ? attackerId : dead.ownerId;
+                for (auto& e : entities) {
+                    if (!e.alive || e.id == dead.id || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+                    if (wrapDist2D(e.pos, dead.pos, terrain.worldSize) <= capR) {
+                        int finalDmg = checkShieldMitigation(e.ownerId, e.pos, 3);
+                        if (finalDmg > 0) {
+                            e.hp -= finalDmg;
+                            e.hitFlash = 1.0f;
+                            if (blastAttacker >= 0 && blastAttacker < static_cast<int>(players.size()) && e.ownerId != blastAttacker) {
+                                players[blastAttacker].stats.directHits += 1;
+                            }
+                            if (e.hp <= 0) {
+                                e.alive = false;
+                                if (blastAttacker >= 0 && blastAttacker < static_cast<int>(players.size()) && e.ownerId != blastAttacker) {
+                                    players[blastAttacker].stats.targetsWrecked += 1;
+                                }
+                                secondaryKilled.push_back(e.id);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            explosions.push_back({{dead.pos.x, dead.y + 0.8f, dead.pos.y}, 3.6f, 0.0f, 0.65f, {1.0f, 0.6f, 0.25f}});
+            spawnParticles({dead.pos.x, dead.y + 0.8f, dead.pos.y}, {1.0f, 0.7f, 0.3f}, 18, 7.0f);
+        }
+
+        for (int sid : secondaryKilled) {
+            if (processed.insert(sid).second) q.push(sid);
         }
     }
 }
@@ -1786,10 +2508,8 @@ void GameState::applyBlastDamage(int attackerId, Vec2 center, float radius, int 
     bool treatyBlockedAny = false;
     const bool treatyOn = isTreatyActive();
     std::unordered_set<int> affectedOwners;
+    std::vector<int> newlyDeadIds;
 
-    std::vector<Entity> violentDeadHubs;
-    std::vector<Entity> violentDeadCrawlers;
-    std::vector<Entity> violentDeadCaps;
     for (auto& e : entities) {
         if (!e.alive) continue;
         if (e.type == UnitType::Flare) {
@@ -1851,18 +2571,49 @@ void GameState::applyBlastDamage(int attackerId, Vec2 center, float radius, int 
                     if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && e.ownerId != attackerId) {
                         players[attackerId].stats.targetsWrecked += 1;
                     }
-                    if (e.type == UnitType::CommandCore) {
-                        triggerCoreCollapse(e.id, attackerId);
-                    } else if (e.type == UnitType::Hub || e.type == UnitType::Collector) {
-                        violentDeadHubs.push_back(e);
-                    } else if (e.type == UnitType::Crawler) {
-                        violentDeadCrawlers.push_back(e);
-                    } else if (e.type == UnitType::Capacitor) {
-                        violentDeadCaps.push_back(e);
-                    } else {
-                        explosions.push_back({{e.pos.x, e.y + 0.8f, e.pos.y}, 3.6f, 0.0f, 0.65f, {1.0f, 0.6f, 0.25f}});
-                        spawnParticles({e.pos.x, e.y + 0.8f, e.pos.y}, {1.0f, 0.7f, 0.3f}, 18, 7.0f);
-                    }
+                    newlyDeadIds.push_back(e.id);
+                }
+            }
+        }
+    }
+
+    // EMP that missed the central Shield emitter tower but hits a rim Shield pylon temporarily disables that pylon (1 turn)
+    if (applyEmp && !treatyOn) {
+        for (auto& sh : entities) {
+            if (!sh.alive || sh.type != UnitType::Shield || sh.pylonCount < 2) continue;
+            if (players[sh.ownerId].cfg.team == players[attackerId].cfg.team) continue;
+            if (sh.empTurns > 0) continue; // Entire emitter was already EMP-disabled
+            bool hitAnyPylon = false;
+            for (int k = 0; k < sh.pylonCount; ++k) {
+                const Vec2 pyXZ = shieldPylonWorldXZ(sh, k, terrain.worldSize);
+                if (wrapDist2D(pyXZ, center, terrain.worldSize) <= radius + 0.90f) {
+                    sh.pylonEmpTurns[k] = std::max<uint8_t>(sh.pylonEmpTurns[k], 1);
+                    sh.domeHitFlash = 1.0f;
+                    hitAnyPylon = true;
+                    hitHostile = true;
+                    Vec3 pyW{pyXZ.x, terrain.heightAt(pyXZ.x, pyXZ.y) + 0.6f, pyXZ.y};
+                    spawnParticles(pyW, {0.30f, 0.86f, 1.0f}, 16, 6.0f);
+                }
+            }
+            if (hitAnyPylon) {
+                lastEventNotice = "SHIELD PYLON EMP-DISABLED!";
+            }
+        }
+    }
+
+    if (config.destructibleShieldPylons && !treatyOn && !applyEmp && dmg > 0) {
+        for (auto& sh : entities) {
+            if (!sh.alive || sh.type != UnitType::Shield || sh.pylonCount <= 0) continue;
+            for (int k = 0; k < sh.pylonCount; ++k) {
+                if (sh.pylonKnockedOut[k] != 0) continue;
+                const Vec2 pyXZ = shieldPylonWorldXZ(sh, k, terrain.worldSize);
+                if (wrapDist2D(pyXZ, center, terrain.worldSize) <= radius + 0.90f) {
+                    sh.pylonKnockedOut[k] = 1;
+                    sh.domeHitFlash = 1.0f;
+                    Vec3 pyW{pyXZ.x, terrain.heightAt(pyXZ.x, pyXZ.y) + 0.6f, pyXZ.y};
+                    explosions.push_back({pyW, 2.4f, 0.0f, 0.50f, {1.0f, 0.54f, 0.16f}});
+                    spawnParticles(pyW, {1.0f, 0.60f, 0.20f}, 18, 6.5f);
+                    lastEventNotice = "SHIELD PYLON KNOCKED OUT!";
                 }
             }
         }
@@ -1872,32 +2623,7 @@ void GameState::applyBlastDamage(int attackerId, Vec2 center, float radius, int 
         lastEventNotice = "TREATY ACTIVE - NO BUILDING DAMAGE (" + std::to_string(config.treatyRounds - roundNumber + 1) + " GEN LEFT)";
     }
 
-    for (const auto& deadHub : violentDeadHubs) {
-        triggerHubExplosion(deadHub, attackerId);
-        affectedOwners.insert(deadHub.ownerId);
-    }
-
-    for (const auto& deadCr : violentDeadCrawlers) {
-        terrain.deformCrater(deadCr.pos.x, deadCr.pos.y, 2.0f, 0.75f);
-        explosions.push_back({{deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, 2.75f, 0.0f, 0.75f, {1.0f, 0.52f, 0.2f}});
-        spawnParticles({deadCr.pos.x, deadCr.y + 0.5f, deadCr.pos.y}, {1.0f, 0.65f, 0.25f}, 26, 8.5f);
-        pendingAudio.push_back({"explosion_large", "", deadCr.ownerId});
-        if (!isTreatyActive()) {
-            applyBlastDamage(attackerId >= 0 ? attackerId : deadCr.ownerId, deadCr.pos, 2.75f, 4, false, false);
-        }
-    }
-
-    for (const auto& deadCap : violentDeadCaps) {
-        float capR = (2.25f + static_cast<float>(deadCap.storedEnergy) * 0.58f) * 2.0f;
-        terrain.deformCrater(deadCap.pos.x, deadCap.pos.y, capR * 0.65f, 0.75f + static_cast<float>(deadCap.storedEnergy) * 0.12f);
-        explosions.push_back({{deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, capR, 0.0f, 0.90f, {0.32f, 0.90f, 1.0f}});
-        spawnParticles({deadCap.pos.x, deadCap.y + 0.7f, deadCap.pos.y}, {0.38f, 0.92f, 1.0f}, 30, 9.5f);
-        pendingAudio.push_back({"explosion_core", "", deadCap.ownerId});
-        if (!isTreatyActive()) {
-            applyBlastDamage(attackerId >= 0 ? attackerId : deadCap.ownerId, deadCap.pos, capR, 3, false, false);
-        }
-        affectedOwners.insert(deadCap.ownerId);
-    }
+    processEntityDestructions(newlyDeadIds, attackerId, affectedOwners);
 
     for (int own : affectedOwners) {
         recomputeTetherConnectivity(own, attackerId);
@@ -1909,16 +2635,19 @@ void GameState::applyBlastDamage(int attackerId, Vec2 center, float radius, int 
     }
 }
 
-void GameState::triggerCoreCollapse(int coreEntityId, int attackerId) {
+void GameState::triggerCoreCollapse(int coreEntityId, int attackerId, std::vector<int>* outKilledIds) {
     for (auto& e : entities) {
         if (e.id == coreEntityId) {
             int own = e.ownerId;
-            triggerHubExplosion(e, attackerId);
+            Entity coreCopy = e;
+            triggerHubExplosion(coreCopy, attackerId, outKilledIds);
             for (auto& other : entities) {
                 if (other.alive && other.ownerId == own && GameData::instance().unit(other.type).requiresTether) {
                     other.alive = false;
                     explosions.push_back({{other.pos.x, other.y + 0.6f, other.pos.y}, 3.2f, 0.0f, 0.65f, {1.0f, 0.45f, 0.15f}});
-                    if (attackerId >= 0 && own != attackerId) players[attackerId].stats.targetsWrecked += 1;
+                    if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && own != attackerId) {
+                        players[attackerId].stats.targetsWrecked += 1;
+                    }
                 }
             }
             players[own].alive = false;
@@ -1928,18 +2657,45 @@ void GameState::triggerCoreCollapse(int coreEntityId, int attackerId) {
 }
 
 void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
+    if (ownerId < 0 || ownerId >= static_cast<int>(players.size())) return;
+    syncEntityIdIndex();
     Vec3 ownerCol = GameData::instance().colors()[players[ownerId].cfg.colorId % 8].emissive;
-    auto findAnyById = [&](int id) -> const Entity* {
-        for (const auto& ent : entities) if (ent.id == id) return &ent;
-        return nullptr;
+
+    const size_t nEnt = entities.size();
+    tetherHeadChild_.assign(nEnt, -1);
+    tetherNextSib_.assign(nEnt, -1);
+    tetherFlooded_.assign(nEnt, 0);
+    tetherConnected_.assign(nEnt, 0);
+    tetherQueue_.clear();
+    tetherBridges_.clear();
+
+    for (size_t idx : bridgeEntityIdxs_) {
+        if (entities[idx].alive) tetherBridges_.push_back(entities[idx].pos);
+    }
+
+    auto findIdxById = [&](int id) -> int {
+        if (id < 0 || static_cast<size_t>(id) >= entityIdToIdx_.size()) return -1;
+        int idx = entityIdToIdx_[static_cast<size_t>(id)];
+        return (idx >= 0 && static_cast<size_t>(idx) < nEnt) ? idx : -1;
     };
 
-    const auto* core = findEntity(players[ownerId].coreEntityId);
-    if (!core) {
+    for (size_t i = 0; i < nEnt; ++i) {
+        const auto& ent = entities[i];
+        if (!ent.alive || ent.ownerId != ownerId || ent.parentId < 0) continue;
+        int pIdx = findIdxById(ent.parentId);
+        if (pIdx >= 0) {
+            tetherNextSib_[i] = tetherHeadChild_[static_cast<size_t>(pIdx)];
+            tetherHeadChild_[static_cast<size_t>(pIdx)] = static_cast<int>(i);
+        }
+    }
+
+    int coreIdx = findIdxById(players[ownerId].coreEntityId);
+    if (coreIdx < 0 || !entities[static_cast<size_t>(coreIdx)].alive) {
         for (auto& e : entities) {
             if (e.alive && e.ownerId == ownerId && GameData::instance().unit(e.type).requiresTether) {
-                if (const Entity* par = findAnyById(e.parentId)) {
-                    burningTethers.push_back({par->pos, e.pos, ownerCol, 0.0f, 0.90f, false, 0.15f});
+                int pIdx = findIdxById(e.parentId);
+                if (pIdx >= 0) {
+                    burningTethers.push_back({entities[static_cast<size_t>(pIdx)].pos, e.pos, ownerCol, 0.0f, 0.90f, false, 0.15f});
                 }
                 e.alive = false;
             }
@@ -1948,60 +2704,81 @@ void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
         return;
     }
 
+    const float ws = terrain.worldSize;
+    auto pointOnBridge = [&](Vec2 pos) -> bool {
+        constexpr float maxDistSq = 3.35f * 3.35f;
+        for (const Vec2& bp : tetherBridges_) {
+            if (wrapDistSq2D(bp, pos, ws) <= maxDistSq) return true;
+        }
+        return false;
+    };
+
     // Check for any existing tether severed by newly flooded blue water!
-    std::unordered_set<int> floodedSevered;
-    for (const auto& e : entities) {
+    for (size_t i = 0; i < nEnt; ++i) {
+        const auto& e = entities[i];
         if (!e.alive || e.ownerId != ownerId || e.parentId < 0) continue;
         if (!GameData::instance().unit(e.type).requiresTether) continue;
-        const Entity* par = findEntity(e.parentId);
-        if (par && par->alive && tetherCrossesWater(par->pos, e.pos)) {
-            floodedSevered.insert(e.id);
-            float breakT = 0.5f;
-            Vec2 delta = wrapDelta2D(par->pos, e.pos, terrain.worldSize);
-            for (int i = 1; i <= 18; ++i) {
-                float t = static_cast<float>(i) / 18.0f;
-                float px = wrapCoord(par->pos.x + delta.x * t, terrain.worldSize);
-                float pz = wrapCoord(par->pos.y + delta.y * t, terrain.worldSize);
-                if (terrain.waterDepthAt(px, pz) > 0.14f) { breakT = t; break; }
+        int pIdx = findIdxById(e.parentId);
+        if (pIdx >= 0 && entities[static_cast<size_t>(pIdx)].alive) {
+            const Entity& par = entities[static_cast<size_t>(pIdx)];
+            Vec2 delta = wrapDelta2D(par.pos, e.pos, ws);
+            float dist = delta.len();
+            if (dist >= 0.5f) {
+                int samples = std::max(6, static_cast<int>(std::ceil(dist / 0.85f)));
+                float breakT = -1.0f;
+                for (int s = 1; s < samples; ++s) {
+                    float t = static_cast<float>(s) / static_cast<float>(samples);
+                    Vec2 pt{wrapCoord(par.pos.x + delta.x * t, ws),
+                            wrapCoord(par.pos.y + delta.y * t, ws)};
+                    if (terrain.waterDepthAt(pt.x, pt.y) > 0.14f && !pointOnBridge(pt)) {
+                        breakT = t;
+                        break;
+                    }
+                }
+                if (breakT >= 0.0f) {
+                    tetherFlooded_[i] = 1;
+                    burningTethers.push_back({par.pos, e.pos, ownerCol, 0.0f, 0.90f, false, breakT});
+                }
             }
-            burningTethers.push_back({par->pos, e.pos, ownerCol, 0.0f, 0.90f, false, breakT});
         }
     }
 
-    std::unordered_set<int> connected;
-    std::queue<int> q;
-    connected.insert(core->id);
-    q.push(core->id);
+    tetherConnected_[static_cast<size_t>(coreIdx)] = 1;
+    tetherQueue_.push_back(coreIdx);
+    size_t qHead = 0;
 
-    while (!q.empty()) {
-        int cur = q.front();
-        q.pop();
-        for (const auto& e : entities) {
-            if (!e.alive || e.ownerId != ownerId) continue;
-            if (floodedSevered.count(e.id)) continue;
-            if (e.parentId == cur && connected.find(e.id) == connected.end()) {
-                connected.insert(e.id);
-                q.push(e.id);
+    while (qHead < tetherQueue_.size()) {
+        int curIdx = tetherQueue_[qHead++];
+        for (int chIdx = tetherHeadChild_[static_cast<size_t>(curIdx)]; chIdx >= 0; chIdx = tetherNextSib_[static_cast<size_t>(chIdx)]) {
+            const auto& e = entities[static_cast<size_t>(chIdx)];
+            if (!e.alive || tetherFlooded_[static_cast<size_t>(chIdx)]) continue;
+            if (!tetherConnected_[static_cast<size_t>(chIdx)]) {
+                tetherConnected_[static_cast<size_t>(chIdx)] = 1;
+                tetherQueue_.push_back(chIdx);
             }
         }
     }
 
     bool anySevered = false;
     int cascadeIdx = 0;
-    for (auto& e : entities) {
+    for (size_t i = 0; i < nEnt; ++i) {
+        auto& e = entities[i];
         if (!e.alive || e.ownerId != ownerId) continue;
         if (!GameData::instance().unit(e.type).requiresTether) continue;
-        if (connected.find(e.id) == connected.end()) {
-            if (!floodedSevered.count(e.id)) {
-                if (const Entity* par = findAnyById(e.parentId)) {
+        if (!tetherConnected_[i]) {
+            if (!tetherFlooded_[i]) {
+                int pIdx = findIdxById(e.parentId);
+                if (pIdx >= 0) {
                     float dur = 0.85f + std::min(0.45f, static_cast<float>(cascadeIdx) * 0.10f);
-                    burningTethers.push_back({par->pos, e.pos, ownerCol, 0.0f, dur, false, 0.25f});
+                    burningTethers.push_back({entities[static_cast<size_t>(pIdx)].pos, e.pos, ownerCol, 0.0f, dur, false, 0.25f});
                 }
             }
             ++cascadeIdx;
             e.alive = false;
             anySevered = true;
-            if (attackerId >= 0 && attackerId != ownerId) players[attackerId].stats.targetsWrecked += 1;
+            if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && attackerId != ownerId) {
+                players[attackerId].stats.targetsWrecked += 1;
+            }
             explosions.push_back({{e.pos.x, e.y + 0.5f, e.pos.y}, 3.4f, 0.0f, 0.65f, {1.0f, 0.55f, 0.18f}});
             spawnParticles({e.pos.x, e.y + 0.5f, e.pos.y}, {1.0f, 0.7f, 0.2f}, 14, 5.5f);
         }
@@ -2450,6 +3227,8 @@ void GameState::beginNewRound() {
         if (auto* c = findEntityMut(cid)) c->virusTurns = 0;
     }
     std::unordered_set<int> infectedNow;
+    std::vector<int> virusDeadIds;
+    std::unordered_set<int> virusAffectedOwners;
     for (int tid : spreadTargets) {
         if (infectedNow.count(tid)) continue;
         infectedNow.insert(tid);
@@ -2462,18 +3241,18 @@ void GameState::beginNewRound() {
                 t->hp -= 1;
                 if (t->hp <= 0) {
                     t->alive = false;
-                    if (t->type == UnitType::CommandCore) triggerCoreCollapse(t->id, -1);
-                    else if (t->type == UnitType::Hub || t->type == UnitType::Collector) triggerHubExplosion(*t, -1);
+                    virusDeadIds.push_back(t->id);
                 }
             }
         }
     }
+    processEntityDestructions(virusDeadIds, -1, virusAffectedOwners);
 
     if (!infectedNow.empty()) {
         pendingAudio.push_back({"virus_spread", "", -1});
     }
 
-    // Process Siphon Leeches (steal 2E/gen into attacker's bank)
+    // Process Siphon Leeches (steal up to 2E/gen from victim's bank, strictly conserving energy)
     for (auto& e : entities) {
         if (!e.alive || e.leechTurns <= 0) continue;
         e.leechTurns -= 1;
@@ -2482,8 +3261,8 @@ void GameState::beginNewRound() {
         if (thief >= 0 && thief < nPlayers && players[thief].alive) {
             int drained = std::min(2, players[e.ownerId].energy);
             players[e.ownerId].energy -= drained;
-            players[thief].energy += 2;
-            players[thief].stats.energyHarvested += 2;
+            players[thief].energy += drained;
+            players[thief].stats.energyHarvested += drained;
         }
     }
 
@@ -2502,6 +3281,27 @@ void GameState::beginNewRound() {
             bestHeal->hp = std::min(bestHeal->maxHp, bestHeal->hp + 1);
             bestHeal->hitFlash = 0.55f;
             beams.push_back({{bay.pos.x, bay.y + 0.7f, bay.pos.y}, {bestHeal->pos.x, bestHeal->y + 0.7f, bestHeal->pos.y}, 0.0f, 0.45f, {0.28f, 0.96f, 0.55f}});
+        } else if (config.destructibleShieldPylons) {
+            Entity* bestSh = nullptr;
+            int bestK = -1;
+            float bestPD = 10.0f;
+            Vec2 bestPyXZ{};
+            for (auto& ally : entities) {
+                if (!ally.alive || ally.ownerId != bay.ownerId || ally.type != UnitType::Shield || ally.pylonCount <= 0) continue;
+                for (int k = 0; k < ally.pylonCount; ++k) {
+                    if (ally.pylonKnockedOut[k] == 0) continue;
+                    const Vec2 pyXZ = shieldPylonWorldXZ(ally, k, terrain.worldSize);
+                    const float d = wrapDist2D(bay.pos, pyXZ, terrain.worldSize);
+                    if (d <= bestPD) { bestPD = d; bestSh = &ally; bestK = k; bestPyXZ = pyXZ; }
+                }
+            }
+            if (bestSh && bestK >= 0) {
+                bestSh->pylonKnockedOut[bestK] = 0;
+                bestSh->domeHitFlash = 0.65f;
+                beams.push_back({{bay.pos.x, bay.y + 0.7f, bay.pos.y},
+                                 {bestPyXZ.x, terrain.heightAt(bestPyXZ.x, bestPyXZ.y) + 0.7f, bestPyXZ.y},
+                                 0.0f, 0.45f, {0.28f, 0.96f, 0.55f}});
+            }
         }
     }
 
@@ -2516,9 +3316,40 @@ void GameState::beginNewRound() {
             e.interceptBudget = 2;
             bool disabled = (e.empTurns > 0 || e.virusTurns > 0);
             if (e.empTurns > 0) e.empTurns -= 1;
+            if (e.type == UnitType::Shield && e.pylonCount > 0) {
+                for (int k = 0; k < e.pylonCount; ++k) {
+                    if (e.pylonEmpTurns[k] > 0) e.pylonEmpTurns[k] -= 1;
+                }
+            }
             if (disabled) continue;
             if (e.type == UnitType::Collector) income += (e.linkedVentIdx >= 0) ? 3 : 1;
             else if (e.type == UnitType::Capacitor) e.storedEnergy += 1;
+            else if (config.shieldPanelDestruction && e.type == UnitType::Shield) {
+                const auto prevHp = e.panelHp;
+                const bool checkPy = config.destructibleShieldPylons || hasAnyOfflinePylon(e);
+                for (int pi = 0; pi < SHIELD_PANEL_COUNT; ++pi) {
+                    if (!isShieldPanelPoweredByPylons(e, pi, checkPy)) continue;
+                    if (e.panelHp[pi] < SHIELD_PANEL_MAX_HP) {
+                        if (e.panelRegenTurns[pi] > 0) {
+                            e.panelRegenTurns[pi] -= 1;
+                        }
+                        if (e.panelRegenTurns[pi] == 0) {
+                            bool hasIntactNeighbor = false;
+                            for (int k = 0; k < 3; ++k) {
+                                const int nb = SHIELD_DOME_PANELS[pi].neighbors[k];
+                                if (nb >= 0 && nb < SHIELD_PANEL_COUNT && prevHp[nb] > 0 &&
+                                    isShieldPanelPoweredByPylons(e, nb, checkPy)) {
+                                    hasIntactNeighbor = true;
+                                    break;
+                                }
+                            }
+                            if (hasIntactNeighbor) {
+                                e.panelHp[pi] = static_cast<uint8_t>(SHIELD_PANEL_MAX_HP);
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Unlimited Energy: no 35E ceiling!
         p.energy += income;
@@ -2610,79 +3441,287 @@ float GameState::visibilityAt(int viewerPlayerId, Vec2 worldPos) const {
     return fog[iz * Terrain::GRID + ix];
 }
 
+uint64_t GameState::computeStaticFogSignature() const {
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(static_cast<uint64_t>(players.size()));
+    mix(static_cast<uint64_t>(entities.size()));
+    mix(static_cast<uint64_t>(flareZones.size()));
+    for (const auto& e : entities) {
+        if (!e.alive) continue;
+        mix(static_cast<uint64_t>(e.id));
+        mix(static_cast<uint64_t>(e.type));
+        mix(static_cast<uint64_t>(e.ownerId));
+        int team = (e.ownerId >= 0 && e.ownerId < static_cast<int>(players.size())) ? players[e.ownerId].cfg.team : -1;
+        mix(static_cast<uint64_t>(team));
+        uint32_t xb = 0, yb = 0;
+        std::memcpy(&xb, &e.pos.x, sizeof(xb));
+        std::memcpy(&yb, &e.pos.y, sizeof(yb));
+        mix(xb);
+        mix(yb);
+    }
+    for (const auto& fz : flareZones) {
+        uint32_t xb = 0, yb = 0, rb = 0;
+        std::memcpy(&xb, &fz.pos.x, sizeof(xb));
+        std::memcpy(&yb, &fz.pos.y, sizeof(yb));
+        std::memcpy(&rb, &fz.radius, sizeof(rb));
+        mix(xb);
+        mix(yb);
+        mix(rb);
+    }
+    return h;
+}
+
+static inline void stampFogCircle(float* grid, float worldSize, float cs, Vec2 center, float vr) {
+    if (vr <= 0.5f) return;
+    const float vrSq = vr * vr;
+    const float inner = vr * 0.74f;
+    const float innerSq = inner * inner;
+    int rCells = static_cast<int>(std::ceil(vr / cs));
+    if (rCells > Terrain::GRID / 2) rCells = Terrain::GRID / 2;
+    int baseX = static_cast<int>(center.x / cs);
+    int baseZ = static_cast<int>(center.y / cs);
+    for (int dzIdx = -rCells; dzIdx <= rCells; ++dzIdx) {
+        int iz = (baseZ + dzIdx) & (Terrain::GRID - 1);
+        float wz = (static_cast<float>(iz) + 0.5f) * cs;
+        float dz = wrapDelta(center.y, wz, worldSize);
+        float dz2 = dz * dz;
+        if (dz2 > vrSq) continue;
+        float* rowPtr = grid + iz * Terrain::GRID;
+        for (int dxIdx = -rCells; dxIdx <= rCells; ++dxIdx) {
+            int ix = (baseX + dxIdx) & (Terrain::GRID - 1);
+            float& cell = rowPtr[ix];
+            if (cell >= 1.0f) continue;
+            float wx = (static_cast<float>(ix) + 0.5f) * cs;
+            float dx = wrapDelta(center.x, wx, worldSize);
+            float d2 = dx * dx + dz2;
+            if (d2 > vrSq) continue;
+            if (d2 <= innerSq) {
+                cell = 1.0f;
+            } else {
+                float d = std::sqrt(d2);
+                float val = smoothstep(vr, inner, d);
+                if (val > cell) cell = val;
+            }
+        }
+    }
+}
+
+void GameState::ensureStaticTeamFogCache() const {
+    uint64_t sig = computeStaticFogSignature();
+    if (staticFogCacheValid_ && sig == cachedStaticFogSig_) return;
+
+    teamFogSlotCount_ = 0;
+    const float cs = terrain.cellSize();
+    const float ws = terrain.worldSize;
+
+    auto findOrAddSlot = [&](int team) -> int {
+        for (int s = 0; s < teamFogSlotCount_; ++s) {
+            if (teamFogSlots_[static_cast<size_t>(s)].teamId == team) return s;
+        }
+        if (teamFogSlotCount_ >= 8) return -1;
+        int s = teamFogSlotCount_++;
+        auto& slot = teamFogSlots_[static_cast<size_t>(s)];
+        slot.teamId = team;
+        slot.staticFog.fill(0.0f);
+        slot.hasDynBox = false;
+        slot.dynFull = false;
+        return s;
+    };
+
+    for (const auto& p : players) {
+        findOrAddSlot(p.cfg.team);
+    }
+    for (const auto& e : entities) {
+        if (!e.alive || e.ownerId < 0 || e.ownerId >= static_cast<int>(players.size())) continue;
+        int s = findOrAddSlot(players[static_cast<size_t>(e.ownerId)].cfg.team);
+        if (s < 0) continue;
+        stampFogCircle(teamFogSlots_[static_cast<size_t>(s)].staticFog.data(), ws, cs,
+                       e.pos, GameData::instance().unit(e.type).visionRadius);
+    }
+    // Active Flare Zones are static once placed and illuminate all teams!
+    if (!flareZones.empty()) {
+        for (int s = 0; s < teamFogSlotCount_; ++s) {
+            float* dst = teamFogSlots_[static_cast<size_t>(s)].staticFog.data();
+            for (const auto& fz : flareZones) {
+                stampFogCircle(dst, ws, cs, fz.pos, fz.radius);
+            }
+        }
+    }
+
+    cachedStaticFogSig_ = sig;
+    staticFogCacheValid_ = true;
+    ++staticFogEpoch_;
+}
+
 void GameState::recomputeFog(int playerId) {
     if (playerId < 0 || playerId >= static_cast<int>(players.size())) return;
-    auto& fog = players[playerId].fog;
+    auto& fog = players[static_cast<size_t>(playerId)].fog;
     if (!config.fogEnabled) {
         fog.assign(Terrain::GRID * Terrain::GRID, 1.0f);
         return;
     }
-    int viewerTeam = players[playerId].cfg.team;
-    fog.assign(Terrain::GRID * Terrain::GRID, 0.0f);
 
-    float cs = terrain.cellSize();
-    auto stampVision = [&](Vec2 center, float vr) {
-        if (vr <= 0.5f) return;
-        int rCells = static_cast<int>(std::ceil(vr / cs));
-        int baseX = static_cast<int>(center.x / cs);
-        int baseZ = static_cast<int>(center.y / cs);
-        for (int dzIdx = -rCells; dzIdx <= rCells; ++dzIdx) {
-            int iz = terrain.wrapIdx(baseZ + dzIdx);
-            float wz = (static_cast<float>(iz) + 0.5f) * cs;
-            float dz = wrapDelta(center.y, wz, terrain.worldSize);
-            for (int dxIdx = -rCells; dxIdx <= rCells; ++dxIdx) {
-                int ix = terrain.wrapIdx(baseX + dxIdx);
-                float wx = (static_cast<float>(ix) + 0.5f) * cs;
-                float dx = wrapDelta(center.x, wx, terrain.worldSize);
-                float d = std::sqrt(dx * dx + dz * dz);
-                if (d <= vr) {
-                    float val = smoothstep(vr, vr * 0.74f, d);
-                    float& cell = fog[iz * Terrain::GRID + ix];
-                    if (val > cell) cell = val;
-                }
-            }
+    ensureStaticTeamFogCache();
+    int viewerTeam = players[static_cast<size_t>(playerId)].cfg.team;
+    int slotIdx = -1;
+    for (int s = 0; s < teamFogSlotCount_; ++s) {
+        if (teamFogSlots_[static_cast<size_t>(s)].teamId == viewerTeam) {
+            slotIdx = s;
+            break;
         }
-    };
-
-    for (const auto& e : entities) {
-        if (!e.alive || players[e.ownerId].cfg.team != viewerTeam) continue;
-        stampVision(e.pos, GameData::instance().unit(e.type).visionRadius);
+    }
+    fog.resize(Terrain::GRID * Terrain::GRID);
+    if (slotIdx >= 0) {
+        std::memcpy(fog.data(), teamFogSlots_[static_cast<size_t>(slotIdx)].staticFog.data(),
+                    Terrain::GRID * Terrain::GRID * sizeof(float));
+    } else {
+        std::fill(fog.begin(), fog.end(), 0.0f);
     }
 
-    // Dynamic height-dependent vision around in-flight friendly projectiles & pods (2x from MortarHub!)
+    const float cs = terrain.cellSize();
+    const float ws = terrain.worldSize;
     for (const auto& p : projectiles) {
-        if (!p.alive || players[p.ownerId].cfg.team != viewerTeam) continue;
+        if (!p.alive || players[static_cast<size_t>(p.ownerId)].cfg.team != viewerTeam) continue;
         float alt = std::max(0.0f, p.pos.y - terrain.heightAt(p.pos.x, p.pos.z));
         float vr = clampf(4.5f + alt * 0.95f, 4.5f, 16.0f) * p.visionMult;
-        Vec2 p2{wrapCoord(p.pos.x, terrain.worldSize), wrapCoord(p.pos.z, terrain.worldSize)};
-        stampVision(p2, vr);
+        Vec2 p2{wrapCoord(p.pos.x, ws), wrapCoord(p.pos.z, ws)};
+        stampFogCircle(fog.data(), ws, cs, p2, vr);
     }
-
-    // Item #4: Active Flare Zones reveal Fog of War for ALL players (shared illumination!)
-    for (const auto& fz : flareZones) {
-        stampVision(fz.pos, fz.radius);
-    }
+    if (playerId < 8) playerFogEpoch_[static_cast<size_t>(playerId)] = 0;
 }
 
 void GameState::recomputeAllFog() {
-    for (size_t i = 0; i < players.size(); ++i) recomputeFog(static_cast<int>(i));
+    if (!config.fogEnabled) {
+        for (auto& p : players) {
+            if (p.fog.size() != Terrain::GRID * Terrain::GRID || p.fog[0] != 1.0f) {
+                p.fog.assign(Terrain::GRID * Terrain::GRID, 1.0f);
+            }
+        }
+        return;
+    }
+
+    ensureStaticTeamFogCache();
+    const float cs = terrain.cellSize();
+    const float ws = terrain.worldSize;
+
+    // Identify which team slots currently have alive projectiles
+    uint8_t projTeamMask = 0;
+    for (const auto& p : projectiles) {
+        if (!p.alive || p.ownerId < 0 || p.ownerId >= static_cast<int>(players.size())) continue;
+        int team = players[static_cast<size_t>(p.ownerId)].cfg.team;
+        for (int s = 0; s < teamFogSlotCount_; ++s) {
+            if (teamFogSlots_[static_cast<size_t>(s)].teamId == team) {
+                projTeamMask |= static_cast<uint8_t>(1u << s);
+                break;
+            }
+        }
+    }
+
+    for (int s = 0; s < teamFogSlotCount_; ++s) {
+        auto& slot = teamFogSlots_[static_cast<size_t>(s)];
+        // Collect players on this team
+        int repPid = -1;
+        bool anyStaticStale = false;
+        for (size_t i = 0; i < players.size(); ++i) {
+            if (players[i].cfg.team != slot.teamId) continue;
+            if (repPid < 0) repPid = static_cast<int>(i);
+            if (players[i].fog.size() != Terrain::GRID * Terrain::GRID ||
+                (i < 8 && playerFogEpoch_[i] != staticFogEpoch_)) {
+                anyStaticStale = true;
+            }
+        }
+        if (repPid < 0) continue;
+
+        const bool hasProjs = (projTeamMask & (1u << s)) != 0;
+        const bool hadDyn = slot.hasDynBox;
+
+        // Fast path: static fog unchanged AND no projectiles now or on previous tick -> zero work!
+        if (!anyStaticStale && !hasProjs && !hadDyn) {
+            continue;
+        }
+
+        auto& repFog = players[static_cast<size_t>(repPid)].fog;
+        const bool repStale = (repFog.size() != Terrain::GRID * Terrain::GRID) ||
+                              (repPid < 8 && playerFogEpoch_[static_cast<size_t>(repPid)] != staticFogEpoch_);
+
+        if (repStale) {
+            repFog.resize(Terrain::GRID * Terrain::GRID);
+            std::memcpy(repFog.data(), slot.staticFog.data(), Terrain::GRID * Terrain::GRID * sizeof(float));
+            slot.hasDynBox = false;
+            slot.dynFull = false;
+        } else if (hadDyn) {
+            // Restore ONLY the cells touched by previous tick's projectile vision
+            if (slot.dynFull) {
+                std::memcpy(repFog.data(), slot.staticFog.data(), Terrain::GRID * Terrain::GRID * sizeof(float));
+            } else {
+                for (int dz = 0; dz < slot.dynSpanZ; ++dz) {
+                    int iz = (slot.dynBaseZ + dz) & (Terrain::GRID - 1);
+                    int row = iz * Terrain::GRID;
+                    for (int dx = 0; dx < slot.dynSpanX; ++dx) {
+                        int ix = (slot.dynBaseX + dx) & (Terrain::GRID - 1);
+                        repFog[static_cast<size_t>(row + ix)] = slot.staticFog[static_cast<size_t>(row + ix)];
+                    }
+                }
+            }
+            slot.hasDynBox = false;
+            slot.dynFull = false;
+        }
+
+        if (hasProjs) {
+            int projCount = 0;
+            int minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+            bool fullBox = false;
+            for (const auto& p : projectiles) {
+                if (!p.alive || players[static_cast<size_t>(p.ownerId)].cfg.team != slot.teamId) continue;
+                float alt = std::max(0.0f, p.pos.y - terrain.heightAt(p.pos.x, p.pos.z));
+                float vr = clampf(4.5f + alt * 0.95f, 4.5f, 16.0f) * p.visionMult;
+                Vec2 p2{wrapCoord(p.pos.x, ws), wrapCoord(p.pos.z, ws)};
+                stampFogCircle(repFog.data(), ws, cs, p2, vr);
+
+                int rCells = static_cast<int>(std::ceil(vr / cs));
+                if (rCells * 2 + 1 >= Terrain::GRID) {
+                    fullBox = true;
+                } else if (!fullBox) {
+                    int bx = static_cast<int>(p2.x / cs);
+                    int bz = static_cast<int>(p2.y / cs);
+                    if (projCount == 0) {
+                        minX = bx - rCells; maxX = bx + rCells;
+                        minZ = bz - rCells; maxZ = bz + rCells;
+                    } else {
+                        // Multiple projectiles on same team: fall back to full restore on next tick
+                        fullBox = true;
+                    }
+                }
+                ++projCount;
+            }
+            slot.hasDynBox = true;
+            slot.dynFull = fullBox;
+            if (!fullBox) {
+                slot.dynBaseX = minX & (Terrain::GRID - 1);
+                slot.dynBaseZ = minZ & (Terrain::GRID - 1);
+                slot.dynSpanX = std::min(Terrain::GRID, maxX - minX + 1);
+                slot.dynSpanZ = std::min(Terrain::GRID, maxZ - minZ + 1);
+            }
+        }
+
+        if (repPid < 8) playerFogEpoch_[static_cast<size_t>(repPid)] = staticFogEpoch_;
+
+        // Sync teammates sharing this team slot
+        for (size_t i = static_cast<size_t>(repPid) + 1; i < players.size(); ++i) {
+            if (players[i].cfg.team != slot.teamId) continue;
+            players[i].fog = repFog;
+            if (i < 8) playerFogEpoch_[i] = staticFogEpoch_;
+        }
+    }
 }
 
-void GameState::spawnParticles(Vec3 pos, Vec3 color, int count, float speed) {
-    XorShift64 rng(static_cast<uint64_t>(pos.x * 1000) ^ (nextProjId * 991));
-    for (int i = 0; i < count; ++i) {
-        float ang = rng.range(0.0f, TAU);
-        float elev = rng.range(0.25f, 1.25f);
-        float sp = rng.range(0.3f, 1.0f) * speed;
-        FxParticle p;
-        p.pos = pos;
-        p.vel = {std::cos(ang) * std::cos(elev) * sp, std::sin(elev) * sp + 1.2f, std::sin(ang) * std::cos(elev) * sp};
-        p.age = 0.0f;
-        p.life = rng.range(0.35f, 0.9f);
-        p.size = rng.range(0.14f, 0.34f);
-        p.color = color;
-        particles.push_back(p);
-    }
+void GameState::spawnParticles(Vec3 /*pos*/, Vec3 /*color*/, int /*count*/, float /*speed*/) {
+    // Godot VfxManager renders all explosion/impact particle effects directly from explosions/beams;
+    // keep C++ particle vector unused so zero CPU is wasted simulating unrendered particles.
 }
 
 bool ReplayLog::save(const std::string& path) const {

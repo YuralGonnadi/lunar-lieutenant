@@ -1,17 +1,23 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_khkwi"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor.tres" id="2_crlpu"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_crlpu"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor.tres" id="2_8nbh0"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor_spinner.tres" id="3_v7vbi"]
 
 [node name="Capacitor" type="Node3D"]
-script = ExtResource("1_khkwi")
+script = ExtResource("1_crlpu")
 unit_role = "capacitor"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_crlpu")
+mesh = ExtResource("2_8nbh0")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
-light_energy = 1.6
-light_volumetric_fog_energy = 0.55
-omni_attenuation = 1.5
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+mesh = ExtResource("3_v7vbi")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
+light_energy = 1.45
+light_volumetric_fog_energy = 0.5
+omni_range = 4.6
+omni_attenuation = 1.45

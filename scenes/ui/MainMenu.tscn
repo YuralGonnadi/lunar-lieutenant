@@ -204,9 +204,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -330.0
-offset_top = -316.0
+offset_top = -348.0
 offset_right = 330.0
-offset_bottom = 316.0
+offset_bottom = 348.0
 grow_horizontal = 2
 grow_vertical = 2
 
@@ -227,7 +227,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 54)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "GRAPHICS: HIGH 4K (DIRECTX 12)"
+text = "GRAPHICS: HIGH"
 
 [node name="SettingsDisplayBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
 unique_name_in_owner = true
@@ -250,19 +250,19 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "ANNOUNCER AUDIO: COMMS VOICES"
 
-[node name="SettingsGeothermalBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
+[node name="SettingsConfigBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "ENERGY SOURCE: POOLS"
+text = "MATCH CONFIG"
 
-[node name="Settings5eUnitsBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
+[node name="SettingsHotkeysBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "5E PLAYTEST UNITS: OFF"
+text = "HOTKEYS"
 
 [node name="SettingsCloseBtn" type="Button" parent="SettingsOverlay/SettingsVBox"]
 unique_name_in_owner = true
@@ -270,6 +270,146 @@ custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "BACK TO BRIDGE"
+
+[node name="ConfigOverlay" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -330.0
+offset_top = -265.0
+offset_right = 330.0
+offset_bottom = 265.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="ConfigVBox" type="VBoxContainer" parent="ConfigOverlay"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="ConfigTitle" type="Label" parent="ConfigOverlay/ConfigVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.92, 0.28, 1)
+theme_override_font_sizes/font_size = 24
+text = "MATCH CONFIG"
+horizontal_alignment = 1
+
+[node name="SettingsGeothermalBtn" type="Button" parent="ConfigOverlay/ConfigVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "ENERGY SOURCE: POOLS"
+
+[node name="Settings5eUnitsBtn" type="Button" parent="ConfigOverlay/ConfigVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "5E BUILDINGS: OFF"
+
+[node name="SettingsShieldPanelBtn" type="Button" parent="ConfigOverlay/ConfigVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "SHIELD PANEL DESTRUCTION: OFF"
+
+[node name="SettingsShieldPylonBtn" type="Button" parent="ConfigOverlay/ConfigVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "DESTRUCTIBLE SHIELD PYLONS: OFF"
+
+[node name="ConfigBackBtn" type="Button" parent="ConfigOverlay/ConfigVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "BACK TO OPTIONS"
+
+[node name="HotkeysOverlay" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -340.0
+offset_top = -340.0
+offset_right = 340.0
+offset_bottom = 340.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="HotkeysVBox" type="VBoxContainer" parent="HotkeysOverlay"]
+layout_mode = 2
+theme_override_constants/separation = 11
+alignment = 1
+
+[node name="HotkeysTitle" type="Label" parent="HotkeysOverlay/HotkeysVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.92, 0.28, 1)
+theme_override_font_sizes/font_size = 24
+text = "TACTICAL HOTKEYS"
+horizontal_alignment = 1
+
+[node name="SettingsHealthBarsBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "SHOW HEALTH BARS: ON"
+
+[node name="HotkeyHealthBarsBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "TOGGLE HEALTH BARS KEY: [B]"
+
+[node name="HotkeyHomeCamBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "HOME CAMERA KEY: [H]"
+
+[node name="HotkeyCycleLauncherBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "CYCLE LAUNCHER KEY: [TAB]"
+
+[node name="HotkeyRedeemCapBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "REDEEM CAPACITOR KEY: [R]"
+
+[node name="HotkeysResetBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "RESET DEFAULT HOTKEYS"
+
+[node name="HotkeysBackBtn" type="Button" parent="HotkeysOverlay/HotkeysVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "BACK TO OPTIONS"
 
 [node name="FeatureOverlay" type="PanelContainer" parent="."]
 unique_name_in_owner = true

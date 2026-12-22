@@ -27,6 +27,9 @@ var _sphere_mesh: Mesh = null
 var _spike_quad_mesh: QuadMesh = null
 var _spike_burst_root: Node3D = null
 var _spike_bursts: Array[Dictionary] = []
+var _repair_swarm_root: Node3D = null
+var _repair_swarms: Array[Dictionary] = []
+var _repair_bot_mesh: Mesh = null
 
 # 4K Cataclysmic Weather VFX (2 single-draw-call billboard MultiMeshes + ImmediateMesh + 1 shadowless light)
 var _weather_add_mm_inst: MultiMeshInstance3D = null
@@ -84,6 +87,49 @@ var _line_started: bool = false
 var _xray_started: bool = false
 var _ash_started: bool = false
 var _ember_started: bool = false
+var _geothermal_vents: bool = false
+var _conduit_cache: Dictionary = {}
+var _conduit_cache_bridge_sig: String = ""
+var _conduit_cache_geo: bool = false
+var _conduit_cache_world_size: float = -1.0
+
+# Frame-level snapshot & MultiMesh dirty-tracking caches
+var _vfx_cached_state_ver: int = -2
+var _vfx_cached_geo: bool = false
+var _vfx_entity_by_id: Dictionary = {}
+var _vfx_trunk_ids: Dictionary = {}
+var _vfx_bridges: Array = []
+var _vfx_has_balloons: bool = false
+var _vfx_has_building_shields: bool = false
+var _shield_effect_radius_cached: float = -1.0
+var _vfx_player_prim: Array[Color] = []
+var _vfx_player_emis: Array[Color] = []
+var _vfx_player_flow: Array[Color] = []
+var _vfx_player_team: Array[int] = []
+
+var _static_tube_count: int = 0
+var _static_clamp_count: int = 0
+var _vfx_dynamic_conduits: Array[Dictionary] = []
+var _vfx_has_blocking_conduit: bool = false
+var _last_dyn_pipe_step: int = -1
+var _tmp_conduit_pts: PackedVector3Array = PackedVector3Array()
+var _last_static_conduit_ver: int = -2
+var _last_static_conduit_viewer: int = -1
+var _last_static_conduit_fog: int = -1
+var _last_static_conduit_cam: Vector2 = Vector2(-9999.0, -9999.0)
+var _last_static_conduit_block_sig: String = ""
+
+var _line_has_geo: bool = false
+var _xray_has_geo: bool = false
+var _flare_has_geo: bool = false
+var _last_line_static_key: String = ""
+
+var _vent_light_cache: Array[Dictionary] = []
+var _last_vent_viewer: int = -1
+var _last_vent_fog: int = -1
+var _last_vent_geo: bool = false
+var _last_vent_cam: Vector2 = Vector2(-9999.0, -9999.0)
+var _last_vent_count: int = -1
 
 
 func _ready() -> void:
@@ -127,6 +173,18 @@ void fragment() {
 	_spike_burst_root = Node3D.new()
 	_spike_burst_root.name = "SpikeBursts"
 	add_child(_spike_burst_root)
+
+	_repair_swarm_root = Node3D.new()
+	_repair_swarm_root.name = "RepairSwarms"
+	add_child(_repair_swarm_root)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.11, 0.065, 0.14)
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.vertex_color_use_as_albedo = true
+	bmat.cull_mode = BaseMaterial3D.CULL_BACK
+	bm.material = bmat
+	_repair_bot_mesh = bm
 
 	_light_root = Node3D.new()
 	_light_root.name = "DynamicLights"
@@ -249,6 +307,7 @@ func _init_prototype_pipe_multimeshes() -> void:
 		_clamp_mm = MultiMesh.new()
 		_clamp_mm.transform_format = MultiMesh.TRANSFORM_3D
 		_clamp_mm.use_colors = true
+		_clamp_mm.use_custom_data = true
 		_clamp_mm.mesh = clamp_mesh
 		_clamp_mm.instance_count = 512
 		_clamp_mm.visible_instance_count = 0
@@ -272,14 +331,72 @@ func _push_tube_segment(xf: Transform3D, flow_col: Color, flow_boost: float, d0:
 	_tube_count += 1
 
 
-func _push_clamp_instance(xf: Transform3D, emissive_col: Color) -> void:
+func _push_clamp_instance(xf: Transform3D, flow_col: Color, flow_boost: float, dist_along: float, flow_speed: float, emped_f: float) -> void:
 	if _clamp_mm == null:
 		return
 	if _clamp_count >= _clamp_mm.instance_count:
 		return
 	_clamp_mm.set_instance_transform(_clamp_count, xf)
-	_clamp_mm.set_instance_color(_clamp_count, emissive_col)
+	_clamp_mm.set_instance_color(_clamp_count, Color(flow_col.r, flow_col.g, flow_col.b, flow_boost))
+	_clamp_mm.set_instance_custom_data(_clamp_count, Color(dist_along, flow_speed, emped_f, 0.0))
 	_clamp_count += 1
+
+
+func _rebuild_vfx_snapshot_caches(sim: Node, players: Array, entities: Array, world_size: float, terrain_dirty: bool) -> void:
+	_vfx_entity_by_id.clear()
+	_vfx_trunk_ids.clear()
+	_vfx_has_balloons = false
+	_vfx_has_building_shields = false
+
+	_vfx_player_prim.resize(players.size())
+	_vfx_player_emis.resize(players.size())
+	_vfx_player_flow.resize(players.size())
+	_vfx_player_team.resize(players.size())
+	for pi in range(players.size()):
+		var p: Dictionary = players[pi]
+		var cid: int = int(p.get("color_id", pi))
+		var prim: Color = p.get("primary_color", GameSession.get_livery_primary(cid))
+		var emis: Color = p.get("emissive_color", GameSession.get_livery_emissive(cid))
+		_vfx_player_prim[pi] = prim
+		_vfx_player_emis[pi] = emis
+		_vfx_player_flow[pi] = Color.from_hsv(emis.h, clampf(maxf(emis.s, 0.80) * 1.20, 0.0, 1.0), clampf(emis.v * 0.72, 0.25, 0.65), 1.0)
+		_vfx_player_team[pi] = int(p.get("team", pi))
+
+	for e in entities:
+		var eid: int = int(e.get("id", -1))
+		_vfx_entity_by_id[eid] = e
+		if bool(e.get("alive", false)):
+			var et: int = int(e.get("type", 0))
+			if et == 11:
+				_vfx_has_balloons = true
+			elif et == 16 and float(e.get("build_anim", 1.0)) < 0.98:
+				_vfx_has_building_shields = true
+
+	for e in entities:
+		if not e.get("alive", false):
+			continue
+		if int(e.get("type", 0)) != 15: # Collector
+			continue
+		if int(e.get("emp_turns", 0)) > 0 or int(e.get("virus_turns", 0)) > 0:
+			continue
+		var cur_id: int = int(e.get("id", -1))
+		for _hop in range(32):
+			if cur_id < 0:
+				break
+			_vfx_trunk_ids[cur_id] = true
+			var node_e: Dictionary = _vfx_entity_by_id.get(cur_id, {})
+			cur_id = int(node_e.get("parent_id", -1)) if not node_e.is_empty() else -1
+
+	_vfx_bridges = _collect_bridges(sim, entities)
+	var bridge_sig_parts := PackedStringArray()
+	for br in _vfx_bridges:
+		bridge_sig_parts.append(str(int(br.get("id", -1))))
+	var bridge_sig: String = ",".join(bridge_sig_parts)
+	if terrain_dirty or _conduit_cache_geo != _geothermal_vents or absf(_conduit_cache_world_size - world_size) > 0.01 or bridge_sig != _conduit_cache_bridge_sig:
+		_conduit_cache.clear()
+		_conduit_cache_geo = _geothermal_vents
+		_conduit_cache_world_size = world_size
+		_conduit_cache_bridge_sig = bridge_sig
 
 
 func update_vfx(
@@ -303,83 +420,150 @@ func update_vfx(
 ) -> void:
 	_time_sec += delta
 	_last_world_size = world_size
-	_tube_count = 0
-	_clamp_count = 0
+	_geothermal_vents = bool(aim_state.get("geothermal_vents", GameSession.geothermal_vents))
+	var terrain_dirty: bool = bool(aim_state.get("terrain_dirty", false))
+	var state_ver: int = int(aim_state.get("state_version", -1))
 	_explosion_used = 0
 	_light_used = 0
 
-	_line_mesh.clear_surfaces()
-	_xray_mesh.clear_surfaces()
-	_ash_mesh.clear_surfaces()
-	_ember_mesh.clear_surfaces()
+	var snapshot_changed: bool = (state_ver < 0) or (state_ver != _vfx_cached_state_ver) or terrain_dirty or (_vfx_cached_geo != _geothermal_vents)
+	if snapshot_changed:
+		_vfx_cached_state_ver = state_ver
+		_vfx_cached_geo = _geothermal_vents
+		_rebuild_vfx_snapshot_caches(sim, players, entities, world_size, terrain_dirty)
 
-	# Build entity lookup by id
-	var entity_by_id: Dictionary = {}
-	for e in entities:
-		entity_by_id[int(e.get("id", -1))] = e
-
-	# Identify Collector trunk chains for boosted conduit flow
-	var trunk_ids: Dictionary = {}
-	for e in entities:
-		if not e.get("alive", false):
-			continue
-		if int(e.get("type", 0)) != 15: # Collector
-			continue
-		if int(e.get("emp_turns", 0)) > 0 or int(e.get("virus_turns", 0)) > 0:
-			continue
-		var cur_id: int = int(e.get("id", -1))
-		for _hop in range(32):
-			if cur_id < 0:
-				break
-			trunk_ids[cur_id] = true
-			var node_e: Dictionary = entity_by_id.get(cur_id, {})
-			cur_id = int(node_e.get("parent_id", -1)) if not node_e.is_empty() else -1
+	var entity_by_id: Dictionary = _vfx_entity_by_id
+	var trunk_ids: Dictionary = _vfx_trunk_ids
+	var bridges: Array = _vfx_bridges
 
 	# 1. Original Prototype 3D Energy Pipes (ConduitTube + ConduitClamp MultiMesh)
-	var bridges := _collect_bridges(sim, entities)
-	_render_tether_conduits(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities, entity_by_id, trunk_ids, aim_state, bridges)
+	var launch_mode: bool = bool(aim_state.get("launch_mode", false))
+	var has_crossing: bool = bool(aim_state.get("has_crossing", false))
+	var block_eid: int = int(aim_state.get("block_entity_id", -1))
+	var fog_i: int = 1 if fog_enabled else 0
+	var block_sig: String = "%d|%d|%d" % [1 if launch_mode else 0, 1 if has_crossing else 0, block_eid]
+	var static_conduits_dirty: bool = snapshot_changed \
+		or viewer_id != _last_static_conduit_viewer \
+		or fog_i != _last_static_conduit_fog \
+		or cam_focus_xz.distance_squared_to(_last_static_conduit_cam) > 1e-4 \
+		or block_sig != _last_static_conduit_block_sig
 
-	# 2. BurningTether reverse-to-hub & dual-front cascading fry
-	_render_burning_tethers(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, burning_tethers, bridges)
+	if static_conduits_dirty:
+		_last_static_conduit_ver = state_ver
+		_last_static_conduit_viewer = viewer_id
+		_last_static_conduit_fog = fog_i
+		_last_static_conduit_cam = cam_focus_xz
+		_last_static_conduit_block_sig = block_sig
+		_tube_count = 0
+		_clamp_count = 0
+		_render_tether_conduits_static(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities, entity_by_id, trunk_ids, aim_state, bridges)
+		_static_tube_count = _tube_count
+		_static_clamp_count = _clamp_count
 
-	if _tube_mm != null:
-		_tube_mm.visible_instance_count = _tube_count
-	if _clamp_mm != null:
-		_clamp_mm.visible_instance_count = _clamp_count
+	var has_dynamic_pipes: bool = (not _vfx_dynamic_conduits.is_empty()) or (not burning_tethers.is_empty())
+	var dyn_step: int = int(floor(_time_sec * 20.0))
+	var need_dyn_pipes: bool = static_conduits_dirty \
+		or (not burning_tethers.is_empty()) \
+		or _vfx_has_blocking_conduit \
+		or (has_dynamic_pipes and dyn_step != _last_dyn_pipe_step)
+	if need_dyn_pipes:
+		_last_dyn_pipe_step = dyn_step
+		_tube_count = _static_tube_count
+		_clamp_count = _static_clamp_count
+		if not _vfx_dynamic_conduits.is_empty():
+			_render_tether_conduits_dynamic(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, aim_state)
+		if not burning_tethers.is_empty():
+			_render_burning_tethers(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, burning_tethers, bridges)
+		if _tube_mm != null:
+			_tube_mm.visible_instance_count = _tube_count
+		if _clamp_mm != null:
+			_clamp_mm.visible_instance_count = _clamp_count
 
-	# 3. Line/Ribbon VFX pass (selection ring, aim ring, projectile trails, unspooling tethers, beams, sparks, balloon plumb)
-	_line_started = false
-	_draw_aim_and_selection(sim, cam_focus_xz, world_size, players, entity_by_id, aim_state, preview_arc_pts)
-	_draw_projectile_vfx(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entity_by_id, projectiles)
-	_draw_balloon_plumbs(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities)
-	_draw_beams(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, beams)
-	_draw_burning_tether_sparks(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, burning_tethers)
-	_update_spike_bursts(delta, world_size)
-	if _line_started:
-		_line_mesh.surface_end()
+	# 3. Line/Ribbon VFX pass (skip clearing & rebuilding when only static selection/aim rings exist and nothing changed!)
+	var line_static_only: bool = projectiles.is_empty() and beams.is_empty() and burning_tethers.is_empty() and _spike_bursts.is_empty() and _repair_swarms.is_empty() and not _vfx_has_balloons and not _vfx_has_building_shields and not (launch_mode and has_crossing)
+	var line_key: String = ""
+	if line_static_only:
+		var l_id: int = int(aim_state.get("selected_launcher_id", -1))
+		var chg: bool = bool(aim_state.get("charging", false))
+		var ablk: bool = bool(aim_state.get("aim_blocked", false))
+		var ang_i: int = int(round(float(aim_state.get("angle_rad", 0.0)) * 2000.0))
+		var pwr_i: int = int(round(float(aim_state.get("power01", 0.5)) * 1000.0)) if chg else 0
+		line_key = "%d|%d|%d|%d|%d|%d|%d|%d|%.3f|%.3f" % [
+			state_ver, l_id, 1 if launch_mode else 0, 1 if chg else 0, 1 if ablk else 0,
+			ang_i, pwr_i, 1 if terrain_dirty else 0, cam_focus_xz.x, cam_focus_xz.y
+		]
+
+	if not line_static_only or terrain_dirty or line_key != _last_line_static_key:
+		_last_line_static_key = line_key if line_static_only else ""
+		if _line_has_geo:
+			_line_mesh.clear_surfaces()
 		_line_started = false
+		_draw_aim_and_selection(sim, cam_focus_xz, world_size, players, entity_by_id, aim_state, preview_arc_pts)
+		if not projectiles.is_empty():
+			_draw_projectile_vfx(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entity_by_id, projectiles)
+		if _vfx_has_balloons:
+			_draw_balloon_plumbs(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities)
+		if _vfx_has_building_shields:
+			_draw_building_shield_rings(sim, cam_focus_xz, world_size, viewer_id, viewer_team, fog_enabled, players, entities)
+		if not beams.is_empty():
+			_draw_beams(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, beams)
+		if not burning_tethers.is_empty():
+			_draw_burning_tether_sparks(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, burning_tethers)
+		if not _spike_bursts.is_empty():
+			_update_spike_bursts(delta, world_size)
+		if not _repair_swarms.is_empty():
+			_update_repair_swarms(delta, world_size)
+		if _line_started:
+			_line_mesh.surface_end()
+			_line_started = false
+			_line_has_geo = true
+		else:
+			_line_has_geo = false
+	elif not _spike_bursts.is_empty() or not _repair_swarms.is_empty():
+		if not _spike_bursts.is_empty():
+			_update_spike_bursts(delta, world_size)
+		if not _repair_swarms.is_empty():
+			_update_repair_swarms(delta, world_size)
 
 	# 4. Depth-less X-Ray pass (active subterranean Tsar projectile)
-	_xray_started = false
-	_draw_tsar_xray(sim, cam_focus_xz, world_size, viewer_id, viewer_team, players, projectiles, aim_state, preview_arc_pts)
-	if _xray_started:
-		_xray_mesh.surface_end()
+	if not projectiles.is_empty() or _xray_has_geo:
+		if _xray_has_geo:
+			_xray_mesh.clear_surfaces()
 		_xray_started = false
+		if not projectiles.is_empty():
+			_draw_tsar_xray(sim, cam_focus_xz, world_size, viewer_id, viewer_team, players, projectiles, aim_state, preview_arc_pts)
+		if _xray_started:
+			_xray_mesh.surface_end()
+			_xray_started = false
+			_xray_has_geo = true
+		else:
+			_xray_has_geo = false
 
 	# 5. FlareZone 20u raining ash ribbons + ground-resting glowing embers + amber light
-	_render_flare_zones(sim, cam_focus_xz, world_size, flare_zones)
+	if not flare_zones.is_empty() or _flare_has_geo:
+		if _flare_has_geo:
+			_ash_mesh.clear_surfaces()
+			_ember_mesh.clear_surfaces()
+		if not flare_zones.is_empty():
+			_render_flare_zones(sim, cam_focus_xz, world_size, flare_zones)
+			_flare_has_geo = true
+		else:
+			_flare_has_geo = false
 
 	# 6. Exposed Energy Pool / Geothermal Vent bioluminescent lights (feeds SSIL/SSR)
-	_render_vent_lights(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, vents)
+	_render_vent_lights(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, vents, terrain_dirty)
 
 	# 7. Explosion shockwaves & dynamic flash lights
-	_render_explosions(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, explosions)
+	if not explosions.is_empty():
+		_render_explosions(sim, cam_focus_xz, world_size, viewer_id, fog_enabled, explosions)
 
 	# Hide unused pooled nodes
 	for i in range(_explosion_used, _explosion_pool.size()):
-		_explosion_pool[i].visible = false
+		if _explosion_pool[i].visible:
+			_explosion_pool[i].visible = false
 	for i in range(_light_used, _light_pool.size()):
-		_light_pool[i].visible = false
+		if _light_pool[i].visible:
+			_light_pool[i].visible = false
 
 
 func _get_player_colors(players: Array, owner_id: int) -> Array[Color]:
@@ -442,8 +626,7 @@ func _acquire_light() -> OmniLight3D:
 
 
 func _is_geothermal_vents() -> bool:
-	var gs := get_node_or_null("/root/GameSession")
-	return gs != null and bool(gs.get("geothermal_vents"))
+	return _geothermal_vents
 
 
 func _render_vent_lights(
@@ -452,33 +635,60 @@ func _render_vent_lights(
 	world_size: float,
 	viewer_id: int,
 	fog_enabled: bool,
-	vents: Array
+	vents: Array,
+	terrain_dirty: bool = false
 ) -> void:
 	if vents.is_empty():
 		return
 	var is_geo: bool = _is_geothermal_vents()
-	var placed: int = 0
-	for vi in range(vents.size()):
-		if placed >= 8:
-			break
-		var v: Dictionary = vents[vi]
-		var vp: Vector2 = v.get("pos", Vector2.ZERO)
-		var vx: float = vp.x
-		var vz: float = vp.y
-		if fog_enabled and sim.get_visibility_at(viewer_id, vx, vz) < 0.35:
-			continue
-		var rel: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, Vector2(vx, vz), world_size)
-		if absf(rel.x) > 54.0 or absf(rel.y) > 54.0:
-			continue
-		var surf_y: float = sim.get_liquid_surface(vx, vz)
+	var fog_i: int = 1 if fog_enabled else 0
+	var need_rebuild: bool = terrain_dirty \
+		or viewer_id != _last_vent_viewer \
+		or fog_i != _last_vent_fog \
+		or is_geo != _last_vent_geo \
+		or vents.size() != _last_vent_count \
+		or cam_focus_xz.distance_squared_to(_last_vent_cam) > 1e-4
+
+	if need_rebuild:
+		_last_vent_viewer = viewer_id
+		_last_vent_fog = fog_i
+		_last_vent_geo = is_geo
+		_last_vent_count = vents.size()
+		_last_vent_cam = cam_focus_xz
+		_vent_light_cache.clear()
+		var placed: int = 0
+		for vi in range(vents.size()):
+			if placed >= 8:
+				break
+			var v: Dictionary = vents[vi]
+			var vp: Vector2 = v.get("pos", Vector2.ZERO)
+			var vx: float = vp.x
+			var vz: float = vp.y
+			if fog_enabled and sim.get_visibility_at(viewer_id, vx, vz) < 0.35:
+				continue
+			var rel: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, Vector2(vx, vz), world_size)
+			if absf(rel.x) > 54.0 or absf(rel.y) > 54.0:
+				continue
+			var surf_y: float = sim.get_liquid_surface(vx, vz)
+			var v_rad: float = float(v.get("radius", 3.0))
+			_vent_light_cache.append({
+				"vi": vi,
+				"pos": Vector3(cam_focus_xz.x + rel.x, surf_y + 1.35, cam_focus_xz.y + rel.y),
+				"range": 9.5 if is_geo else clampf(9.5 * (v_rad / 3.0), 5.5, 16.0),
+			})
+			placed += 1
+
+	var light_col := Color(1.0, 0.44, 0.14) if is_geo else Color(0.62, 0.24, 1.0)
+	var base_e: float = 2.4 if is_geo else 2.1
+	for item in _vent_light_cache:
+		var vi: int = int(item["vi"])
 		var pulse: float = 0.84 + 0.16 * sin(_time_sec * 1.9 + float(vi) * 1.7)
 		var l := _acquire_light()
-		l.global_position = Vector3(cam_focus_xz.x + rel.x, surf_y + 1.35, cam_focus_xz.y + rel.y)
-		l.light_color = Color(1.0, 0.44, 0.14) if is_geo else Color(0.62, 0.24, 1.0)
-		l.light_energy = (2.4 if is_geo else 2.1) * pulse
-		l.omni_range = 9.5
+		l.global_position = item["pos"]
+		l.light_color = light_col
+		l.light_energy = base_e * pulse
+		l.omni_range = float(item.get("range", 9.5))
 		l.omni_attenuation = 1.35
-		placed += 1
 
 
 func _collect_bridges(sim: Node, entities: Array) -> Array:
@@ -493,7 +703,8 @@ func _collect_bridges(sim: Node, entities: Array) -> Array:
 		var floating: bool = sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or (not is_geo and sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08)
 		var bob: float = sin(_time_sec * 1.85 + float(eid) * 1.1) * 0.042 if floating else 0.0
 		var surface_y: float = (sim.get_liquid_surface(pos_xz.x, pos_xz.y) if floating else base_y) + bob
-		out.append({"pos_xz": pos_xz, "deck_y": surface_y + 0.30})
+		var static_surface_y: float = sim.get_liquid_surface(pos_xz.x, pos_xz.y) if floating else base_y
+		out.append({"id": eid, "pos_xz": pos_xz, "deck_y": surface_y + 0.30, "static_deck_y": static_surface_y + 0.30})
 	return out
 
 
@@ -576,7 +787,173 @@ func _tether_surface_y(sim: Node, wx: float, wz: float, bridges: Array, world_si
 	return wy
 
 
-func _render_tether_conduits(
+func _tether_static_sample(sim: Node, wx: float, wz: float, bridges: Array, world_size: float, base_offset: float) -> Vector3:
+	# Returns Vector3(static_base_y, on_bridge [0..1], float_mask [0..1]) — called only on cache miss / terrain dirty
+	var h0: float = sim.get_liquid_surface(wx, wz)
+	var liq_d: float = sim.get_water_depth(wx, wz) if _is_geothermal_vents() else maxf(sim.get_pool_depth(wx, wz), sim.get_water_depth(wx, wz))
+	var open_liq: float = smoothstep(0.10, 0.30, liq_d)
+	var wy: float = h0 + base_offset
+	if open_liq < 0.99:
+		var r_pad: float = 0.42
+		var h1: float = sim.get_liquid_surface(wx + r_pad, wz)
+		var h2: float = sim.get_liquid_surface(wx - r_pad, wz)
+		var h3: float = sim.get_liquid_surface(wx, wz + r_pad)
+		var h4: float = sim.get_liquid_surface(wx, wz - r_pad)
+		var land_y: float = maxf(h0, maxf(maxf(h1, h2), maxf(h3, h4)) - 0.08) + base_offset
+		wy = lerpf(land_y, wy, open_liq)
+	var on_bridge: float = 0.0
+	if not bridges.is_empty():
+		var pt := Vector2(wx, wz)
+		for br in bridges:
+			var d: float = GameSession.wrap_delta_2d(br["pos_xz"], pt, world_size).length()
+			if d < 3.45:
+				var w: float = smoothstep(3.45, 2.35, d)
+				on_bridge = maxf(on_bridge, w)
+				wy = maxf(wy, lerpf(wy, float(br.get("static_deck_y", br["deck_y"])), w))
+	var float_mask: float = smoothstep(0.04, 0.24, liq_d)
+	return Vector3(wy, on_bridge, float_mask)
+
+
+func _entity_bob_info_cached(ent: Dictionary, is_floating: bool) -> Dictionary:
+	if not is_floating:
+		return {"floating": false, "bob_y": 0.0, "rot_x": 0.0, "rot_z": 0.0, "port_rad": 0.0}
+	var ut: int = int(ent.get("type", 0))
+	var eid: int = int(ent.get("id", -1))
+	if ut == 15:
+		return {
+			"floating": true,
+			"bob_y": sin(_time_sec * 2.2 + float(eid) * 1.3) * 0.065,
+			"rot_x": sin(_time_sec * 1.5 + float(eid)) * 0.035,
+			"rot_z": cos(_time_sec * 1.3 + float(eid) * 0.7) * 0.035,
+			"port_rad": 0.90,
+		}
+	return {
+		"floating": true,
+		"bob_y": sin(_time_sec * 1.85 + float(eid) * 1.1) * 0.042,
+		"rot_x": sin(_time_sec * 1.25 + float(eid)) * 0.02,
+		"rot_z": cos(_time_sec * 1.10 + float(eid) * 0.9) * 0.02,
+		"port_rad": 1.10,
+	}
+
+
+func _emit_conduit_geometry(
+	sim: Node,
+	cam_focus_xz: Vector2,
+	rel_p: Vector2,
+	p_pos: Vector2,
+	delta_pe: Vector2,
+	cable_len: float,
+	allied: bool,
+	fog_enabled: bool,
+	viewer_id: int,
+	cached: Dictionary,
+	par: Dictionary,
+	e: Dictionary,
+	flow_col: Color,
+	flow_speed: float,
+	flow_boost: float,
+	flags_mode: float,
+	emped: bool,
+	seg_vis_cached: PackedByteArray = PackedByteArray(),
+	clamp_vis_cached: PackedByteArray = PackedByteArray()
+) -> void:
+	const CABLE_RAD: float = 0.165
+	var segs: int = int(cached["segs"])
+	var base_ys: PackedFloat32Array = cached["base_y"]
+	var on_bridges: PackedFloat32Array = cached["on_bridge"]
+	var float_masks: PackedFloat32Array = cached["float_mask"]
+	var par_floating: bool = bool(cached["par_floating"])
+	var child_floating: bool = bool(cached["child_floating"])
+	var any_water_float: bool = bool(cached["any_water_float"])
+	var dir_pe_n: Vector2 = delta_pe / cable_len
+	var par_port_y: float = float(cached["par_surf_y"]) + _port_bob_offset(_entity_bob_info_cached(par, par_floating), dir_pe_n) if par_floating else 0.0
+	var child_port_y: float = float(cached["child_surf_y"]) + _port_bob_offset(_entity_bob_info_cached(e, child_floating), -dir_pe_n) if child_floating else 0.0
+	var flex_frac: float = clampf(3.2 / maxf(cable_len, 1.0), 0.14, 0.55)
+
+	if _tmp_conduit_pts.size() < segs + 1:
+		_tmp_conduit_pts.resize(segs + 1)
+	var ox_base: float = cam_focus_xz.x + rel_p.x
+	var oz_base: float = cam_focus_xz.y + rel_p.y
+	var inv_segs: float = 1.0 / float(segs)
+	for i in range(segs + 1):
+		var t: float = float(i) * inv_segs
+		var wy: float = base_ys[i]
+		if any_water_float:
+			var fmask: float = float_masks[i]
+			if fmask > 0.001:
+				var ob: float = on_bridges[i]
+				if ob < 0.999:
+					var wx: float = p_pos.x + delta_pe.x * t
+					var wz: float = p_pos.y + delta_pe.y * t
+					var wave1: float = sin(_time_sec * 2.1 + wx * 0.65 + wz * 0.45) * 0.048
+					var wave2: float = cos(_time_sec * 1.55 - wx * 0.38 + wz * 0.72) * 0.024
+					wy += (0.03 + wave1 + wave2) * fmask * (1.0 - ob)
+		if par_floating and t < flex_frac:
+			wy = lerpf(wy, par_port_y, smoothstep(flex_frac, 0.0, t))
+		if child_floating and t > (1.0 - flex_frac):
+			wy = lerpf(wy, child_port_y, smoothstep(1.0 - flex_frac, 1.0, t))
+		_tmp_conduit_pts[i] = Vector3(ox_base + delta_pe.x * t, wy, oz_base + delta_pe.y * t)
+
+	var use_cached_seg_vis: bool = (seg_vis_cached.size() == segs)
+	var check_fog: bool = fog_enabled and not allied
+	# Pass A: Armored ConduitTube segments
+	for i in range(segs):
+		if check_fog:
+			if use_cached_seg_vis:
+				if seg_vis_cached[i] == 0:
+					continue
+			else:
+				var tm: float = (float(i) + 0.5) * inv_segs
+				if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * tm, p_pos.y + delta_pe.y * tm) < 0.28:
+					continue
+		var a: Vector3 = _tmp_conduit_pts[i]
+		var b: Vector3 = _tmp_conduit_pts[i + 1]
+		var d: Vector3 = b - a
+		var seg_len: float = d.length()
+		if seg_len < 0.0001:
+			continue
+		var up: Vector3 = d / seg_len
+		var side: Vector3 = up.cross(Vector3.UP)
+		if side.length_squared() < 0.000001:
+			side = Vector3.RIGHT
+		else:
+			side = side.normalized()
+		var top: Vector3 = side.cross(up).normalized()
+		var basis := Basis(side * CABLE_RAD, up * (seg_len + 0.02), top * CABLE_RAD)
+		var d0: float = float(i) * inv_segs * cable_len
+		var d1: float = float(i + 1) * inv_segs * cable_len
+		_push_tube_segment(Transform3D(basis, a), flow_col, flow_boost, d0, d1, flow_speed, flags_mode)
+
+	# Pass B: Armored ConduitClamp junction collars & anchor docks (GPU-animated pulse!)
+	var seg_yaw: float = atan2(delta_pe.x, delta_pe.y)
+	var fallback_clamp_basis := Basis.from_euler(Vector3(0.0, seg_yaw, 0.0))
+	var clamp_step: int = maxi(3, segs / 4)
+	var emped_f: float = 1.0 if emped else 0.0
+	var use_cached_clamp_vis: bool = (clamp_vis_cached.size() == segs)
+	for i in range(1, segs):
+		var is_dock: bool = (i == 1 or i == segs - 1)
+		if not is_dock and (i % clamp_step != 0):
+			continue
+		var t: float = float(i) * inv_segs
+		if check_fog:
+			if use_cached_clamp_vis:
+				if clamp_vis_cached[i] == 0:
+					continue
+			elif sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * t, p_pos.y + delta_pe.y * t) < 0.28:
+				continue
+		var tang: Vector3 = _tmp_conduit_pts[i + 1] - _tmp_conduit_pts[i - 1]
+		var clamp_basis: Basis = fallback_clamp_basis
+		if tang.length_squared() > 0.0001:
+			var fwd: Vector3 = tang.normalized()
+			var right_c: Vector3 = Vector3.UP.cross(fwd)
+			if right_c.length_squared() > 0.0001:
+				right_c = right_c.normalized()
+				var up_c: Vector3 = fwd.cross(right_c).normalized()
+				clamp_basis = Basis(right_c, up_c, fwd)
+		_push_clamp_instance(Transform3D(clamp_basis, _tmp_conduit_pts[i]), flow_col, flow_boost, t * cable_len, flow_speed, emped_f)
+
+
+func _render_tether_conduits_static(
 	sim: Node,
 	cam_focus_xz: Vector2,
 	world_size: float,
@@ -591,10 +968,13 @@ func _render_tether_conduits(
 	bridges: Array
 ) -> void:
 	# 1:1 port of C++ Renderer3D.cpp Pass A (ConduitTube) + Pass B (ConduitClamp)
-	var launch_mode: bool = aim_state.get("launch_mode", false)
-	var has_crossing: bool = aim_state.get("has_crossing", false)
+	# Dry-land static conduits are baked once per state/camera/fog change; floating or blocking-pulse conduits are deferred to dynamic tail!
+	var launch_mode: bool = bool(aim_state.get("launch_mode", false))
+	var has_crossing: bool = bool(aim_state.get("has_crossing", false))
 	var block_eid: int = int(aim_state.get("block_entity_id", -1))
-	const CABLE_RAD: float = 0.165
+	_vfx_dynamic_conduits.clear()
+	_vfx_has_blocking_conduit = false
+	var live_cache_keys: Dictionary = {}
 
 	for e in entities:
 		if not e.get("alive", false):
@@ -606,8 +986,12 @@ func _render_tether_conduits(
 		if par.is_empty() or not par.get("alive", false):
 			continue
 
+		var eid: int = int(e.get("id", -1))
+		var ckey: int = (eid << 20) | parent_id
+		live_cache_keys[ckey] = true
+
 		var owner_id: int = int(e.get("owner_id", 0))
-		var allied: bool = _is_player_allied(players, owner_id, viewer_team)
+		var allied: bool = (owner_id >= 0 and owner_id < _vfx_player_team.size() and _vfx_player_team[owner_id] == viewer_team)
 		var p_pos: Vector2 = par.get("pos_xz", Vector2.ZERO)
 		var e_pos: Vector2 = e.get("pos_xz", Vector2.ZERO)
 		var rel_p: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, p_pos, world_size)
@@ -625,48 +1009,52 @@ func _render_tether_conduits(
 			   sim.get_visibility_at(viewer_id, mid_xz.x, mid_xz.y) < 0.28:
 				continue
 
-		var par_bob: Dictionary = _entity_bob_info(sim, par)
-		var child_bob: Dictionary = _entity_bob_info(sim, e)
-		var par_floating: bool = bool(par_bob.get("floating", false))
-		var child_floating: bool = bool(child_bob.get("floating", false))
-		var dir_pe_n: Vector2 = delta_pe / cable_len
-		var par_port_bob: float = _port_bob_offset(par_bob, dir_pe_n)
-		var child_port_bob: float = _port_bob_offset(child_bob, -dir_pe_n)
-		var par_port_y: float = sim.get_liquid_surface(p_pos.x, p_pos.y) + 0.22 + par_port_bob if par_floating else 0.0
-		var child_port_y: float = sim.get_liquid_surface(e_pos.x, e_pos.y) + 0.22 + child_port_bob if child_floating else 0.0
-		var flex_frac: float = clampf(3.2 / maxf(cable_len, 1.0), 0.14, 0.55)
+		var cached: Dictionary = _conduit_cache.get(ckey, {})
+		if cached.is_empty() or (cached["p_pos"] as Vector2).distance_squared_to(p_pos) > 0.0004 or (cached["e_pos"] as Vector2).distance_squared_to(e_pos) > 0.0004:
+			var segs_c: int = clampi(int(ceil(cable_len * 2.2)), 18, 60)
+			var base_ys := PackedFloat32Array()
+			var on_bridges := PackedFloat32Array()
+			var float_masks := PackedFloat32Array()
+			base_ys.resize(segs_c + 1)
+			on_bridges.resize(segs_c + 1)
+			float_masks.resize(segs_c + 1)
+			var any_wf: bool = false
+			for i in range(segs_c + 1):
+				var tc: float = float(i) / float(segs_c)
+				var s_vec: Vector3 = _tether_static_sample(sim, p_pos.x + delta_pe.x * tc, p_pos.y + delta_pe.y * tc, bridges, world_size, 0.22)
+				base_ys[i] = s_vec.x
+				on_bridges[i] = s_vec.y
+				float_masks[i] = s_vec.z
+				if s_vec.z > 0.001 and s_vec.y < 0.999:
+					any_wf = true
+			var par_fl: bool = bool(_entity_bob_info(sim, par).get("floating", false))
+			var child_fl: bool = bool(_entity_bob_info(sim, e).get("floating", false))
+			var par_sy: float = sim.get_liquid_surface(p_pos.x, p_pos.y) + 0.22 if par_fl else 0.0
+			var child_sy: float = sim.get_liquid_surface(e_pos.x, e_pos.y) + 0.22 if child_fl else 0.0
+			cached = {
+				"p_pos": p_pos,
+				"e_pos": e_pos,
+				"segs": segs_c,
+				"base_y": base_ys,
+				"on_bridge": on_bridges,
+				"float_mask": float_masks,
+				"any_water_float": any_wf,
+				"par_floating": par_fl,
+				"child_floating": child_fl,
+				"par_surf_y": par_sy,
+				"child_surf_y": child_sy,
+			}
+			_conduit_cache[ckey] = cached
 
-		var segs: int = clampi(int(ceil(cable_len * 2.2)), 18, 60)
-		var pts: Array[Vector3] = []
-		pts.resize(segs + 1)
-		for i in range(segs + 1):
-			var t: float = float(i) / float(segs)
-			var wx: float = p_pos.x + delta_pe.x * t
-			var wz: float = p_pos.y + delta_pe.y * t
-			var wy: float = _tether_surface_y(sim, wx, wz, bridges, world_size, 0.22)
-			# Smoothly couple floating endpoints (Collectors/Bridges) so pipe flexes in lockstep with their port
-			if par_floating and t < flex_frac:
-				var w_p: float = smoothstep(flex_frac, 0.0, t)
-				wy = lerpf(wy, par_port_y, w_p)
-			if child_floating and t > (1.0 - flex_frac):
-				var w_c: float = smoothstep(1.0 - flex_frac, 1.0, t)
-				wy = lerpf(wy, child_port_y, w_c)
-			pts[i] = Vector3(cam_focus_xz.x + rel_p.x + delta_pe.x * t, wy, cam_focus_xz.y + rel_p.y + delta_pe.y * t)
-
-		var cols := _get_player_colors(players, owner_id)
-		var is_trunk: bool = trunk_ids.has(int(e.get("id", -1)))
-		var is_blocking: bool = launch_mode and has_crossing and int(e.get("id", -1)) == block_eid
+		var is_trunk: bool = trunk_ids.has(eid)
+		var is_blocking: bool = launch_mode and has_crossing and eid == block_eid
 		var flow_speed: float = 6.2 if is_trunk else 4.4
 		var flow_boost: float = 1.85 if is_trunk else 1.30
-		var fc := cols[1]
-		var flow_col: Color = Color.from_hsv(fc.h, clampf(maxf(fc.s, 0.80) * 1.20, 0.0, 1.0), clampf(fc.v * 0.72, 0.25, 0.65), 1.0)
+		var flow_col: Color = _vfx_player_flow[owner_id] if (owner_id >= 0 and owner_id < _vfx_player_flow.size()) else _get_player_colors(players, owner_id)[1]
 		var emped: bool = int(e.get("emp_turns", 0)) > 0 or int(par.get("emp_turns", 0)) > 0
 		var virus: bool = int(e.get("virus_turns", 0)) > 0 or int(par.get("virus_turns", 0)) > 0
 		var flags_mode: float = 0.0
-
 		if is_blocking:
-			var warn_pulse: float = 0.82 + 0.18 * sin(_time_sec * 10.0)
-			flow_col = Color(1.0 * 1.25 * warn_pulse, 0.12 * 1.25 * warn_pulse, 0.08 * 1.25 * warn_pulse)
 			flow_speed = 9.2
 			flow_boost = 2.00
 			emped = false
@@ -676,58 +1064,77 @@ func _render_tether_conduits(
 		elif virus:
 			flags_mode = 2.0
 
-		# Pass A: Armored ConduitTube segments
-		for i in range(segs):
+		var is_dynamic: bool = is_blocking or bool(cached["par_floating"]) or bool(cached["child_floating"]) or bool(cached["any_water_float"])
+		if is_dynamic:
+			if is_blocking:
+				_vfx_has_blocking_conduit = true
+			var seg_vis := PackedByteArray()
+			var clamp_vis := PackedByteArray()
 			if fog_enabled and not allied:
-				var tm: float = (float(i) + 0.5) / float(segs)
-				if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * tm, p_pos.y + delta_pe.y * tm) < 0.28:
-					continue
-			var a: Vector3 = pts[i]
-			var b: Vector3 = pts[i + 1]
-			var d: Vector3 = b - a
-			var seg_len: float = d.length()
-			if seg_len < 0.0001:
-				continue
-			var up: Vector3 = d / seg_len
-			var side: Vector3 = up.cross(Vector3.UP)
-			if side.length_squared() < 0.000001:
-				side = Vector3.RIGHT
-			else:
-				side = side.normalized()
-			var top: Vector3 = side.cross(up).normalized()
-			var basis := Basis(side * CABLE_RAD, up * (seg_len + 0.02), top * CABLE_RAD)
-			var d0: float = (float(i) / float(segs)) * cable_len
-			var d1: float = (float(i + 1) / float(segs)) * cable_len
-			_push_tube_segment(Transform3D(basis, a), flow_col, flow_boost, d0, d1, flow_speed, flags_mode)
+				var segs_d: int = int(cached["segs"])
+				var inv_segs_d: float = 1.0 / float(segs_d)
+				seg_vis.resize(segs_d)
+				clamp_vis.resize(segs_d)
+				var clamp_step_d: int = maxi(3, segs_d / 4)
+				for si in range(segs_d):
+					var tm: float = (float(si) + 0.5) * inv_segs_d
+					seg_vis[si] = 1 if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * tm, p_pos.y + delta_pe.y * tm) >= 0.28 else 0
+					if si > 0 and (si == 1 or si == segs_d - 1 or si % clamp_step_d == 0):
+						var tc2: float = float(si) * inv_segs_d
+						clamp_vis[si] = 1 if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * tc2, p_pos.y + delta_pe.y * tc2) >= 0.28 else 0
+					else:
+						clamp_vis[si] = 0
+			_vfx_dynamic_conduits.append({
+				"rel_p": rel_p,
+				"p_pos": p_pos,
+				"delta_pe": delta_pe,
+				"cable_len": cable_len,
+				"allied": allied,
+				"cached": cached,
+				"par": par,
+				"e": e,
+				"flow_col": flow_col,
+				"flow_speed": flow_speed,
+				"flow_boost": flow_boost,
+				"flags_mode": flags_mode,
+				"emped": emped,
+				"is_blocking": is_blocking,
+				"seg_vis": seg_vis,
+				"clamp_vis": clamp_vis,
+			})
+			continue
 
-		# Pass B: Armored ConduitClamp junction collars & anchor docks (pitched along local pipe tangent)
-		var seg_yaw: float = atan2(delta_pe.x, delta_pe.y)
-		var fallback_clamp_basis := Basis.from_euler(Vector3(0.0, seg_yaw, 0.0))
-		var clamp_step: int = maxi(3, segs / 4)
-		var emped_f: float = 1.0 if emped else 0.0
-		for i in range(1, segs):
-			var is_dock: bool = (i == 1 or i == segs - 1)
-			if not is_dock and (i % clamp_step != 0):
-				continue
-			var t: float = float(i) / float(segs)
-			if fog_enabled and not allied:
-				if sim.get_visibility_at(viewer_id, p_pos.x + delta_pe.x * t, p_pos.y + delta_pe.y * t) < 0.28:
-					continue
-			var tang: Vector3 = pts[i + 1] - pts[i - 1]
-			var clamp_basis: Basis = fallback_clamp_basis
-			if tang.length_squared() > 0.0001:
-				var fwd: Vector3 = tang.normalized()
-				var right_c: Vector3 = Vector3.UP.cross(fwd)
-				if right_c.length_squared() > 0.0001:
-					right_c = right_c.normalized()
-					var up_c: Vector3 = fwd.cross(right_c).normalized()
-					clamp_basis = Basis(right_c, up_c, fwd)
-			var dist_along: float = t * cable_len
-			var cyc: float = fposmod((dist_along + _time_sec * flow_speed) / 3.8, 1.0)
-			var p_wave: float = smoothstep(0.02, 0.12, cyc) * exp(-maxf(cyc - 0.12, 0.0) * 5.0)
-			var lum: float = (1.0 - emped_f * 0.82) * (0.45 + p_wave * 1.45) * flow_boost
-			var clamp_em := Color(flow_col.r * lum, flow_col.g * lum, flow_col.b * lum, 1.0)
-			_push_clamp_instance(Transform3D(clamp_basis, pts[i]), clamp_em)
+		_emit_conduit_geometry(
+			sim, cam_focus_xz, rel_p, p_pos, delta_pe, cable_len, allied,
+			fog_enabled, viewer_id, cached, par, e, flow_col, flow_speed, flow_boost, flags_mode, emped
+		)
+
+	if _conduit_cache.size() > live_cache_keys.size() + 16:
+		for k in _conduit_cache.keys():
+			if not live_cache_keys.has(k):
+				_conduit_cache.erase(k)
+
+
+func _render_tether_conduits_dynamic(
+	sim: Node,
+	cam_focus_xz: Vector2,
+	_world_size: float,
+	viewer_id: int,
+	fog_enabled: bool,
+	_aim_state: Dictionary
+) -> void:
+	for item in _vfx_dynamic_conduits:
+		var flow_col: Color = item["flow_col"]
+		if bool(item["is_blocking"]):
+			var warn_pulse: float = 0.82 + 0.18 * sin(_time_sec * 10.0)
+			flow_col = Color(1.0 * 1.25 * warn_pulse, 0.12 * 1.25 * warn_pulse, 0.08 * 1.25 * warn_pulse)
+		_emit_conduit_geometry(
+			sim, cam_focus_xz, item["rel_p"], item["p_pos"], item["delta_pe"],
+			float(item["cable_len"]), bool(item["allied"]), fog_enabled, viewer_id,
+			item["cached"], item["par"], item["e"], flow_col,
+			float(item["flow_speed"]), float(item["flow_boost"]), float(item["flags_mode"]), bool(item["emped"]),
+			item["seg_vis"], item["clamp_vis"]
+		)
 
 
 func _render_burning_tethers(
@@ -892,6 +1299,13 @@ func _draw_burning_tether_sparks(
 				_draw_electric_arc(_line_mesh, tip, sp_end, spark_col, float(bt_idx * 5 + k * 3), world_size)
 
 
+func _sample_ring_pt(sim: Node, l_xz: Vector2, l_y: float, base_x: float, base_z: float, rad: float, a: float, lift: float) -> Vector3:
+	var ox: float = cos(a) * rad
+	var oz: float = sin(a) * rad
+	var gh: float = sim.get_liquid_surface(l_xz.x + ox, l_xz.y + oz)
+	return Vector3(base_x + ox, maxf(l_y + lift, gh + 0.24), base_z + oz)
+
+
 func _draw_aim_and_selection(
 	sim: Node,
 	cam_focus_xz: Vector2,
@@ -899,7 +1313,7 @@ func _draw_aim_and_selection(
 	players: Array,
 	entity_by_id: Dictionary,
 	aim_state: Dictionary,
-	preview_arc_pts: Array
+	_preview_arc_pts: Array
 ) -> void:
 	var launcher_id: int = int(aim_state.get("selected_launcher_id", -1))
 	if launcher_id <= 0 or not entity_by_id.has(launcher_id):
@@ -911,75 +1325,87 @@ func _draw_aim_and_selection(
 	var l_xz: Vector2 = l.get("pos_xz", Vector2.ZERO)
 	var l_y: float = float(l.get("y", 0.0))
 	var rel_l: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, l_xz, world_size)
-	var cols := _get_player_colors(players, int(l.get("owner_id", 0)))
-	var launch_mode: bool = aim_state.get("launch_mode", false)
-	var charging: bool = aim_state.get("charging", false)
-	var aim_blocked: bool = aim_state.get("aim_blocked", false)
-	var has_crossing: bool = aim_state.get("has_crossing", false)
+	var base_x: float = cam_focus_xz.x + rel_l.x
+	var base_z: float = cam_focus_xz.y + rel_l.y
+	var owner_id: int = int(l.get("owner_id", 0))
+	var emis_c: Color = _vfx_player_emis[owner_id] if (owner_id >= 0 and owner_id < _vfx_player_emis.size()) else _get_player_colors(players, owner_id)[1]
+	var launch_mode: bool = bool(aim_state.get("launch_mode", false))
+	var charging: bool = bool(aim_state.get("charging", false))
+	var aim_blocked: bool = bool(aim_state.get("aim_blocked", false))
+	var has_crossing: bool = bool(aim_state.get("has_crossing", false))
 	var angle_rad: float = float(aim_state.get("angle_rad", 0.0))
 	var power01: float = float(aim_state.get("power01", 0.5))
-	var unit_type: int = int(aim_state.get("selected_unit_type", 1))
-
-	var ring_pt := func(rad: float, a: float, lift: float) -> Vector3:
-		var ox: float = cos(a) * rad
-		var oz: float = sin(a) * rad
-		var gh: float = sim.get_liquid_surface(l_xz.x + ox, l_xz.y + oz)
-		var ry: float = maxf(l_y + lift, gh + 0.24)
-		return Vector3(cam_focus_xz.x + rel_l.x + ox, ry, cam_focus_xz.y + rel_l.y + oz)
 
 	if not launch_mode:
-		var sel_c := Color(cols[1].r, cols[1].g, cols[1].b, 0.92)
+		var sel_c := Color(emis_c.r, emis_c.g, emis_c.b, 0.92)
 		var n_seg: int = 36
-		for i in range(n_seg):
-			var a0: float = (float(i) / float(n_seg)) * TAU
-			var a1: float = (float(i + 1) / float(n_seg)) * TAU
-			_draw_line_seg(_line_mesh, ring_pt.call(2.35, a0, 0.36), ring_pt.call(2.35, a1, 0.36), sel_c, sel_c)
+		var inv_n: float = TAU / float(n_seg)
+		var first_pt: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, 2.35, 0.0, 0.36)
+		var prev_pt: Vector3 = first_pt
+		for i in range(1, n_seg):
+			var cur_pt: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, 2.35, float(i) * inv_n, 0.36)
+			_draw_line_seg(_line_mesh, prev_pt, cur_pt, sel_c, sel_c)
+			prev_pt = cur_pt
+		_draw_line_seg(_line_mesh, prev_pt, first_pt, sel_c, sel_c)
 		for k in range(4):
 			var ka: float = float(k) * PI * 0.5
-			_draw_line_seg(_line_mesh, ring_pt.call(2.18, ka, 0.36), ring_pt.call(2.62, ka, 0.36), sel_c, sel_c)
+			_draw_line_seg(_line_mesh, _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, 2.18, ka, 0.36), _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, 2.62, ka, 0.36), sel_c, sel_c)
 		return
 
-	# Launch Mode: Dual Concentric Aiming Ring
+	# Launch Mode: Dual Concentric Aiming Ring (reuse endpoints to cut terrain queries in half!)
 	var ring_col: Color = Color(1.0, 0.14, 0.08, 0.96) if aim_blocked else Color(0.24, 0.72, 0.96, 0.92)
 	var r_in: float = 3.30
 	var r_out: float = 3.72
 	var r_mid: float = 3.51
 	var n_ring: int = 44
-	for i in range(n_ring):
-		var a0: float = (float(i) / float(n_ring)) * TAU
-		var a1: float = (float(i + 1) / float(n_ring)) * TAU
-		_draw_line_seg(_line_mesh, ring_pt.call(r_in, a0, 0.42), ring_pt.call(r_in, a1, 0.42), ring_col, ring_col)
-		_draw_line_seg(_line_mesh, ring_pt.call(r_out, a0, 0.42), ring_pt.call(r_out, a1, 0.42), ring_col, ring_col)
+	var inv_r: float = TAU / float(n_ring)
+	var first_in: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_in, 0.0, 0.42)
+	var first_out: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_out, 0.0, 0.42)
+	var prev_in: Vector3 = first_in
+	var prev_out: Vector3 = first_out
+	for i in range(1, n_ring):
+		var a: float = float(i) * inv_r
+		var cur_in: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_in, a, 0.42)
+		var cur_out: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_out, a, 0.42)
+		_draw_line_seg(_line_mesh, prev_in, cur_in, ring_col, ring_col)
+		_draw_line_seg(_line_mesh, prev_out, cur_out, ring_col, ring_col)
+		prev_in = cur_in
+		prev_out = cur_out
+	_draw_line_seg(_line_mesh, prev_in, first_in, ring_col, ring_col)
+	_draw_line_seg(_line_mesh, prev_out, first_out, ring_col, ring_col)
 	for t in range(12):
 		var ta: float = float(t) * (TAU / 12.0)
-		_draw_line_seg(_line_mesh, ring_pt.call(r_in, ta, 0.42), ring_pt.call(r_out, ta, 0.42), ring_col, ring_col)
+		_draw_line_seg(_line_mesh, _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_in, ta, 0.42), _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_out, ta, 0.42), ring_col, ring_col)
 
 	# Clockwise radial power charge sweep inside dual ring
 	if charging and not aim_blocked:
 		var fill_segs: int = maxi(1, int(round(clampf(power01, 0.02, 1.0) * 44.0)))
 		var sweep: float = clampf(power01, 0.02, 1.0) * TAU
+		var prev_chg: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_mid, angle_rad, 0.48)
 		for i in range(fill_segs):
 			var u0: float = float(i) / float(fill_segs)
 			var u1: float = float(i + 1) / float(fill_segs)
+			var cur_chg: Vector3 = _sample_ring_pt(sim, l_xz, l_y, base_x, base_z, r_mid, angle_rad + u1 * sweep, 0.48)
 			var g_col: Color = Color(1.0, 0.88, 0.22, 1.0).lerp(Color(1.0, 0.30, 0.06, 1.0), u0)
-			_draw_line_seg(_line_mesh, ring_pt.call(r_mid, angle_rad + u0 * sweep, 0.48), ring_pt.call(r_mid, angle_rad + u1 * sweep, 0.48), g_col, g_col)
+			_draw_line_seg(_line_mesh, prev_chg, cur_chg, g_col, g_col)
+			prev_chg = cur_chg
 
 	# Sighting arrow pointer
 	var fwd := Vector2(cos(angle_rad), sin(angle_rad))
 	var right := Vector2(-fwd.y, fwd.x)
-	var to_ring_w := func(oxz: Vector2, lift: float) -> Vector3:
-		var gh: float = sim.get_liquid_surface(l_xz.x + oxz.x, l_xz.y + oxz.y)
-		return Vector3(cam_focus_xz.x + rel_l.x + oxz.x, maxf(l_y + lift, gh + 0.28), cam_focus_xz.y + rel_l.y + oxz.y)
-
 	var ptr_col: Color = Color(1.0, 0.14, 0.08, 1.0) if aim_blocked else (
 		Color(1.0, 0.88, 0.24, 1.0) if charging else (
 			Color(1.0, 0.56, 0.14, 1.0) if has_crossing else Color(0.96, 0.98, 1.0, 1.0)
 		)
 	)
-	var stem_s: Vector3 = to_ring_w.call(fwd * r_in, 0.48)
-	var tip_pt: Vector3 = to_ring_w.call(fwd * (r_out + 1.25), 0.48)
-	var wing_l: Vector3 = to_ring_w.call(fwd * (r_out + 0.20) - right * 0.48, 0.48)
-	var wing_r: Vector3 = to_ring_w.call(fwd * (r_out + 0.20) + right * 0.48, 0.48)
+	var p_stem_xz: Vector2 = fwd * r_in
+	var p_tip_xz: Vector2 = fwd * (r_out + 1.25)
+	var p_wl_xz: Vector2 = fwd * (r_out + 0.20) - right * 0.48
+	var p_wr_xz: Vector2 = fwd * (r_out + 0.20) + right * 0.48
+	var stem_s := Vector3(base_x + p_stem_xz.x, maxf(l_y + 0.48, sim.get_liquid_surface(l_xz.x + p_stem_xz.x, l_xz.y + p_stem_xz.y) + 0.28), base_z + p_stem_xz.y)
+	var tip_pt := Vector3(base_x + p_tip_xz.x, maxf(l_y + 0.48, sim.get_liquid_surface(l_xz.x + p_tip_xz.x, l_xz.y + p_tip_xz.y) + 0.28), base_z + p_tip_xz.y)
+	var wing_l := Vector3(base_x + p_wl_xz.x, maxf(l_y + 0.48, sim.get_liquid_surface(l_xz.x + p_wl_xz.x, l_xz.y + p_wl_xz.y) + 0.28), base_z + p_wl_xz.y)
+	var wing_r := Vector3(base_x + p_wr_xz.x, maxf(l_y + 0.48, sim.get_liquid_surface(l_xz.x + p_wr_xz.x, l_xz.y + p_wr_xz.y) + 0.28), base_z + p_wr_xz.y)
 	_draw_line_seg(_line_mesh, stem_s, tip_pt, ptr_col, ptr_col)
 	_draw_line_seg(_line_mesh, wing_l, tip_pt, ptr_col, ptr_col)
 	_draw_line_seg(_line_mesh, wing_r, tip_pt, ptr_col, ptr_col)
@@ -988,20 +1414,21 @@ func _draw_aim_and_selection(
 	if has_crossing:
 		var blk_xz: Vector2 = aim_state.get("block_point", Vector2.ZERO)
 		var rel_b: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, blk_xz, world_size)
+		var bx: float = cam_focus_xz.x + rel_b.x
+		var bz: float = cam_focus_xz.y + rel_b.y
 		var cyc1: float = fposmod(_time_sec * 1.6, 1.0)
 		var r_w1: float = lerpf(2.20, 0.45, cyc1)
 		var w_col := Color(1.0, 0.14, 0.08, 0.96)
-		for i in range(28):
-			var a0: float = (float(i) / 28.0) * TAU
-			var a1: float = (float(i + 1) / 28.0) * TAU
-			var ox0: float = cos(a0) * r_w1
-			var oz0: float = sin(a0) * r_w1
+		var w_first := Vector3(bx + r_w1, sim.get_liquid_surface(blk_xz.x + r_w1, blk_xz.y) + 0.40, bz)
+		var w_prev: Vector3 = w_first
+		for i in range(1, 28):
+			var a1: float = (float(i) / 28.0) * TAU
 			var ox1: float = cos(a1) * r_w1
 			var oz1: float = sin(a1) * r_w1
-			var y0: float = sim.get_liquid_surface(blk_xz.x + ox0, blk_xz.y + oz0) + 0.40
-			var y1: float = sim.get_liquid_surface(blk_xz.x + ox1, blk_xz.y + oz1) + 0.40
-			_draw_line_seg(_line_mesh, Vector3(cam_focus_xz.x + rel_b.x + ox0, y0, cam_focus_xz.y + rel_b.y + oz0),
-				Vector3(cam_focus_xz.x + rel_b.x + ox1, y1, cam_focus_xz.y + rel_b.y + oz1), w_col, w_col)
+			var w_cur := Vector3(bx + ox1, sim.get_liquid_surface(blk_xz.x + ox1, blk_xz.y + oz1) + 0.40, bz + oz1)
+			_draw_line_seg(_line_mesh, w_prev, w_cur, w_col, w_col)
+			w_prev = w_cur
+		_draw_line_seg(_line_mesh, w_prev, w_first, w_col, w_col)
 
 
 func _draw_tsar_xray(
@@ -1089,8 +1516,11 @@ func _draw_projectile_vfx(
 			emis = Color(1.0, 0.82, 0.36, 1.0)
 		elif ut == 19: # Flare
 			emis = Color(1.0, 0.68, 0.20, 1.0)
+		elif ut == 2: # Repair Drone ground-hugging nanite track
+			emis = emis.lerp(Color(0.30, 1.0, 0.62, 1.0), 0.45)
 
 		# Glowing trail (toroidal-safe)
+		var is_repair_drone: bool = (ut == 2 and not is_aa)
 		var trail: Array = p.get("trail", [])
 		for i in range(trail.size() - 1):
 			var t0: Vector3 = trail[i]
@@ -1099,8 +1529,10 @@ func _draw_projectile_vfx(
 				continue
 			var r0: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, Vector2(t0.x, t0.z), world_size)
 			var r1: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, Vector2(t1.x, t1.z), world_size)
-			var w0 := Vector3(cam_focus_xz.x + r0.x, t0.y, cam_focus_xz.y + r0.y)
-			var w1 := Vector3(cam_focus_xz.x + r1.x, t1.y, cam_focus_xz.y + r1.y)
+			var y0: float = (sim.get_liquid_surface(t0.x, t0.z) + 0.16) if is_repair_drone else t0.y
+			var y1: float = (sim.get_liquid_surface(t1.x, t1.z) + 0.16) if is_repair_drone else t1.y
+			var w0 := Vector3(cam_focus_xz.x + r0.x, y0, cam_focus_xz.y + r0.y)
+			var w1 := Vector3(cam_focus_xz.x + r1.x, y1, cam_focus_xz.y + r1.y)
 			if w0.distance_squared_to(w1) > max_seg_sq:
 				continue
 			var a0: float = float(i) / float(maxi(1, trail.size()))
@@ -1130,6 +1562,139 @@ func _draw_projectile_vfx(
 							cur_pt.y = maxf(cur_pt.y - sag, sim.get_liquid_surface(l_xz.x + d_lp.x * u, l_xz.y + d_lp.y * u) + 0.14)
 							_draw_line_seg(_line_mesh, prev_pt, cur_pt, t_col, t_col)
 							prev_pt = cur_pt
+
+		# Terrain-conforming coverage radius ring beneath flying Shield Generator pods
+		if ut == 16 and bool(p.get("creates_structure", false)) and not is_aa:
+			_draw_shield_radius_ring(sim, cam_focus_xz, world_size, Vector2(pos.x, pos.z), _get_shield_effect_radius(sim), emis, pos.y, 1.0)
+
+
+func _get_shield_effect_radius(sim: Node) -> float:
+	if _shield_effect_radius_cached > 0.0:
+		return _shield_effect_radius_cached
+	var rad: float = 10.5
+	if sim != null and sim.has_method("get_unit_defs"):
+		for u in sim.get_unit_defs():
+			if int(u.get("type", -1)) == 16 or str(u.get("id", "")) == "shield":
+				var r: float = float(u.get("effect_radius", 10.5))
+				if r > 0.5:
+					rad = r
+				break
+	_shield_effect_radius_cached = rad
+	return rad
+
+
+func _draw_shield_radius_ring(
+	sim: Node,
+	cam_focus_xz: Vector2,
+	world_size: float,
+	center_xz: Vector2,
+	radius: float,
+	col: Color,
+	pod_y: float = -9999.0,
+	alpha_scale: float = 1.0
+) -> void:
+	var rel_c: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, center_xz, world_size)
+	if absf(rel_c.x) > 108.0 or absf(rel_c.y) > 108.0:
+		return
+	var base_x: float = cam_focus_xz.x + rel_c.x
+	var base_z: float = cam_focus_xz.y + rel_c.y
+	var r_out: float = maxf(1.0, radius)
+	var r_in: float = maxf(0.5, r_out - 0.30)
+	var segs: int = 56
+	var inv_s: float = TAU / float(segs)
+	var c_out := Color(col.r, col.g, col.b, 0.92 * alpha_scale)
+	var c_in := Color(col.r, col.g, col.b, 0.34 * alpha_scale)
+
+	var first_out := Vector3(base_x + r_out, sim.get_liquid_surface(center_xz.x + r_out, center_xz.y) + 0.26, base_z)
+	var first_in := Vector3(base_x + r_in, sim.get_liquid_surface(center_xz.x + r_in, center_xz.y) + 0.26, base_z)
+	var prev_out: Vector3 = first_out
+	var prev_in: Vector3 = first_in
+	for i in range(1, segs):
+		var a: float = float(i) * inv_s
+		var ca: float = cos(a)
+		var sa: float = sin(a)
+		var ox: float = ca * r_out
+		var oz: float = sa * r_out
+		var ix: float = ca * r_in
+		var iz: float = sa * r_in
+		var cur_out := Vector3(base_x + ox, sim.get_liquid_surface(center_xz.x + ox, center_xz.y + oz) + 0.26, base_z + oz)
+		var cur_in := Vector3(base_x + ix, sim.get_liquid_surface(center_xz.x + ix, center_xz.y + iz) + 0.26, base_z + iz)
+		_draw_line_seg(_line_mesh, prev_out, cur_out, c_out, c_out)
+		_draw_line_seg(_line_mesh, prev_in, cur_in, c_in, c_in)
+		prev_out = cur_out
+		prev_in = cur_in
+	_draw_line_seg(_line_mesh, prev_out, first_out, c_out, c_out)
+	_draw_line_seg(_line_mesh, prev_in, first_in, c_in, c_in)
+
+	# 8 perimeter ticks matching the emitter coil positions
+	var r_t0: float = maxf(0.5, r_out - 0.85)
+	var r_t1: float = r_out + 0.12
+	for k in range(8):
+		var ka: float = float(k) * (PI * 0.25)
+		var kca: float = cos(ka)
+		var ksa: float = sin(ka)
+		var tx0: float = kca * r_t0
+		var tz0: float = ksa * r_t0
+		var tx1: float = kca * r_t1
+		var tz1: float = ksa * r_t1
+		var p0 := Vector3(base_x + tx0, sim.get_liquid_surface(center_xz.x + tx0, center_xz.y + tz0) + 0.27, base_z + tz0)
+		var p1 := Vector3(base_x + tx1, sim.get_liquid_surface(center_xz.x + tx1, center_xz.y + tz1) + 0.27, base_z + tz1)
+		_draw_line_seg(_line_mesh, p0, p1, c_out, c_out)
+
+	# Flying pod vertical drop-plumb & compact ground center reticle
+	if pod_y > -9000.0:
+		var gh_c: float = sim.get_liquid_surface(center_xz.x, center_xz.y)
+		if pod_y > gh_c + 0.6:
+			_draw_line_seg(
+				_line_mesh,
+				Vector3(base_x, pod_y - 0.35, base_z),
+				Vector3(base_x, gh_c + 0.16, base_z),
+				Color(col.r, col.g, col.b, 0.52 * alpha_scale),
+				Color(col.r, col.g, col.b, 0.22 * alpha_scale)
+			)
+		var c_ret := Color(col.r, col.g, col.b, 0.68 * alpha_scale)
+		var r_ret: float = 0.72
+		var ret_segs: int = 12
+		var inv_ret: float = TAU / float(ret_segs)
+		var r_first := Vector3(base_x + r_ret, sim.get_liquid_surface(center_xz.x + r_ret, center_xz.y) + 0.28, base_z)
+		var r_prev: Vector3 = r_first
+		for j in range(1, ret_segs):
+			var ra: float = float(j) * inv_ret
+			var rx: float = cos(ra) * r_ret
+			var rz: float = sin(ra) * r_ret
+			var r_cur := Vector3(base_x + rx, sim.get_liquid_surface(center_xz.x + rx, center_xz.y + rz) + 0.28, base_z + rz)
+			_draw_line_seg(_line_mesh, r_prev, r_cur, c_ret, c_ret)
+			r_prev = r_cur
+		_draw_line_seg(_line_mesh, r_prev, r_first, c_ret, c_ret)
+
+
+func _draw_building_shield_rings(
+	sim: Node,
+	cam_focus_xz: Vector2,
+	world_size: float,
+	viewer_id: int,
+	viewer_team: int,
+	fog_enabled: bool,
+	players: Array,
+	entities: Array
+) -> void:
+	var default_rad: float = _get_shield_effect_radius(sim)
+	for e in entities:
+		if not e.get("alive", false) or int(e.get("type", 0)) != 16:
+			continue
+		var b_anim: float = float(e.get("build_anim", 1.0))
+		if b_anim >= 0.98:
+			continue
+		var owner_id: int = int(e.get("owner_id", 0))
+		var allied: bool = _is_player_allied(players, owner_id, viewer_team)
+		var pos_xz: Vector2 = e.get("pos_xz", Vector2.ZERO)
+		if fog_enabled and not allied and sim.get_visibility_at(viewer_id, pos_xz.x, pos_xz.y) < 0.28:
+			continue
+		var cols := _get_player_colors(players, owner_id)
+		var emis: Color = cols[1]
+		var fade: float = clampf((0.98 - b_anim) / 0.18, 0.25, 1.0)
+		var rad: float = float(e.get("effect_radius", default_rad))
+		_draw_shield_radius_ring(sim, cam_focus_xz, world_size, pos_xz, rad, emis, -9999.0, fade)
 
 
 func _draw_balloon_plumbs(
@@ -1405,6 +1970,11 @@ func create_spike_orb_visual() -> Node3D:
 	light.distance_fade_begin = 72.0
 	light.distance_fade_length = 24.0
 	root_n.add_child(light)
+	root_n.set_meta("_orb_flare", flare)
+	root_n.set_meta("_orb_core", core)
+	root_n.set_meta("_orb_light", light)
+	root_n.set_meta("_orb_arcs_im", arcs_im)
+	root_n.set_meta("_orb_arc_step", -1)
 
 	return root_n
 
@@ -1417,29 +1987,32 @@ func update_spike_orb_visual(node: Node3D, _dt: float, time_sec: float = -1.0) -
 	var strobe: float = 0.85 + 0.15 * sin(t * 26.0) * cos(t * 14.3)
 	var pulse: float = 0.92 + 0.12 * sin(t * 12.5)
 
-	var flare := node.get_node_or_null("StarburstFlare") as MeshInstance3D
+	var flare := (node.get_meta("_orb_flare") if node.has_meta("_orb_flare") else node.get_node_or_null("StarburstFlare")) as MeshInstance3D
 	if flare != null:
 		var sx: float = 6.0 * pulse + 0.85 * strobe
 		var sy: float = 4.0 * pulse + 0.45 * strobe
 		flare.scale = Vector3(sx, sy, 1.0)
 
-	var core := node.get_node_or_null("CoreOrb") as MeshInstance3D
+	var core := (node.get_meta("_orb_core") if node.has_meta("_orb_core") else node.get_node_or_null("CoreOrb")) as MeshInstance3D
 	if core != null:
 		core.scale = Vector3.ONE * (0.24 + 0.05 * strobe)
 
-	var light := node.get_node_or_null("SolarLight") as OmniLight3D
+	var light := (node.get_meta("_orb_light") if node.has_meta("_orb_light") else node.get_node_or_null("SolarLight")) as OmniLight3D
 	if light != null:
 		light.light_energy = 6.2 + 2.6 * strobe
 
-	var arcs := node.get_node_or_null("CrackleArcs") as MeshInstance3D
-	if arcs != null and arcs.mesh is ImmediateMesh:
-		var im := arcs.mesh as ImmediateMesh
+	var im := (node.get_meta("_orb_arcs_im") if node.has_meta("_orb_arcs_im") else null) as ImmediateMesh
+	if im != null:
+		var arc_step: int = int(floor(t * 24.0))
+		if arc_step == int(node.get_meta("_orb_arc_step", -1)):
+			return
+		node.set_meta("_orb_arc_step", arc_step)
 		im.clear_surfaces()
 		im.surface_begin(Mesh.PRIMITIVE_LINES)
 		var col_mid := Color(0.92, 0.99, 1.0, 1.0)
 		var col_tip := Color(0.28, 0.78, 1.0, 0.95)
 		for k in range(6):
-			var seed_k: float = float(k) * 1.93 + floor(t * 24.0) * 0.71
+			var seed_k: float = float(k) * 1.93 + float(arc_step) * 0.71
 			var az: float = fmod(seed_k * 2.39996 + t * 4.2, TAU)
 			var el: float = sin(seed_k * 3.17 + t * 5.6) * 0.90
 			var reach: float = 1.05 + 0.65 * absf(sin(seed_k * 4.1 + t * 9.5))
@@ -1533,6 +2106,144 @@ func _update_spike_bursts(delta: float, world_size: float) -> void:
 				_draw_electric_arc(_line_mesh, origin, tgt, cyan_col, float(idx) * 5.1 - age * 6.0, world_size)
 		keep.append(b)
 	_spike_bursts = keep
+
+
+## Spawns a burst of 32 tiny glowing micro-repair spider bots that explode outward and swarm nearby buildings.
+func spawn_repair_bot_swarm(world_pos: Vector3, team_color: Color, target_positions: Array = []) -> void:
+	if _repair_swarm_root == null or _repair_bot_mesh == null:
+		return
+	const BOT_COUNT: int = 32
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _repair_bot_mesh
+	mm.instance_count = BOT_COUNT
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "RepairBotSwarm"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.custom_aabb = AABB(world_pos - Vector3(8.0, 4.0, 8.0), Vector3(16.0, 10.0, 16.0))
+	_repair_swarm_root.add_child(mmi)
+
+	var bots: Array[Dictionary] = []
+	var tgt_count: int = target_positions.size()
+	for i in range(BOT_COUNT):
+		var ang: float = (float(i) / float(BOT_COUNT)) * TAU + sin(float(i) * 3.17 + _time_sec) * 0.24
+		var spd: float = 2.2 + fmod(float(i) * 0.6180339, 1.0) * 2.8
+		var up_v: float = 1.6 + fmod(float(i) * 0.381966, 1.0) * 2.4
+		var has_tgt: bool = tgt_count > 0
+		var tgt_p: Vector3 = (target_positions[i % tgt_count] as Vector3) if has_tgt else (world_pos + Vector3(cos(ang) * (1.2 + spd * 0.42), 0.14, sin(ang) * (1.2 + spd * 0.42)))
+		bots.append({
+			"vel": Vector3(cos(ang) * spd, up_v, sin(ang) * spd),
+			"target": tgt_p,
+			"has_tgt": has_tgt,
+			"orbit_ang": ang,
+			"orbit_r": 0.42 + fmod(float(i) * 0.291, 1.0) * 0.68,
+			"orbit_h": -0.20 + fmod(float(i) * 0.473, 1.0) * 0.92,
+			"orbit_spd": (3.2 + fmod(float(i) * 0.71, 1.0) * 4.0) * (1.0 if (i % 2 == 0) else -1.0),
+			"phase": float(i) * 0.91,
+		})
+
+	_repair_swarms.append({
+		"node": mmi,
+		"mm": mm,
+		"origin": world_pos + Vector3(0.0, 0.24, 0.0),
+		"color": team_color.lerp(Color(0.32, 1.0, 0.64, 1.0), 0.48),
+		"targets": target_positions.duplicate(),
+		"bots": bots,
+		"age": 0.0,
+		"duration": 1.95,
+	})
+
+
+func _update_repair_swarms(delta: float, _world_size: float) -> void:
+	if _repair_swarms.is_empty():
+		return
+	var keep: Array[Dictionary] = []
+	for s in _repair_swarms:
+		var age: float = float(s["age"]) + delta
+		var dur: float = float(s["duration"])
+		var mmi := s["node"] as MultiMeshInstance3D
+		var mm := s["mm"] as MultiMesh
+		if age >= dur or mmi == null or not is_instance_valid(mmi) or mm == null:
+			if mmi != null and is_instance_valid(mmi):
+				mmi.queue_free()
+			continue
+		s["age"] = age
+		var t: float = clampf(age / dur, 0.0, 1.0)
+		var origin: Vector3 = s["origin"]
+		var col: Color = s["color"]
+		var bots: Array = s["bots"]
+
+		# Dynamic emerald-team burst glow at arrival point
+		var burst_env: float = pow(maxf(0.0, 1.0 - t * 2.2), 1.4)
+		if burst_env > 0.02:
+			var light := _acquire_light()
+			light.global_position = origin + Vector3(0.0, 0.65, 0.0)
+			light.light_color = col
+			light.light_energy = 5.5 * burst_env
+			light.omni_range = 7.5
+			light.omni_attenuation = 1.25
+
+		var fade_sc: float = 1.0 if t < 0.78 else clampf((1.0 - t) / 0.22, 0.0, 1.0)
+		for i in range(bots.size()):
+			var bd: Dictionary = bots[i]
+			var v0: Vector3 = bd["vel"]
+			var tgt: Vector3 = bd["target"]
+			var has_tgt: bool = bool(bd["has_tgt"])
+			var phase: float = float(bd["phase"])
+
+			# Phase 1: explosive outward ballistic scatter; Phase 2: swarm & weld onto building (or skitter on ground)
+			var burst_t: float = minf(age, 0.42)
+			var burst_p: Vector3 = origin + v0 * burst_t + Vector3(0.0, -4.8 * burst_t * burst_t, 0.0)
+			burst_p.y = maxf(burst_p.y, origin.y - 0.14)
+
+			var pos: Vector3 = burst_p
+			var yaw: float = atan2(v0.x, v0.z)
+			if age > 0.24:
+				var swarm_u: float = clampf((age - 0.24) / 0.36, 0.0, 1.0)
+				swarm_u = swarm_u * swarm_u * (3.0 - 2.0 * swarm_u)
+				var ang: float = float(bd["orbit_ang"]) + age * float(bd["orbit_spd"])
+				var rad: float = float(bd["orbit_r"])
+				var hop: float = absf(sin(age * 16.0 + phase)) * (0.14 if has_tgt else 0.18)
+				var dest: Vector3
+				if has_tgt:
+					dest = tgt + Vector3(cos(ang) * rad, float(bd["orbit_h"]) + hop, sin(ang) * rad)
+				else:
+					dest = tgt + Vector3(cos(ang) * (rad * 0.55), hop, sin(ang) * (rad * 0.55))
+				pos = burst_p.lerp(dest, swarm_u)
+				yaw = ang + PI * 0.5
+
+			var sc_val: float = (0.75 + 0.35 * sin(age * 22.0 + phase)) * fade_sc
+			var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * maxf(0.001, sc_val))
+			mm.set_instance_transform(i, Transform3D(basis, pos))
+
+			var spark: float = 1.0 if sin(age * 38.0 + phase * 2.1) > 0.65 else 0.0
+			var bcol: Color = col.lerp(Color(0.88, 1.0, 0.96, 1.0), 0.30 + 0.65 * spark)
+			mm.set_instance_color(i, bcol)
+
+			# Crisp micro-welding spark flashes when swarming a building
+			if has_tgt and age > 0.38 and t < 0.85 and spark > 0.5 and (i % 3 == 0):
+				var sp_dir := Vector3(cos(phase + age * 29.0), 0.75, sin(phase - age * 23.0)) * 0.28
+				_draw_line_seg(_line_mesh, pos, pos + sp_dir, Color(0.82, 1.0, 0.92, 0.92 * fade_sc), Color(col.r, col.g, col.b, 0.0))
+
+		# Expanding subtle nanobot deployment ring on the ground
+		if t < 0.65:
+			var ring_t: float = t / 0.65
+			var ring_r: float = lerpf(0.35, 2.75, pow(ring_t, 0.55))
+			var ring_a: float = (1.0 - ring_t) * 0.72
+			var rcol := Color(col.r, col.g, col.b, ring_a)
+			var segs: int = 24
+			for k in range(segs):
+				var a0: float = (float(k) / float(segs)) * TAU
+				var a1: float = (float(k + 1) / float(segs)) * TAU
+				var p0 := Vector3(origin.x + cos(a0) * ring_r, origin.y + 0.08, origin.z + sin(a0) * ring_r)
+				var p1 := Vector3(origin.x + cos(a1) * ring_r, origin.y + 0.08, origin.z + sin(a1) * ring_r)
+				_draw_line_seg(_line_mesh, p0, p1, rcol, rcol)
+
+		keep.append(s)
+	_repair_swarms = keep
 
 
 func _make_soft_puff_texture() -> ImageTexture:

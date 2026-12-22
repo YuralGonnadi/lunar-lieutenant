@@ -310,7 +310,7 @@ layout_mode = 2
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
-text = "HIGH 4K"
+text = "HIGH"
 
 [node name="RightConsolePanel" type="PanelContainer" parent="RootControl"]
 unique_name_in_owner = true
@@ -872,9 +872,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -250.0
-offset_top = -268.0
+offset_top = -325.0
 offset_right = 250.0
-offset_bottom = 268.0
+offset_bottom = 325.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_modal")
@@ -913,6 +913,22 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 15
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
 text = "ANNOUNCER AUDIO: COMMS VOICES"
+
+[node name="PauseHealthBarsBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "HEALTH BARS: ON [B]"
+
+[node name="PauseRebindHealthBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn")
+text = "HEALTH BARS HOTKEY: [B]"
 
 [node name="PauseRematchBtn" type="Button" parent="RootControl/PauseOverlay/PauseVBox"]
 unique_name_in_owner = true

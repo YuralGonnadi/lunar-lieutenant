@@ -42,6 +42,8 @@ var _opt_fog: Control = null
 var _opt_size: Control = null
 var _opt_treaty: Control = null
 var _opt_5e_units: Control = null
+var _opt_shield_panels: Control = null
+var _opt_shield_pylons: Control = null
 
 @onready var _slots_vbox: VBoxContainer = %SlotsVBox
 @onready var _setup_badge_btn: Button = %SetupBadgeBtn
@@ -223,6 +225,8 @@ func _init_default_config() -> void:
 		"treaty_rounds": 0,
 		"enable_5e_units": GameSession.enable_5e_units,
 		"geothermal_vents": GameSession.geothermal_vents,
+		"shield_panel_destruction": GameSession.shield_panel_destruction,
+		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
 		"ultra_sdfgi": ultra,
 		"players": plist,
 	}
@@ -446,7 +450,29 @@ func _build_biome_grid() -> void:
 		_biome_grid.add_child(btn)
 		_biome_buttons.append(btn)
 
-		if _preview_sim != null and _preview_sim.has_method("start_match"):
+		_pending_thumbs.append([thumb, bid, mtype])
+
+	_fill_thumbs_deferred()
+
+
+var _pending_thumbs: Array = []
+
+
+func _fill_thumbs_deferred() -> void:
+	# One thumbnail per frame so the setup screen opens instantly (no multi-second stall).
+	var jobs: Array = _pending_thumbs.duplicate()
+	_pending_thumbs.clear()
+	for job in jobs:
+		await get_tree().process_frame
+		var thumb: SectorRadar = job[0]
+		if not is_instance_valid(thumb):
+			continue
+		var bid: int = int(job[1])
+		var mtype: int = int(job[2])
+		var cached: Dictionary = _load_thumb_cache(bid)
+		if not cached.is_empty():
+			thumb.set_static_preview_images(cached["h"], cached["l"], cached["v"], 144.0, bid)
+		elif _preview_sim != null and _preview_sim.has_method("start_match"):
 			_preview_sim.start_match({
 				"seed": 71000 + bid * 137, "biome_id": bid, "map_type": mtype,
 				"world_size": 144.0, "wind_mode": 1, "turn_time_sec": 60, "fog_enabled": false, "treaty_rounds": 0,
@@ -455,7 +481,47 @@ func _build_biome_grid() -> void:
 					{"name": "P2", "kind": 1, "faction_id": 1, "color_id": 1, "team": 1},
 				],
 			})
-			thumb.set_static_preview_images(_preview_sim.get_height_fog_image().duplicate(), _preview_sim.get_liquid_image().duplicate(), _preview_sim.get_vents(), 144.0, bid)
+			var h_img: Image = _preview_sim.get_height_fog_image().duplicate()
+			var l_img: Image = _preview_sim.get_liquid_image().duplicate()
+			var vents: Variant = _preview_sim.get_vents()
+			thumb.set_static_preview_images(h_img, l_img, vents, 144.0, bid)
+			_save_thumb_cache(bid, h_img, l_img, vents)
+
+
+const THUMB_CACHE_VERSION := 1
+
+
+func _thumb_cache_path(bid: int) -> String:
+	var dll_t: int = FileAccess.get_modified_time("res://bin/libll_sim.windows.release.x86_64.dll")
+	return "user://thumb_cache_v%d_%d_p%d.bin" % [THUMB_CACHE_VERSION, dll_t, bid]
+
+
+func _pack_img(img: Image) -> Dictionary:
+	return {"w": img.get_width(), "h": img.get_height(), "f": int(img.get_format()), "d": img.get_data()}
+
+
+func _unpack_img(d: Dictionary) -> Image:
+	return Image.create_from_data(int(d["w"]), int(d["h"]), false, int(d["f"]) as Image.Format, d["d"])
+
+
+func _load_thumb_cache(bid: int) -> Dictionary:
+	var path: String = _thumb_cache_path(bid)
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var data: Variant = f.get_var()
+	if typeof(data) != TYPE_DICTIONARY or not data.has("h") or not data.has("l") or not data.has("v"):
+		return {}
+	return {"h": _unpack_img(data["h"]), "l": _unpack_img(data["l"]), "v": data["v"]}
+
+
+func _save_thumb_cache(bid: int, h_img: Image, l_img: Image, vents: Variant) -> void:
+	var f := FileAccess.open(_thumb_cache_path(bid), FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_var({"h": _pack_img(h_img), "l": _pack_img(l_img), "v": vents})
 
 
 func _build_segmented_options() -> void:
@@ -535,6 +601,32 @@ func _build_segmented_options() -> void:
 		GameSession.set_enable_5e_units(en)
 	)
 	_options_columns.add_child(_opt_5e_units)
+
+	_opt_shield_panels = SegmentedOptionRowScript.new()
+	_opt_shield_panels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_opt_shield_panels.setup("SHIELD PANELS", [
+		{"text": "SOLID", "value": false},
+		{"text": "DESTRUCTIBLE", "value": true},
+	], 1 if GameSession.shield_panel_destruction else 0, _font_display, _font_bold)
+	_opt_shield_panels.option_selected.connect(func(_i: int, val: Variant):
+		var en: bool = bool(val)
+		_config["shield_panel_destruction"] = en
+		GameSession.set_shield_panel_destruction(en)
+	)
+	_options_columns.add_child(_opt_shield_panels)
+
+	_opt_shield_pylons = SegmentedOptionRowScript.new()
+	_opt_shield_pylons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_opt_shield_pylons.setup("SHIELD PYLONS", [
+		{"text": "SOLID", "value": false},
+		{"text": "DESTRUCTIBLE", "value": true},
+	], 1 if GameSession.destructible_shield_pylons else 0, _font_display, _font_bold)
+	_opt_shield_pylons.option_selected.connect(func(_i: int, val: Variant):
+		var en: bool = bool(val)
+		_config["destructible_shield_pylons"] = en
+		GameSession.set_destructible_shield_pylons(en)
+	)
+	_options_columns.add_child(_opt_shield_pylons)
 
 
 func _active_player_count() -> int:
@@ -787,13 +879,17 @@ func _refresh_sector_controls() -> void:
 		_opt_treaty.set_selected_value(int(_config["treaty_rounds"]))
 	if _opt_5e_units != null:
 		_opt_5e_units.set_selected_value(bool(_config.get("enable_5e_units", GameSession.enable_5e_units)))
+	if _opt_shield_panels != null:
+		_opt_shield_panels.set_selected_value(bool(_config.get("shield_panel_destruction", GameSession.shield_panel_destruction)))
+	if _opt_shield_pylons != null:
+		_opt_shield_pylons.set_selected_value(bool(_config.get("destructible_shield_pylons", GameSession.destructible_shield_pylons)))
 
 	var geo: bool = bool(_config.get("geothermal_vents", GameSession.geothermal_vents))
 	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % ("GEOTHERMAL" if geo else "POOLS")
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if geo else Color(0.50, 0.28, 0.78))
 
 	var ultra: bool = bool(_config["ultra_sdfgi"])
-	_graphics_toggle_btn.text = "GRAPHICS: ULTRA RTX 4K" if ultra else "GRAPHICS: HIGH 4K"
+	_graphics_toggle_btn.text = "GRAPHICS: ULTRA" if ultra else "GRAPHICS: HIGH"
 	UIThemeFX.apply_candy_pill_button(_graphics_toggle_btn, Color(0.18, 0.72, 0.44) if ultra else Color(0.32, 0.42, 0.60))
 
 	_refresh_live_terrain_preview()
@@ -842,6 +938,8 @@ func _on_launch_pressed() -> void:
 	AudioController.play_global_voice_cue(get_tree(), voice_path, "launch_confirm", 0.92)
 	_config["enable_5e_units"] = GameSession.enable_5e_units
 	_config["geothermal_vents"] = GameSession.geothermal_vents
+	_config["shield_panel_destruction"] = GameSession.shield_panel_destruction
+	_config["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
 	GameSession.match_config = _config.duplicate(true)
 	GameSession.ultra_sdfgi = bool(_config.get("ultra_sdfgi", false))
 	if GameSession.voice_mode == GameSession.VOICE_MODE_COMMS and DisplayServer.get_name() != "headless" and ResourceLoader.exists(voice_path):

@@ -1,23 +1,33 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=6 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_55a1b"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair.tres" id="2_m17w7"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_spinner.tres" id="3_psw4q"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_psw4q"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair.tres" id="2_bcaap"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_a.tres" id="3_b74dr"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_b.tres" id="4_gvkyo"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_jets.tres" id="5_ehu2w"]
 
 [node name="Repair" type="Node3D"]
-script = ExtResource("1_55a1b")
-unit_role = "projectile"
+script = ExtResource("1_psw4q")
+unit_role = "repair_drone"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_m17w7")
+mesh = ExtResource("2_bcaap")
 
-[node name="CoreGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
-light_energy = 0.9
-light_volumetric_fog_energy = 0.55
+[node name="LegSetA" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_b74dr")
+
+[node name="LegSetB" type="MeshInstance3D" parent="."]
+mesh = ExtResource("4_gvkyo")
+
+[node name="JetpackFlames" type="MeshInstance3D" parent="."]
+visible = false
+cast_shadow = 0
+mesh = ExtResource("5_ehu2w")
+
+[node name="CalibratedGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24, 0)
+light_energy = 1.05
+light_volumetric_fog_energy = 0.35
 omni_range = 2.6
 omni_attenuation = 1.5
-
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.06, 0)
-mesh = ExtResource("3_psw4q")

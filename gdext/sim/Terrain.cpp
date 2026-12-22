@@ -12,29 +12,94 @@ static float hash2D(int x, int z, uint32_t seed) {
     return static_cast<float>(h & 0xFFFFu) / 65535.0f;
 }
 
-// Seamless periodic value noise on a period-P torus
-static float periodicNoise(float u, float v, int period, uint32_t seed) {
-    float fx = u * period;
-    float fy = v * period;
-    int x0 = static_cast<int>(std::floor(fx));
-    int y0 = static_cast<int>(std::floor(fy));
-    float tx = fx - x0;
-    float ty = fy - y0;
-    tx = tx * tx * (3.0f - 2.0f * tx);
-    ty = ty * ty * (3.0f - 2.0f * ty);
+struct PeriodicAxisLUT {
+    int i0[Terrain::GRID];
+    int i1[Terrain::GRID];
+    float t[Terrain::GRID];
+};
 
+static PeriodicAxisLUT buildPeriodicAxisLUT(int period) {
+    PeriodicAxisLUT lut{};
     auto modP = [period](int k) {
         int r = k % period;
         return r < 0 ? r + period : r;
     };
-    int ix0 = modP(x0), ix1 = modP(x0 + 1);
-    int iy0 = modP(y0), iy1 = modP(y0 + 1);
+    for (int i = 0; i < Terrain::GRID; ++i) {
+        float u = static_cast<float>(i) / Terrain::GRID;
+        float f = u * period;
+        int k0 = static_cast<int>(std::floor(f));
+        float tx = f - k0;
+        lut.t[i] = tx * tx * (3.0f - 2.0f * tx);
+        lut.i0[i] = modP(k0);
+        lut.i1[i] = modP(k0 + 1);
+    }
+    return lut;
+}
 
-    float a = hash2D(ix0, iy0, seed);
-    float b = hash2D(ix1, iy0, seed);
-    float c = hash2D(ix0, iy1, seed);
-    float d = hash2D(ix1, iy1, seed);
-    return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty);
+template <int Period>
+struct PeriodicNoiseGrid {
+    float val[Period * Period];
+
+    PeriodicNoiseGrid(uint32_t seed) {
+        for (int z = 0; z < Period; ++z) {
+            int row = z * Period;
+            for (int x = 0; x < Period; ++x) {
+                val[row + x] = hash2D(x, z, seed);
+            }
+        }
+    }
+
+    inline float sample(int ix, int iz, const PeriodicAxisLUT& lut) const {
+        int ix0 = lut.i0[ix], ix1 = lut.i1[ix];
+        const float* r0 = val + lut.i0[iz] * Period;
+        const float* r1 = val + lut.i1[iz] * Period;
+        float tx = lut.t[ix];
+        float ty = lut.t[iz];
+        return lerpf(lerpf(r0[ix0], r0[ix1], tx), lerpf(r1[ix0], r1[ix1], tx), ty);
+    }
+};
+
+void Terrain::markAllFlowTilesActive() {
+    waterTileActive_.fill(1);
+    poolTileActive_.fill(1);
+    waterAnyActive_ = true;
+    poolAnyActive_ = true;
+}
+
+void Terrain::markFlowTilesRadius(float cx, float cz, float radius) {
+    float cs = cellSize();
+    int cellR = static_cast<int>(std::ceil(radius / cs)) + TILE_SIZE;
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    int tileR = (cellR + TILE_SIZE - 1) / TILE_SIZE + 1;
+    if (tileR * 2 + 1 >= TILE_GRID) {
+        markAllFlowTilesActive();
+        return;
+    }
+    int btx = (wrapIdx(baseX) / TILE_SIZE);
+    int btz = (wrapIdx(baseZ) / TILE_SIZE);
+    for (int dtz = -tileR; dtz <= tileR; ++dtz) {
+        int tz = (btz + dtz) & (TILE_GRID - 1);
+        int row = tz * TILE_GRID;
+        for (int dtx = -tileR; dtx <= tileR; ++dtx) {
+            int tx = (btx + dtx) & (TILE_GRID - 1);
+            waterTileActive_[row + tx] = 1;
+            poolTileActive_[row + tx] = 1;
+        }
+    }
+    waterAnyActive_ = true;
+    poolAnyActive_ = true;
+}
+
+void Terrain::recomputeMaxSurfaceHeight() {
+    float maxH = -100.0f;
+    for (int i = 0; i < GRID * GRID; ++i) {
+        float s = heights[i] + std::max(waterDepth[i], poolDepth[i]);
+        if (s > maxH) maxH = s;
+    }
+    maxSurfaceHeight = maxH;
 }
 
 void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::string& name, int mapArchetype, bool geothermalVents) {
@@ -73,22 +138,36 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
 
     // Multi-octave periodic relief tailored per planet & terrain archetype:
     // broad playable basins/plateaus with intentional tactical ridges (cut choppy mid/high-freq bumps)
+    const float cs = cellSize();
+    static const PeriodicAxisLUT lut3 = buildPeriodicAxisLUT(3);
+    static const PeriodicAxisLUT lut4 = buildPeriodicAxisLUT(4);
+    static const PeriodicAxisLUT lut5 = buildPeriodicAxisLUT(5);
+    static const PeriodicAxisLUT lut6 = buildPeriodicAxisLUT(6);
+    static const PeriodicAxisLUT lut12 = buildPeriodicAxisLUT(12);
+    static const PeriodicAxisLUT lut24 = buildPeriodicAxisLUT(24);
+    const PeriodicNoiseGrid<3> gridN1(seed + 11);
+    const PeriodicNoiseGrid<6> gridN2(seed + 29);
+    const PeriodicNoiseGrid<12> gridN3(seed + 53);
+    const PeriodicNoiseGrid<24> gridN4(seed + 97);
+    const PeriodicNoiseGrid<4> gridRidge(seed + 131);
+    const PeriodicNoiseGrid<4> gridIsl(seed + 211);
+    const PeriodicNoiseGrid<5> gridDome(seed + 401);
     for (int iz = 0; iz < GRID; ++iz) {
         float v = static_cast<float>(iz) / GRID;
-        float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+        float wz = (static_cast<float>(iz) + 0.5f) * cs;
         for (int ix = 0; ix < GRID; ++ix) {
             float u = static_cast<float>(ix) / GRID;
-            float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-            float n1 = periodicNoise(u, v, 3, seed + 11) * 2.0f - 1.0f;
-            float n2 = periodicNoise(u, v, 6, seed + 29) * 2.0f - 1.0f;
-            float n3 = periodicNoise(u, v, 12, seed + 53) * 2.0f - 1.0f;
-            float n4 = periodicNoise(u, v, 24, seed + 97) * 2.0f - 1.0f;
-            float ridge = 1.0f - std::abs(periodicNoise(u, v, 4, seed + 131) * 2.0f - 1.0f);
+            float wx = (static_cast<float>(ix) + 0.5f) * cs;
+            float n1 = gridN1.sample(ix, iz, lut3) * 2.0f - 1.0f;
+            float n2 = gridN2.sample(ix, iz, lut6) * 2.0f - 1.0f;
+            float n3 = gridN3.sample(ix, iz, lut12) * 2.0f - 1.0f;
+            float n4 = gridN4.sample(ix, iz, lut24) * 2.0f - 1.0f;
+            float ridge = 1.0f - std::abs(gridRidge.sample(ix, iz, lut4) * 2.0f - 1.0f);
             float h = n1 * 1.65f + n2 * 0.62f + n3 * 0.18f + n4 * 0.05f + (ridge * ridge - 0.38f) * 1.35f - 0.10f;
 
             if (mapType == 1) {
                 // ARCHIPELAGO: broad flat islands rising cleanly from basins
-                float isl = periodicNoise(u, v, 4, seed + 211);
+                float isl = gridIsl.sample(ix, iz, lut4);
                 float islandLift = smoothstep(0.42f, 0.62f, isl) * 2.35f;
                 h = -1.58f + islandLift + n2 * 0.26f + n3 * 0.08f + n4 * 0.03f;
             } else if (mapType == 2) {
@@ -190,7 +269,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                 else h = h * 1.05f + (ridge * 0.42f);
             } else if (biomeId == 13) {
                 // 13: CERES - Flat carbonate lowlands punctured by bright cryo-volcanic domes
-                float domeNoise = periodicNoise(u, v, 5, seed + 401);
+                float domeNoise = gridDome.sample(ix, iz, lut5);
                 float dome = smoothstep(0.66f, 0.88f, domeNoise) * 1.45f;
                 h = h * 0.70f + dome;
             } else if (biomeId == 14) {
@@ -221,18 +300,49 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         float depth = (c < 4) ? rng.range(1.45f, 2.15f)
                               : (extraLuna ? rng.range(0.55f, 1.00f) : rng.range(0.45f, 1.00f));
         float rimMul = extraLuna ? 0.30f : 0.24f;
-        for (int iz = 0; iz < GRID; ++iz) {
-            float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
-            float dz = wrapDelta(cz, wz, worldSize);
-            if (std::abs(dz) > rad * 1.45f) continue;
-            for (int ix = 0; ix < GRID; ++ix) {
-                float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-                float dx = wrapDelta(cx, wx, worldSize);
-                float d = std::sqrt(dx * dx + dz * dz) / rad;
-                if (d < 1.38f) {
-                    float bowl = (d < 1.0f) ? -depth * smoothstep(1.0f, 0.25f, d) : 0.0f;
-                    float rim = depth * rimMul * std::exp(-((d - 1.0f) * (d - 1.0f)) / 0.038f);
-                    heights[iz * GRID + ix] += bowl + rim;
+        float maxR = rad * 1.38f;
+        float maxR2 = maxR * maxR * 1.0002f;
+        int cellR = static_cast<int>(std::ceil(rad * 1.45f / cs)) + 1;
+        int baseX = static_cast<int>(cx / cs);
+        int baseZ = static_cast<int>(cz / cs);
+        if (cellR * 2 + 1 < GRID) {
+            for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+                int iz = wrapIdx(baseZ + dzIdx);
+                float wz = (static_cast<float>(iz) + 0.5f) * cs;
+                float dz = wrapDelta(cz, wz, worldSize);
+                if (std::abs(dz) > rad * 1.45f) continue;
+                int row = iz * GRID;
+                for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                    int ix = wrapIdx(baseX + dxIdx);
+                    float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                    float dx = wrapDelta(cx, wx, worldSize);
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 > maxR2) continue;
+                    float d = std::sqrt(d2) / rad;
+                    if (d < 1.38f) {
+                        float bowl = (d < 1.0f) ? -depth * smoothstep(1.0f, 0.25f, d) : 0.0f;
+                        float rim = depth * rimMul * std::exp(-((d - 1.0f) * (d - 1.0f)) / 0.038f);
+                        heights[row + ix] += bowl + rim;
+                    }
+                }
+            }
+        } else {
+            for (int iz = 0; iz < GRID; ++iz) {
+                float wz = (static_cast<float>(iz) + 0.5f) * cs;
+                float dz = wrapDelta(cz, wz, worldSize);
+                if (std::abs(dz) > rad * 1.45f) continue;
+                int row = iz * GRID;
+                for (int ix = 0; ix < GRID; ++ix) {
+                    float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                    float dx = wrapDelta(cx, wx, worldSize);
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 > maxR2) continue;
+                    float d = std::sqrt(d2) / rad;
+                    if (d < 1.38f) {
+                        float bowl = (d < 1.0f) ? -depth * smoothstep(1.0f, 0.25f, d) : 0.0f;
+                        float rim = depth * rimMul * std::exp(-((d - 1.0f) * (d - 1.0f)) / 0.038f);
+                        heights[row + ix] += bowl + rim;
+                    }
                 }
             }
         }
@@ -259,28 +369,45 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         float crestH = mtnRng.range(3.2f, 5.0f);
         float benchH = crestH * mtnRng.range(0.48f, 0.58f);
 
-        auto distToSegToroidal = [&](float px, float pz, float ax, float az, float bx, float bz) -> float {
-            float abx = wrapDelta(ax, bx, worldSize);
-            float abz = wrapDelta(az, bz, worldSize);
-            float apx = wrapDelta(ax, px, worldSize);
-            float apz = wrapDelta(az, pz, worldSize);
-            float ab2 = abx * abx + abz * abz;
-            float proj = (ab2 > 1e-4f) ? clampf((apx * abx + apz * abz) / ab2, 0.0f, 1.0f) : 0.0f;
-            float cx = apx - abx * proj;
-            float cz = apz - abz * proj;
-            return std::sqrt(cx * cx + cz * cz);
-        };
+        // Hoist invariant ridge segment vectors & squared lengths outside the 128x128 loop
+        const float ab1x = wrapDelta(sx, mx0, worldSize);
+        const float ab1z = wrapDelta(sz, mz0, worldSize);
+        const float ab1_2 = ab1x * ab1x + ab1z * ab1z;
+        const float ab2x = wrapDelta(mx0, ex, worldSize);
+        const float ab2z = wrapDelta(mz0, ez, worldSize);
+        const float ab2_2 = ab2x * ab2x + ab2z * ab2z;
+        const float skirtW2 = skirtW * skirtW * 1.0002f;
+        const float ridgeXBound1 = std::abs(ab1x) + skirtW + 1.0f;
+        const float ridgeXBound2 = std::abs(ab2x) + skirtW + 1.0f;
+        const float ridgeZBound1 = std::abs(ab1z) + skirtW + 1.0f;
+        const float ridgeZBound2 = std::abs(ab2z) + skirtW + 1.0f;
 
         for (int iz = 0; iz < GRID; ++iz) {
-            float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float ap1z = wrapDelta(sz, wz, worldSize);
+            float ap2z = wrapDelta(mz0, wz, worldSize);
+            if (std::abs(ap1z) > ridgeZBound1 && std::abs(ap2z) > ridgeZBound2) continue;
+            int row = iz * GRID;
             for (int ix = 0; ix < GRID; ++ix) {
-                float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-                float d = std::min(
-                    distToSegToroidal(wx, wz, sx, sz, mx0, mz0),
-                    distToSegToroidal(wx, wz, mx0, mz0, ex, ez)
-                );
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                float ap1x = wrapDelta(sx, wx, worldSize);
+                float ap2x = wrapDelta(mx0, wx, worldSize);
+                if (std::abs(ap1x) > ridgeXBound1 && std::abs(ap2x) > ridgeXBound2) continue;
+                float proj1 = (ab1_2 > 1e-4f) ? clampf((ap1x * ab1x + ap1z * ab1z) / ab1_2, 0.0f, 1.0f) : 0.0f;
+                float c1x = ap1x - ab1x * proj1;
+                float c1z = ap1z - ab1z * proj1;
+                float d1_2 = c1x * c1x + c1z * c1z;
+
+                float proj2 = (ab2_2 > 1e-4f) ? clampf((ap2x * ab2x + ap2z * ab2z) / ab2_2, 0.0f, 1.0f) : 0.0f;
+                float c2x = ap2x - ab2x * proj2;
+                float c2z = ap2z - ab2z * proj2;
+                float d2_2 = c2x * c2x + c2z * c2z;
+
+                float d2 = std::min(d1_2, d2_2);
+                if (d2 >= skirtW2) continue;
+                float d = std::sqrt(d2);
                 if (d < skirtW) {
-                    float curH = heights[iz * GRID + ix];
+                    float curH = heights[row + ix];
                     float targetH = curH;
                     if (d <= crestW) {
                         targetH = crestH;
@@ -293,7 +420,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                         float t = smoothstep(skirtW, benchW, d);
                         targetH = lerpf(curH, benchH, t);
                     }
-                    heights[iz * GRID + ix] = std::max(curH, targetH);
+                    heights[row + ix] = std::max(curH, targetH);
                 }
             }
         }
@@ -308,29 +435,70 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         float skirtR = shelfR + mtnRng.range(2.8f, 4.2f) * mapScale;
         float topH = clampf(heightAt(mx, mz), -0.2f, 1.2f) + mtnRng.range(2.4f, 3.9f);
         float shelfH = topH * 0.54f;
-        for (int iz = 0; iz < GRID; ++iz) {
-            float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
-            float dz = wrapDelta(mz, wz, worldSize);
-            if (std::abs(dz) > skirtR) continue;
-            for (int ix = 0; ix < GRID; ++ix) {
-                float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-                float dx = wrapDelta(mx, wx, worldSize);
-                float d = std::sqrt(dx * dx + dz * dz);
-                if (d < skirtR) {
-                    float curH = heights[iz * GRID + ix];
-                    float targetH = curH;
-                    if (d <= flatR) {
-                        targetH = topH;
-                    } else if (d <= flatR + 1.8f * mapScale) {
-                        float t = smoothstep(flatR + 1.8f * mapScale, flatR, d);
-                        targetH = lerpf(shelfH, topH, t);
-                    } else if (d <= shelfR) {
-                        targetH = shelfH;
-                    } else {
-                        float t = smoothstep(skirtR, shelfR, d);
-                        targetH = lerpf(curH, shelfH, t);
+        float skirtR2 = skirtR * skirtR * 1.0002f;
+        int cellR = static_cast<int>(std::ceil(skirtR / cs)) + 1;
+        int baseX = static_cast<int>(mx / cs);
+        int baseZ = static_cast<int>(mz / cs);
+        if (cellR * 2 + 1 < GRID) {
+            for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+                int iz = wrapIdx(baseZ + dzIdx);
+                float wz = (static_cast<float>(iz) + 0.5f) * cs;
+                float dz = wrapDelta(mz, wz, worldSize);
+                if (std::abs(dz) > skirtR) continue;
+                int row = iz * GRID;
+                for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                    int ix = wrapIdx(baseX + dxIdx);
+                    float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                    float dx = wrapDelta(mx, wx, worldSize);
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 >= skirtR2) continue;
+                    float d = std::sqrt(d2);
+                    if (d < skirtR) {
+                        float curH = heights[row + ix];
+                        float targetH = curH;
+                        if (d <= flatR) {
+                            targetH = topH;
+                        } else if (d <= flatR + 1.8f * mapScale) {
+                            float t = smoothstep(flatR + 1.8f * mapScale, flatR, d);
+                            targetH = lerpf(shelfH, topH, t);
+                        } else if (d <= shelfR) {
+                            targetH = shelfH;
+                        } else {
+                            float t = smoothstep(skirtR, shelfR, d);
+                            targetH = lerpf(curH, shelfH, t);
+                        }
+                        heights[row + ix] = std::max(curH, targetH);
                     }
-                    heights[iz * GRID + ix] = std::max(curH, targetH);
+                }
+            }
+        } else {
+            for (int iz = 0; iz < GRID; ++iz) {
+                float wz = (static_cast<float>(iz) + 0.5f) * cs;
+                float dz = wrapDelta(mz, wz, worldSize);
+                if (std::abs(dz) > skirtR) continue;
+                int row = iz * GRID;
+                for (int ix = 0; ix < GRID; ++ix) {
+                    float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                    float dx = wrapDelta(mx, wx, worldSize);
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 >= skirtR2) continue;
+                    float d = std::sqrt(d2);
+                    if (d < skirtR) {
+                        float curH = heights[row + ix];
+                        float targetH = curH;
+                        if (d <= flatR) {
+                            targetH = topH;
+                        } else if (d <= flatR + 1.8f * mapScale) {
+                            float t = smoothstep(flatR + 1.8f * mapScale, flatR, d);
+                            targetH = lerpf(shelfH, topH, t);
+                        } else if (d <= shelfR) {
+                            targetH = shelfH;
+                        } else {
+                            float t = smoothstep(skirtR, shelfR, d);
+                            targetH = lerpf(curH, shelfH, t);
+                        }
+                        heights[row + ix] = std::max(curH, targetH);
+                    }
                 }
             }
         }
@@ -358,17 +526,26 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     for (auto& sp : spawnPoints) {
         float padH = clampf(heightAt(sp.x, sp.y), WATER_LEVEL + 0.75f, 1.8f);
         float padR = 7.2f;
-        for (int iz = 0; iz < GRID; ++iz) {
-            float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+        float padR2 = padR * padR * 1.0002f;
+        int cellR = static_cast<int>(std::ceil(padR / cs)) + 1;
+        int baseX = static_cast<int>(sp.x / cs);
+        int baseZ = static_cast<int>(sp.y / cs);
+        for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
             float dz = wrapDelta(sp.y, wz, worldSize);
             if (std::abs(dz) > padR) continue;
-            for (int ix = 0; ix < GRID; ++ix) {
-                float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+            int row = iz * GRID;
+            for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
                 float dx = wrapDelta(sp.x, wx, worldSize);
-                float d = std::sqrt(dx * dx + dz * dz);
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= padR2) continue;
+                float d = std::sqrt(d2);
                 if (d < padR) {
                     float t = smoothstep(padR, 3.2f, d);
-                    heights[iz * GRID + ix] = lerpf(heights[iz * GRID + ix], padH, t * 0.96f);
+                    heights[row + ix] = lerpf(heights[row + ix], padH, t * 0.96f);
                 }
             }
         }
@@ -384,12 +561,27 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     while (static_cast<int>(vents.size()) < targetVents && attempts++ < 600) {
         Vec2 cand{rng.range(0.0f, worldSize), rng.range(0.0f, worldSize)};
         if (attempts < 280 && heightAt(cand.x, cand.y) < WATER_LEVEL - 0.15f) continue;
+
+        // Vary Energy Pool sizes organically from 0.5x to 2.0x (stratified so every planet has small, medium & large pools)
+        float poolScale = 1.0f;
+        if (!geothermalVents) {
+            int bucket = static_cast<int>(vents.size()) % 3;
+            if (bucket == 0) poolScale = rng.range(0.50f, 0.88f);
+            else if (bucket == 1) poolScale = rng.range(0.88f, 1.38f);
+            else poolScale = rng.range(1.38f, 2.00f);
+            // Fall back slightly on late attempts on small maps so targetVents still places cleanly
+            if (attempts > 420 && poolScale > 1.35f) poolScale = rng.range(0.65f, 1.25f);
+        }
+        float candBasinR = geothermalVents ? 3.0f : (3.80f * poolScale);
+        float reqSpawnDist = std::max(minSpawnDist, candBasinR + 6.5f);
+
         bool ok = true;
         for (const auto& sp : spawnPoints) {
-            if (wrapDist2D(cand, sp, worldSize) < minSpawnDist) { ok = false; break; }
+            if (wrapDist2D(cand, sp, worldSize) < reqSpawnDist) { ok = false; break; }
         }
         for (const auto& v : vents) {
-            if (wrapDist2D(cand, v.pos, worldSize) < minVentDist) { ok = false; break; }
+            float reqVentDist = std::max(minVentDist, candBasinR + v.radius * 1.35f + 3.0f);
+            if (wrapDist2D(cand, v.pos, worldSize) < reqVentDist) { ok = false; break; }
         }
         if (ok) {
             if (geothermalVents) {
@@ -398,18 +590,27 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                 float rimH = baseH + 0.62f;
                 float throatH = baseH + 0.08f;
                 float outerR = 5.4f;
+                float outerR2 = outerR * outerR * 1.0002f;
                 float rimR = 2.15f;
                 float throatR = 1.15f;
-                for (int iz = 0; iz < GRID; ++iz) {
-                    float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+                int cellR = static_cast<int>(std::ceil(outerR / cs)) + 1;
+                int baseX = static_cast<int>(cand.x / cs);
+                int baseZ = static_cast<int>(cand.y / cs);
+                for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+                    int iz = wrapIdx(baseZ + dzIdx);
+                    float wz = (static_cast<float>(iz) + 0.5f) * cs;
                     float dz = wrapDelta(cand.y, wz, worldSize);
                     if (std::abs(dz) > outerR) continue;
-                    for (int ix = 0; ix < GRID; ++ix) {
-                        float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+                    int row = iz * GRID;
+                    for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                        int ix = wrapIdx(baseX + dxIdx);
+                        float wx = (static_cast<float>(ix) + 0.5f) * cs;
                         float dx = wrapDelta(cand.x, wx, worldSize);
-                        float d = std::sqrt(dx * dx + dz * dz);
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 >= outerR2) continue;
+                        float d = std::sqrt(d2);
                         if (d < outerR) {
-                            int idx = iz * GRID + ix;
+                            int idx = row + ix;
                             float tBlend = smoothstep(outerR, rimR + 0.8f, d);
                             float targetH = baseH;
                             if (d < throatR) {
@@ -432,34 +633,60 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                 }
                 vents.push_back({cand, 3.0f, 1.0f});
             } else {
-                // Dry rim collar safely above WATER_LEVEL + 0.55f, dipping -0.95f below the rim into a broad Energy Pool basin.
+                // Dry rim collar safely above WATER_LEVEL + 0.55f, dipping into an organic oval Energy Pool basin (0.5x..2.0x size).
+                float scaleT = clampf((poolScale - 0.5f) / 1.5f, 0.0f, 1.0f);
                 float rimH = clampf(heightAt(cand.x, cand.y), WATER_LEVEL + 0.62f, 1.10f);
-                float basinFloorH = rimH - 0.95f;
-                float poolSurfH = rimH - 0.18f;
-                float outerR = 6.5f;
-                float collarOuterR = 5.0f;
-                float basinR = 3.2f;
-                float flatFloorR = 2.2f;
-                for (int iz = 0; iz < GRID; ++iz) {
-                    float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+                float basinFloorH = rimH - lerpf(1.14f, 0.94f, scaleT);
+                float poolSurfH = rimH - lerpf(0.11f, 0.18f, scaleT);
+                float poolYaw = rng.range(0.0f, TAU);
+                float aspect = rng.range(1.16f, 1.36f);
+                float sqrtAspect = std::sqrt(aspect);
+                float invSqrtAspect = 1.0f / sqrtAspect;
+                float lobePhase1 = rng.range(0.0f, TAU);
+                float lobePhase2 = rng.range(0.0f, TAU);
+                float cosYaw = std::cos(poolYaw);
+                float sinYaw = std::sin(poolYaw);
+                float basinR = 3.80f * poolScale;
+                float flatFloorR = 1.55f * poolScale;
+                float collarOuterR = basinR + 1.45f + 0.35f * poolScale;
+                float outerR = collarOuterR + 2.0f;
+                float outerR2 = outerR * outerR * 1.0002f;
+                int cellR = static_cast<int>(std::ceil(outerR / cs)) + 1;
+                int baseX = static_cast<int>(cand.x / cs);
+                int baseZ = static_cast<int>(cand.y / cs);
+                for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+                    int iz = wrapIdx(baseZ + dzIdx);
+                    float wz = (static_cast<float>(iz) + 0.5f) * cs;
                     float dz = wrapDelta(cand.y, wz, worldSize);
                     if (std::abs(dz) > outerR) continue;
-                    for (int ix = 0; ix < GRID; ++ix) {
-                        float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+                    int row = iz * GRID;
+                    for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                        int ix = wrapIdx(baseX + dxIdx);
+                        float wx = (static_cast<float>(ix) + 0.5f) * cs;
                         float dx = wrapDelta(cand.x, wx, worldSize);
-                        float d = std::sqrt(dx * dx + dz * dz);
-                        if (d < outerR) {
-                            int idx = iz * GRID + ix;
-                            float tOuter = smoothstep(outerR, collarOuterR, d);
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 >= outerR2) continue;
+                        float lx = dx * cosYaw + dz * sinYaw;
+                        float lz = -dx * sinYaw + dz * cosYaw;
+                        float ex = lx * invSqrtAspect;
+                        float ez = lz * sqrtAspect;
+                        float eDist = std::sqrt(ex * ex + ez * ez);
+                        float ang = std::atan2(ez, ex);
+                        // Gentle low-order organic oval curvature (never high-freq aliased onto the 128x128 grid!)
+                        float lobe = 1.0f + 0.055f * std::sin(ang * 2.0f + lobePhase1) + 0.035f * std::cos(ang * 3.0f + lobePhase2);
+                        float effD = eDist / lobe;
+                        if (effD < collarOuterR + 1.5f) {
+                            int idx = row + ix;
+                            float tOuter = smoothstep(collarOuterR + 1.5f, collarOuterR, effD);
                             float targetH = rimH;
-                            if (d < flatFloorR) {
+                            if (effD < flatFloorR) {
                                 targetH = basinFloorH;
-                            } else if (d < basinR) {
-                                float wallT = smoothstep(flatFloorR, basinR, d);
+                            } else if (effD < basinR) {
+                                float wallT = smoothstep(flatFloorR, basinR, effD);
                                 targetH = lerpf(basinFloorH, rimH, wallT);
                             }
                             heights[idx] = lerpf(heights[idx], targetH, tOuter);
-                            if (d < basinR + 0.6f) {
+                            if (effD < basinR + 0.6f) {
                                 inPoolMask[idx] = 1;
                                 waterDepth[idx] = 0.0f;
                                 poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
@@ -467,7 +694,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
                         }
                     }
                 }
-                vents.push_back({cand, 3.0f, 1.0f});
+                vents.push_back({cand, 3.0f * poolScale, 1.0f});
             }
         }
     }
@@ -488,6 +715,9 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     basePoolDepth = poolDepth;
     waterDirty = true;
     waterFlowTimer = 0.0f;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
+    markAllFlowTilesActive();
 }
 
 void Terrain::resetDamage() {
@@ -497,6 +727,9 @@ void Terrain::resetDamage() {
     scorch.fill(0.0f);
     waterDirty = true;
     waterFlowTimer = 0.0f;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
+    markAllFlowTilesActive();
 }
 
 float Terrain::heightAt(float x, float z) const {
@@ -555,75 +788,201 @@ float Terrain::poolDepthAt(float x, float z) const {
 }
 
 float Terrain::liquidSurfaceAt(float x, float z) const {
-    return heightAt(x, z) + std::max(waterDepthAt(x, z), poolDepthAt(x, z));
+    float wx = wrapCoord(x, worldSize);
+    float wz = wrapCoord(z, worldSize);
+    float cs = cellSize();
+    float gx = wx / cs - 0.5f;
+    float gz = wz / cs - 0.5f;
+    int ix = static_cast<int>(std::floor(gx));
+    int iz = static_cast<int>(std::floor(gz));
+    float tx = gx - ix;
+    float tz = gz - iz;
+    int x0 = wrapIdx(ix), x1 = wrapIdx(ix + 1);
+    int z0 = wrapIdx(iz) * GRID, z1 = wrapIdx(iz + 1) * GRID;
+    int i00 = z0 + x0, i10 = z0 + x1, i01 = z1 + x0, i11 = z1 + x1;
+    float h = lerpf(lerpf(heights[i00], heights[i10], tx),
+                    lerpf(heights[i01], heights[i11], tx), tz);
+    float w = lerpf(lerpf(waterDepth[i00], waterDepth[i10], tx),
+                    lerpf(waterDepth[i01], waterDepth[i11], tx), tz);
+    float p = lerpf(lerpf(poolDepth[i00], poolDepth[i10], tx),
+                    lerpf(poolDepth[i01], poolDepth[i11], tx), tz);
+    return h + std::max(w, p);
 }
 
-void Terrain::stepWaterFlow(float dt, int subSteps) {
-    if (subSteps <= 0) return;
-    static constexpr int DX[8] = {1, -1, 0, 0, 1, -1, 1, -1};
-    static constexpr int DZ[8] = {0, 0, 1, -1, 1, 1, -1, -1};
+bool Terrain::stepWaterFlow(float dt, int subSteps) {
+    if (subSteps <= 0) return false;
+    if (!waterAnyActive_ && !poolAnyActive_) return false;
     static constexpr float WT[8] = {1.0f, 1.0f, 1.0f, 1.0f, 0.5f, 0.5f, 0.5f, 0.5f};
     constexpr float INV_WT_SUM = 1.0f / 6.0f;
 
-    std::vector<float> delta(GRID * GRID, 0.0f);
-    float baseRate = clampf(dt * 14.0f, 0.20f, 0.55f);
-    bool moved = false;
+    float baseRate = clampf(dt * 14.0f, 0.0f, 0.55f);
+    if (baseRate <= 0.0f) return false;
 
-    auto stepLayer = [&](std::array<float, GRID * GRID>& liq, float rate) {
+    auto stepLayer = [&](std::array<float, GRID * GRID>& liq,
+                         std::array<uint8_t, TILE_GRID * TILE_GRID>& tileActive,
+                         bool& anyActive,
+                         float rate) -> bool {
+        if (!anyActive) return false;
+        bool layerMoved = false;
         for (int step = 0; step < subSteps; ++step) {
-            std::fill(delta.begin(), delta.end(), 0.0f);
-            bool stepMoved = false;
-            for (int iz = 0; iz < GRID; ++iz) {
-                int row = iz * GRID;
-                for (int ix = 0; ix < GRID; ++ix) {
-                    int i = row + ix;
-                    float wi = liq[i];
-                    if (wi <= 1e-5f) continue;
-                    float surfI = heights[i] + wi;
-                    float outFlow[8];
-                    float totalOut = 0.0f;
-                    for (int n = 0; n < 8; ++n) {
-                        int jx = (ix + DX[n]) & (GRID - 1);
-                        int jz = (iz + DZ[n]) & (GRID - 1);
-                        int j = jz * GRID + jx;
-                        float diff = surfI - (heights[j] + liq[j]);
-                        if (diff > 1e-4f) {
-                            float f = diff * WT[n] * INV_WT_SUM * rate;
-                            outFlow[n] = f;
-                            totalOut += f;
-                        } else {
-                            outFlow[n] = 0.0f;
+            if (!anyActive) break;
+            touchedTileMask_.fill(0);
+            nextTileActive_.fill(0);
+
+            // Expand active tiles by 1-tile toroidal halo for surf precompute & delta clear
+            int activeCount = 0;
+            for (int tz = 0; tz < TILE_GRID; ++tz) {
+                int trow = tz * TILE_GRID;
+                for (int tx = 0; tx < TILE_GRID; ++tx) {
+                    if (!tileActive[trow + tx]) continue;
+                    ++activeCount;
+                    for (int hdz = -1; hdz <= 1; ++hdz) {
+                        int htz = (tz + hdz) & (TILE_GRID - 1);
+                        int hrow = htz * TILE_GRID;
+                        for (int hdx = -1; hdx <= 1; ++hdx) {
+                            int htx = (tx + hdx) & (TILE_GRID - 1);
+                            touchedTileMask_[hrow + htx] = 1;
                         }
-                    }
-                    if (totalOut > 1e-6f) {
-                        float maxAllowed = wi * 0.92f;
-                        float scale = (totalOut > maxAllowed) ? (maxAllowed / totalOut) : 1.0f;
-                        float actualOut = 0.0f;
-                        for (int n = 0; n < 8; ++n) {
-                            if (outFlow[n] > 0.0f) {
-                                float mv = outFlow[n] * scale;
-                                int jx = (ix + DX[n]) & (GRID - 1);
-                                int jz = (iz + DZ[n]) & (GRID - 1);
-                                delta[jz * GRID + jx] += mv;
-                                actualOut += mv;
-                            }
-                        }
-                        delta[i] -= actualOut;
-                        if (actualOut > 1e-5f) stepMoved = true;
                     }
                 }
             }
-            if (!stepMoved) break;
-            moved = true;
-            for (int i = 0; i < GRID * GRID; ++i) {
-                liq[i] = std::max(0.0f, liq[i] + delta[i]);
+            if (activeCount == 0) {
+                anyActive = false;
+                break;
             }
+
+            // Prepare flowSurf_ and zero flowDelta_ ONLY for halo tiles
+            for (int tz = 0; tz < TILE_GRID; ++tz) {
+                int trow = tz * TILE_GRID;
+                for (int tx = 0; tx < TILE_GRID; ++tx) {
+                    if (!touchedTileMask_[trow + tx]) continue;
+                    int zBase = tz * TILE_SIZE;
+                    int xBase = tx * TILE_SIZE;
+                    for (int lz = 0; lz < TILE_SIZE; ++lz) {
+                        int row = (zBase + lz) * GRID + xBase;
+                        for (int lx = 0; lx < TILE_SIZE; ++lx) {
+                            int idx = row + lx;
+                            flowDelta_[idx] = 0.0f;
+                            flowSurf_[idx] = heights[idx] + liq[idx];
+                        }
+                    }
+                }
+            }
+
+            bool stepMoved = false;
+            // Strict ascending (iz, ix) scanline order over active tiles -> bit-identical float accumulation
+            for (int tz = 0; tz < TILE_GRID; ++tz) {
+                int trow = tz * TILE_GRID;
+                // Quick row-of-tiles skip
+                bool rowHasActive = false;
+                for (int tx = 0; tx < TILE_GRID; ++tx) {
+                    if (tileActive[trow + tx]) { rowHasActive = true; break; }
+                }
+                if (!rowHasActive) continue;
+                int zBase = tz * TILE_SIZE;
+                for (int lz = 0; lz < TILE_SIZE; ++lz) {
+                    int iz = zBase + lz;
+                    int row = iz * GRID;
+                    int zUp = ((iz - 1) & (GRID - 1)) * GRID;
+                    int zDn = ((iz + 1) & (GRID - 1)) * GRID;
+                    for (int tx = 0; tx < TILE_GRID; ++tx) {
+                        if (!tileActive[trow + tx]) continue;
+                        int xBase = tx * TILE_SIZE;
+                        bool tileTriggered = false;
+                        for (int lx = 0; lx < TILE_SIZE; ++lx) {
+                            int ix = xBase + lx;
+                            int i = row + ix;
+                            float wi = liq[i];
+                            if (wi <= 1e-5f) continue;
+                            float surfI = flowSurf_[i];
+                            int xL = (ix - 1) & (GRID - 1);
+                            int xR = (ix + 1) & (GRID - 1);
+                            int nIdx[8] = {
+                                row + xR, row + xL, zDn + ix, zUp + ix,
+                                zDn + xR, zDn + xL, zUp + xR, zUp + xL
+                            };
+                            float outFlow[8];
+                            float totalOut = 0.0f;
+                            for (int n = 0; n < 8; ++n) {
+                                float diff = surfI - flowSurf_[nIdx[n]];
+                                if (diff > 1e-4f) {
+                                    float f = diff * WT[n] * INV_WT_SUM * rate;
+                                    outFlow[n] = f;
+                                    totalOut += f;
+                                } else {
+                                    outFlow[n] = 0.0f;
+                                }
+                            }
+                            if (totalOut > 1e-6f) {
+                                float maxAllowed = wi * 0.92f;
+                                float scale = (totalOut > maxAllowed) ? (maxAllowed / totalOut) : 1.0f;
+                                float actualOut = 0.0f;
+                                for (int n = 0; n < 8; ++n) {
+                                    if (outFlow[n] > 0.0f) {
+                                        float mv = outFlow[n] * scale;
+                                        flowDelta_[nIdx[n]] += mv;
+                                        actualOut += mv;
+                                    }
+                                }
+                                flowDelta_[i] -= actualOut;
+                                tileTriggered = true;
+                                if (actualOut > 1e-5f) {
+                                    stepMoved = true;
+                                }
+                            }
+                        }
+                        if (tileTriggered) {
+                            for (int hdz = -1; hdz <= 1; ++hdz) {
+                                int htz = (tz + hdz) & (TILE_GRID - 1);
+                                int hrow = htz * TILE_GRID;
+                                for (int hdx = -1; hdx <= 1; ++hdx) {
+                                    int htx = (tx + hdx) & (TILE_GRID - 1);
+                                    nextTileActive_[hrow + htx] = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!stepMoved) {
+                anyActive = false;
+                break;
+            }
+            layerMoved = true;
+            for (int tz = 0; tz < TILE_GRID; ++tz) {
+                int trow = tz * TILE_GRID;
+                for (int tx = 0; tx < TILE_GRID; ++tx) {
+                    if (!touchedTileMask_[trow + tx]) continue;
+                    int zBase = tz * TILE_SIZE;
+                    int xBase = tx * TILE_SIZE;
+                    for (int lz = 0; lz < TILE_SIZE; ++lz) {
+                        int row = (zBase + lz) * GRID + xBase;
+                        for (int lx = 0; lx < TILE_SIZE; ++lx) {
+                            int idx = row + lx;
+                            float d = flowDelta_[idx];
+                            if (d != 0.0f) {
+                                float nw = std::max(0.0f, liq[idx] + d);
+                                liq[idx] = nw;
+                                float s = heights[idx] + nw;
+                                if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+                            }
+                        }
+                    }
+                }
+            }
+            tileActive = nextTileActive_;
         }
+        return layerMoved;
     };
 
-    stepLayer(waterDepth, baseRate);
-    stepLayer(poolDepth, baseRate * 0.80f);
-    if (moved) waterDirty = true;
+    bool waterMoved = stepLayer(waterDepth, waterTileActive_, waterAnyActive_, baseRate);
+    bool poolMoved = stepLayer(poolDepth, poolTileActive_, poolAnyActive_, baseRate * 0.80f);
+    if (waterMoved || poolMoved) {
+        waterDirty = true;
+        ++terrainVersion;
+    }
+    return waterMoved;
 }
 
 void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength) {
@@ -634,7 +993,7 @@ void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength)
     int baseX = static_cast<int>(wcx / cs);
     int baseZ = static_cast<int>(wcz / cs);
 
-    std::vector<float> delta(GRID * GRID, 0.0f);
+    flowDelta_.fill(0.0f);
     bool displacedAny = false;
 
     for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
@@ -663,7 +1022,7 @@ void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength)
                     float tz = wrapCoord(wcz + cdir[k][1] * targetR, worldSize);
                     int tix = wrapIdx(static_cast<int>(tx / cs));
                     int tiz = wrapIdx(static_cast<int>(tz / cs));
-                    delta[tiz * GRID + tix] += moveAmt * 0.25f;
+                    flowDelta_[tiz * GRID + tix] += moveAmt * 0.25f;
                 }
             } else {
                 float ux = dx / d, uz = dz / d;
@@ -671,18 +1030,24 @@ void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength)
                 float tz = wrapCoord(wcz + uz * targetR, worldSize);
                 int tix = wrapIdx(static_cast<int>(tx / cs));
                 int tiz = wrapIdx(static_cast<int>(tz / cs));
-                delta[tiz * GRID + tix] += moveAmt;
+                flowDelta_[tiz * GRID + tix] += moveAmt;
             }
-            delta[idx] -= moveAmt;
+            flowDelta_[idx] -= moveAmt;
         }
     }
 
     if (displacedAny) {
         for (int i = 0; i < GRID * GRID; ++i) {
-            waterDepth[i] = std::max(0.0f, waterDepth[i] + delta[i]);
+            if (flowDelta_[i] != 0.0f) {
+                waterDepth[i] = std::max(0.0f, waterDepth[i] + flowDelta_[i]);
+                float s = heights[i] + waterDepth[i];
+                if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+            }
         }
         waterDirty = true;
         waterFlowTimer = 4.0f;
+        ++terrainVersion;
+        markFlowTilesRadius(wcx, wcz, radius * 1.85f);
         stepWaterFlow(0.05f, 4);
     }
 }
@@ -739,12 +1104,15 @@ void Terrain::deformCrater(float cx, float cz, float radius, float depth) {
             if (dist < 1.35f) {
                 float bowl = (dist < 0.92f) ? -depth * (1.0f - (dist / 0.92f) * (dist / 0.92f)) : 0.0f;
                 float rim = depth * 0.24f * std::exp(-((dist - 0.98f) * (dist - 0.98f)) / 0.035f);
-                float& h = heights[iz * GRID + ix];
+                int idx = iz * GRID + ix;
+                float& h = heights[idx];
                 float resistance = 1.0f / (1.0f + std::max(0.0f, -h) * 0.28f);
                 h += bowl * resistance + rim * 0.85f;
                 if (h > 10.5f) h = 10.5f;
+                float s = h + std::max(waterDepth[idx], poolDepth[idx]);
+                if (s > maxSurfaceHeight) maxSurfaceHeight = s;
                 float sc = clampf((1.15f - dist) * 0.95f, 0.0f, 1.0f);
-                scorch[iz * GRID + ix] = std::max(scorch[iz * GRID + ix], sc);
+                scorch[idx] = std::max(scorch[idx], sc);
             }
         }
     }
@@ -752,6 +1120,8 @@ void Terrain::deformCrater(float cx, float cz, float radius, float depth) {
     // Never conjure new water: existing finite water/pool volumes rush into deepened/extended craters!
     waterDirty = true;
     waterFlowTimer = 3.5f;
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, radius * 1.55f);
     stepWaterFlow(0.05f, 4);
 }
 
@@ -775,19 +1145,26 @@ void Terrain::raisePlateau(float cx, float cz, float radius, float deltaH) {
                 float t = smoothstep(radius, 0.0f, dist);
                 heights[iz * GRID + ix] = clampf(heights[iz * GRID + ix] + deltaH * t, -4.5f, 10.5f);
                 baseHeights[iz * GRID + ix] = heights[iz * GRID + ix];
+                if (heights[iz * GRID + ix] > maxSurfaceHeight) maxSurfaceHeight = heights[iz * GRID + ix];
             }
         }
     }
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, radius + 2.0f);
 }
 
 int Terrain::nearestVent(Vec2 p, float maxDist) const {
     int best = -1;
-    float bestD = maxDist;
+    float bestNorm = 1e9f;
     for (size_t i = 0; i < vents.size(); ++i) {
+        float effMax = std::max(2.6f, maxDist * (vents[i].radius / 3.0f));
         float d = wrapDist2D(p, vents[i].pos, worldSize);
-        if (d <= bestD) {
-            bestD = d;
-            best = static_cast<int>(i);
+        if (d <= effMax) {
+            float normD = d / effMax;
+            if (normD < bestNorm) {
+                bestNorm = normD;
+                best = static_cast<int>(i);
+            }
         }
     }
     return best;
@@ -809,6 +1186,7 @@ bool Terrain::saveMap(const std::string& path) const {
         JsonVal vo = JsonVal::makeObj();
         vo.obj["x"] = JsonVal::makeNum(v.pos.x);
         vo.obj["z"] = JsonVal::makeNum(v.pos.y);
+        vo.obj["r"] = JsonVal::makeNum(v.radius);
         vArr.arr.push_back(std::move(vo));
     }
     root.obj["vents"] = std::move(vArr);
@@ -842,7 +1220,8 @@ bool Terrain::loadMap(const std::string& path) {
     if (const auto* vArr = root.get("vents"); vArr && vArr->type == JsonVal::Array) {
         vents.clear();
         for (const auto& vo : vArr->arr) {
-            vents.push_back({{static_cast<float>(vo.getNum("x", 0.0)), static_cast<float>(vo.getNum("z", 0.0))}, 2.6f, 1.0f});
+            float vr = clampf(static_cast<float>(vo.getNum("r", 3.0)), 1.5f, 6.0f);
+            vents.push_back({{static_cast<float>(vo.getNum("x", 0.0)), static_cast<float>(vo.getNum("z", 0.0))}, vr, 1.0f});
         }
     }
     if (const auto* sArr = root.get("spawns"); sArr && sArr->type == JsonVal::Array && !sArr->arr.empty()) {
@@ -856,16 +1235,17 @@ bool Terrain::loadMap(const std::string& path) {
     poolDepth.fill(0.0f);
     std::array<uint8_t, GRID * GRID> inPool{};
     for (const auto& v : vents) {
-        float rimH = std::max(WATER_LEVEL + 0.55f, heightAt(v.pos.x + 3.6f, v.pos.y));
+        float fillR = std::max(1.8f, v.radius * 1.25f);
+        float rimH = std::max(WATER_LEVEL + 0.55f, heightAt(v.pos.x + fillR, v.pos.y));
         float poolSurfH = rimH - 0.18f;
         for (int iz = 0; iz < GRID; ++iz) {
             float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
             float dz = wrapDelta(v.pos.y, wz, worldSize);
-            if (std::abs(dz) > 3.8f) continue;
+            if (std::abs(dz) > fillR + 0.25f) continue;
             for (int ix = 0; ix < GRID; ++ix) {
                 float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
                 float dx = wrapDelta(v.pos.x, wx, worldSize);
-                if (dx * dx + dz * dz < 3.6f * 3.6f) {
+                if (dx * dx + dz * dz < fillR * fillR) {
                     int idx = iz * GRID + ix;
                     inPool[idx] = 1;
                     poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
@@ -882,6 +1262,9 @@ bool Terrain::loadMap(const std::string& path) {
     basePoolDepth = poolDepth;
     waterDirty = true;
     waterFlowTimer = 0.0f;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
+    markAllFlowTilesActive();
     return true;
 }
 

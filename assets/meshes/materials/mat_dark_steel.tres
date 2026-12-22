@@ -1,0 +1,13 @@
+[gd_resource type="StandardMaterial3D" load_steps=2 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/textures/lunar_hub/hull_normal.png" id="1_iecrx"]
+
+[resource]
+resource_name = "mat_dark_steel"
+albedo_color = Color(0.16, 0.17, 0.2, 1)
+metallic = 0.74
+roughness = 0.44
+normal_enabled = true
+normal_scale = 0.48
+normal_texture = ExtResource("1_iecrx")
+texture_filter = 5

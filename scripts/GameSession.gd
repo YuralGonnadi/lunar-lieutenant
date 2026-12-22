@@ -26,25 +26,25 @@ const LIVERY_NAMES: Array[String] = [
 ]
 
 const LIVERY_COLORS: Array[Color] = [
-	Color(0.10, 0.56, 0.34), # 0: EMERALD
-	Color(0.68, 0.14, 0.18), # 1: CRIMSON
-	Color(0.14, 0.38, 0.78), # 2: COBALT
-	Color(0.76, 0.48, 0.08), # 3: AMBER
-	Color(0.46, 0.18, 0.72), # 4: VIOLET
-	Color(0.10, 0.56, 0.68), # 5: CYAN
-	Color(0.72, 0.16, 0.50), # 6: MAGENTA
-	Color(0.56, 0.62, 0.70), # 7: SILVER
+	Color(0.05, 0.34, 0.11), # 0: EMERALD (synced with GameConstants.LIVERIES)
+	Color(0.42, 0.07, 0.08), # 1: CRIMSON
+	Color(0.08, 0.20, 0.48), # 2: COBALT
+	Color(0.46, 0.24, 0.05), # 3: AMBER
+	Color(0.28, 0.09, 0.44), # 4: VIOLET
+	Color(0.05, 0.34, 0.42), # 5: CYAN
+	Color(0.44, 0.08, 0.30), # 6: MAGENTA
+	Color(0.34, 0.37, 0.42), # 7: SILVER
 ]
 
 const LIVERY_EMISSIVES: Array[Color] = [
-	Color(0.24, 0.96, 0.56), # 0: EMERALD
-	Color(1.00, 0.30, 0.32), # 1: CRIMSON
-	Color(0.32, 0.68, 1.00), # 2: COBALT
-	Color(1.00, 0.74, 0.20), # 3: AMBER
-	Color(0.78, 0.42, 1.00), # 4: VIOLET
-	Color(0.22, 0.88, 0.98), # 5: CYAN
-	Color(0.96, 0.32, 0.72), # 6: MAGENTA
-	Color(0.84, 0.90, 0.98), # 7: SILVER
+	Color(0.16, 0.72, 0.28), # 0: EMERALD (synced with GameConstants.LIVERIES)
+	Color(0.84, 0.22, 0.20), # 1: CRIMSON
+	Color(0.24, 0.52, 0.96), # 2: COBALT
+	Color(0.92, 0.56, 0.16), # 3: AMBER
+	Color(0.64, 0.28, 0.92), # 4: VIOLET
+	Color(0.18, 0.82, 0.94), # 5: CYAN
+	Color(0.90, 0.28, 0.68), # 6: MAGENTA
+	Color(0.76, 0.82, 0.90), # 7: SILVER
 ]
 
 const AI_SKILL_NAMES: Array[String] = [
@@ -79,6 +79,13 @@ static var hud_layout_mode: int = HUD_LAYOUT_CENTERED_DOCK
 static var voice_mode: int = VOICE_MODE_COMMS
 static var geothermal_vents: bool = false
 static var enable_5e_units: bool = false
+static var shield_panel_destruction: bool = false
+static var destructible_shield_pylons: bool = false
+static var show_health_bars: bool = true
+static var hotkey_toggle_health_bars: int = KEY_B
+static var hotkey_home_camera: int = KEY_H
+static var hotkey_cycle_launcher: int = KEY_TAB
+static var hotkey_redeem_capacitor: int = KEY_R
 static var _native_res_applied: bool = false
 
 
@@ -100,6 +107,13 @@ static func load_settings() -> void:
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", sfx_volume)), 0.0, 1.5)
 	geothermal_vents = bool(cfg.get_value("gameplay", "geothermal_vents", false))
 	enable_5e_units = bool(cfg.get_value("gameplay", "enable_5e_units", false))
+	shield_panel_destruction = bool(cfg.get_value("gameplay", "shield_panel_destruction", false))
+	destructible_shield_pylons = bool(cfg.get_value("gameplay", "destructible_shield_pylons", false))
+	show_health_bars = bool(cfg.get_value("ui", "show_health_bars", true))
+	hotkey_toggle_health_bars = int(cfg.get_value("hotkeys", "toggle_health_bars", KEY_B))
+	hotkey_home_camera = int(cfg.get_value("hotkeys", "home_camera", KEY_H))
+	hotkey_cycle_launcher = int(cfg.get_value("hotkeys", "cycle_launcher", KEY_TAB))
+	hotkey_redeem_capacitor = int(cfg.get_value("hotkeys", "redeem_capacitor", KEY_R))
 
 
 static func save_settings() -> void:
@@ -111,6 +125,13 @@ static func save_settings() -> void:
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
 	cfg.set_value("gameplay", "geothermal_vents", geothermal_vents)
 	cfg.set_value("gameplay", "enable_5e_units", enable_5e_units)
+	cfg.set_value("gameplay", "shield_panel_destruction", shield_panel_destruction)
+	cfg.set_value("gameplay", "destructible_shield_pylons", destructible_shield_pylons)
+	cfg.set_value("ui", "show_health_bars", show_health_bars)
+	cfg.set_value("hotkeys", "toggle_health_bars", hotkey_toggle_health_bars)
+	cfg.set_value("hotkeys", "home_camera", hotkey_home_camera)
+	cfg.set_value("hotkeys", "cycle_launcher", hotkey_cycle_launcher)
+	cfg.set_value("hotkeys", "redeem_capacitor", hotkey_redeem_capacitor)
 	cfg.save(SETTINGS_PATH)
 
 
@@ -198,6 +219,122 @@ static func toggle_enable_5e_units() -> bool:
 static func get_5e_units_label() -> String:
 	load_settings()
 	return "ON" if enable_5e_units else "OFF"
+
+
+static func set_shield_panel_destruction(enabled: bool) -> void:
+	load_settings()
+	if enabled == shield_panel_destruction:
+		return
+	shield_panel_destruction = enabled
+	if not match_config.is_empty():
+		match_config["shield_panel_destruction"] = shield_panel_destruction
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_shield_panel_destruction() -> bool:
+	load_settings()
+	set_shield_panel_destruction(not shield_panel_destruction)
+	return shield_panel_destruction
+
+
+static func get_shield_panel_destruction_label() -> String:
+	load_settings()
+	return "ON" if shield_panel_destruction else "OFF"
+
+
+static func set_show_health_bars(enabled: bool) -> void:
+	load_settings()
+	if enabled == show_health_bars:
+		return
+	show_health_bars = enabled
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_show_health_bars() -> bool:
+	load_settings()
+	set_show_health_bars(not show_health_bars)
+	return show_health_bars
+
+
+static func get_show_health_bars_label() -> String:
+	load_settings()
+	return "ON" if show_health_bars else "OFF"
+
+
+static func get_hotkey(action_id: String) -> int:
+	load_settings()
+	match action_id:
+		"toggle_health_bars":
+			return hotkey_toggle_health_bars
+		"home_camera":
+			return hotkey_home_camera
+		"cycle_launcher":
+			return hotkey_cycle_launcher
+		"redeem_capacitor":
+			return hotkey_redeem_capacitor
+		_:
+			return KEY_NONE
+
+
+static func set_hotkey(action_id: String, keycode: int) -> void:
+	load_settings()
+	if keycode == KEY_NONE or keycode == KEY_ESCAPE:
+		return
+	match action_id:
+		"toggle_health_bars":
+			hotkey_toggle_health_bars = keycode
+		"home_camera":
+			hotkey_home_camera = keycode
+		"cycle_launcher":
+			hotkey_cycle_launcher = keycode
+		"redeem_capacitor":
+			hotkey_redeem_capacitor = keycode
+		_:
+			return
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func reset_hotkeys() -> void:
+	load_settings()
+	hotkey_toggle_health_bars = KEY_B
+	hotkey_home_camera = KEY_H
+	hotkey_cycle_launcher = KEY_TAB
+	hotkey_redeem_capacitor = KEY_R
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func get_hotkey_label(action_id: String) -> String:
+	var kc: int = get_hotkey(action_id)
+	if kc == KEY_NONE:
+		return "UNBOUND"
+	var s: String = OS.get_keycode_string(kc)
+	return s.to_upper() if not s.is_empty() else ("KEY %d" % kc)
+
+
+static func set_destructible_shield_pylons(enabled: bool) -> void:
+	load_settings()
+	if enabled == destructible_shield_pylons:
+		return
+	destructible_shield_pylons = enabled
+	if not match_config.is_empty():
+		match_config["destructible_shield_pylons"] = destructible_shield_pylons
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_destructible_shield_pylons() -> bool:
+	load_settings()
+	set_destructible_shield_pylons(not destructible_shield_pylons)
+	return destructible_shield_pylons
+
+
+static func get_destructible_shield_pylons_label() -> String:
+	load_settings()
+	return "ON" if destructible_shield_pylons else "OFF"
 
 
 class _SceneFadeCurtain extends CanvasLayer:
@@ -310,6 +447,10 @@ static func ensure_config() -> Dictionary:
 			match_config["enable_5e_units"] = enable_5e_units
 		if not match_config.has("geothermal_vents"):
 			match_config["geothermal_vents"] = geothermal_vents
+		if not match_config.has("shield_panel_destruction"):
+			match_config["shield_panel_destruction"] = shield_panel_destruction
+		if not match_config.has("destructible_shield_pylons"):
+			match_config["destructible_shield_pylons"] = destructible_shield_pylons
 	return match_config
 
 
@@ -326,6 +467,8 @@ static func get_default_config() -> Dictionary:
 		"treaty_rounds": 0,
 		"enable_5e_units": enable_5e_units,
 		"geothermal_vents": geothermal_vents,
+		"shield_panel_destruction": shield_panel_destruction,
+		"destructible_shield_pylons": destructible_shield_pylons,
 		"players": [
 			{
 				"name": "LIEUTENANT",
@@ -368,13 +511,13 @@ static func set_match_config(cfg: Dictionary) -> void:
 
 
 static func get_livery_primary(color_id: int) -> Color:
-	var idx: int = posmod(color_id, LIVERY_COLORS.size())
-	return LIVERY_COLORS[idx]
+	var idx: int = posmod(color_id, GameConstants.LIVERIES.size())
+	return GameConstants.LIVERIES[idx]["primary"]
 
 
 static func get_livery_emissive(color_id: int) -> Color:
-	var idx: int = posmod(color_id, LIVERY_EMISSIVES.size())
-	return LIVERY_EMISSIVES[idx]
+	var idx: int = posmod(color_id, GameConstants.LIVERIES.size())
+	return GameConstants.LIVERIES[idx]["emissive"]
 
 
 static func wrap_coord(v: float, world_size: float) -> float:

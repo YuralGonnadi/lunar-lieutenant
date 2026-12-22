@@ -58,7 +58,7 @@
       "canBuildStructures": false,
       "isWeapon": true,
       "requiresTether": false,
-      "description": "Splits near apogee into 5 scouting pellets (1 dmg each, shallow dent) illuminating fog in flight."
+      "description": "Splits near apogee into 3 scouting pellets (1 dmg each, shallow dent) illuminating fog in flight."
     },
     {
       "id": "flak",
@@ -102,7 +102,7 @@
     },
     {
       "id": "repair",
-      "name": "Repair Charge",
+      "name": "Repair Drone",
       "shortName": "REPAIR",
       "category": "INFRA",
       "cost": 1,
@@ -118,7 +118,7 @@
       "canBuildStructures": false,
       "isWeapon": false,
       "requiresTether": false,
-      "description": "Nanite field restoring +2 Armor to damaged friendly units inside impact radius."
+      "description": "Spider repair drone that crawls to destination (jetpacking over gaps) and bursts into a swarm of repair micro-bots (+2 Armor, clears Virus/Leech, restores Shields)."
     },
     {
       "id": "reclaim",

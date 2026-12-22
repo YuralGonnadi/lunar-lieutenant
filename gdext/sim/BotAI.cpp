@@ -7,66 +7,13 @@ namespace ll {
 
 namespace {
 
-// Simulate exact ballistic flight (matching GameState::stepProjectiles) and return landed XZ
+// Simulate exact ballistic flight via shared GameState::simulateBallisticPath()
 bool simulateBallisticLanding(const GameState& gs, const Entity& launcher, float angleRad, float power01,
                               UnitType payloadType, Vec2& outLanded, bool& outHitWallEarly) {
-    outHitWallEarly = false;
-    Vec3 vel = gs.computeLaunchVelocity(launcher.id, angleRad, power01, payloadType);
-    bool isTsar = (payloadType == UnitType::BunkerBuster);
-    Vec3 pos = isTsar
-        ? Vec3{launcher.pos.x, launcher.y - 0.65f, launcher.pos.y}
-        : Vec3{launcher.pos.x, launcher.y + 1.3f, launcher.pos.y};
-    if (isTsar) vel.y = -std::abs(vel.y);
-
-    constexpr float dt = 1.0f / 60.0f;
-    float age = 0.0f;
-    float ws = gs.terrain.worldSize;
-    for (int step = 0; step < 360; ++step) {
-        age += dt;
-        if (isTsar) {
-            vel.y += GameState::GRAVITY * dt;
-            pos += vel * dt;
-            pos.x = wrapCoord(pos.x, ws);
-            pos.z = wrapCoord(pos.z, ws);
-            float surfH = gs.terrain.heightAt(pos.x, pos.z);
-            if (age >= 0.25f && vel.y > 0.0f && pos.y >= surfH) {
-                outLanded = {pos.x, pos.z};
-                return true;
-            }
-            continue;
-        }
-        vel.x += gs.solarWind.x * GameState::WIND_ACCEL_SCALE * dt;
-        vel.z += gs.solarWind.y * GameState::WIND_ACCEL_SCALE * dt;
-        vel.y -= GameState::GRAVITY * dt;
-        pos += vel * dt;
-        pos.x = wrapCoord(pos.x, ws);
-        pos.z = wrapCoord(pos.z, ws);
-
-        if (payloadType == UnitType::Scout) {
-            float objY = gs.balloonObjectiveYAt(pos.x, pos.z);
-            if (vel.y <= 0.0f && pos.y <= objY) {
-                outLanded = {pos.x, pos.z};
-                return true;
-            }
-            continue;
-        }
-        if (payloadType == UnitType::Flare && vel.y <= 0.4f && age >= 0.35f) {
-            outLanded = {pos.x, pos.z};
-            return true;
-        }
-
-        float gh = gs.terrain.heightAt(pos.x, pos.z);
-        if (gs.terrain.isUnderwater(pos.x, pos.z)) {
-            gh = std::max(gh, gs.terrain.liquidSurfaceAt(pos.x, pos.z));
-        }
-        if (pos.y <= gh && step > 3) {
-            outLanded = {pos.x, pos.z};
-            if (vel.y > 0.0f) outHitWallEarly = true;
-            return true;
-        }
-    }
-    outLanded = {pos.x, pos.z};
-    return false;
+    BallisticSimResult res = gs.simulateBallisticPath(launcher.id, angleRad, power01, payloadType, false, 360);
+    outLanded = res.landedXZ;
+    outHitWallEarly = res.hitWallEarly;
+    return res.hitSurface;
 }
 
 // Count downstream tethered subtree size of an enemy node (original Moonbase Commander cascade heuristic)
@@ -146,7 +93,20 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
     XorShift64 rng(turnSeed);
 
     // 10-tier Bot difficulty scale (0 = greenest/easiest -> 9 = reddest/Phantom Overlord)
+    // Upper tiers (3..9) also differentiate by distinct strategic personalities!
+    enum class BotPersonality { Standard, Recon, Economic, Fortress, Saboteur, Siege, Aggressor, Adaptive };
     int tier = clampi(static_cast<int>(bot.cfg.botSkill), 0, 9);
+    BotPersonality persona = BotPersonality::Standard;
+    switch (tier) {
+        case 3: persona = BotPersonality::Recon; break;
+        case 4: persona = BotPersonality::Economic; break;
+        case 5: persona = BotPersonality::Fortress; break;
+        case 6: persona = BotPersonality::Saboteur; break;
+        case 7: persona = BotPersonality::Siege; break;
+        case 8: persona = BotPersonality::Aggressor; break;
+        case 9: persona = BotPersonality::Adaptive; break;
+        default: persona = BotPersonality::Standard; break;
+    }
     static const float kNoiseByTier[10] = {
         1.75f, 1.35f, 0.98f, 0.68f, 0.46f, 0.30f, 0.19f, 0.11f, 0.06f, 0.03f
     };
@@ -216,8 +176,13 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
                 if (!gs.terrain.isFlatEnough(landed.x, landed.y, 0.54f)) return false;
             }
             if (uDef.requiresTether && gs.wouldCordCross(l.id, landed)) return false;
+            // Strictly fog-honest occupancy check: never peek at unspotted/stealth enemy units!
             for (const auto& existing : gs.entities) {
                 if (!existing.alive) continue;
+                bool isAllied = (gs.players[existing.ownerId].cfg.team == botTeam);
+                if (!isAllied && (existing.stealth || (gs.config.fogEnabled && gs.visibilityAt(botPlayerId, existing.pos) < 0.30f))) {
+                    continue;
+                }
                 if ((existing.type == UnitType::Scout) != (unitType == UnitType::Scout)) continue;
                 if (existing.type == UnitType::Bridge && unitType != UnitType::Bridge) continue;
                 if (wrapDist2D(existing.pos, landed, ws) < 2.35f) return false;
@@ -260,14 +225,18 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         spottedEnemies.push_back(&e);
     }
 
-    // Find uncaptured visible Energy Pools/Vents (economy is king in Moonbase Commander!)
+    // Find uncaptured visible Energy Pools/Vents (strictly fog-honest occupancy check)
     std::vector<Vec2> openVents;
     for (const auto& vent : gs.terrain.vents) {
         if (gs.config.fogEnabled && gs.visibilityAt(botPlayerId, vent.pos) < 0.25f) continue;
         bool occupied = false;
         for (const auto& e : gs.entities) {
-            if (e.alive && e.type != UnitType::Scout && e.type != UnitType::Flare &&
-                wrapDist2D(e.pos, vent.pos, ws) < 4.2f) {
+            if (!e.alive || e.type == UnitType::Scout || e.type == UnitType::Flare) continue;
+            bool isAllied = (gs.players[e.ownerId].cfg.team == botTeam);
+            if (!isAllied && (e.stealth || (gs.config.fogEnabled && gs.visibilityAt(botPlayerId, e.pos) < 0.30f))) {
+                continue;
+            }
+            if (wrapDist2D(e.pos, vent.pos, ws) < 4.2f) {
                 occupied = true;
                 break;
             }
@@ -346,15 +315,22 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         }
     }
 
-    // Shield threatened Core or exposed forward Hub (7E)
-    if (tier >= 3 && bot.energy >= 7 && mostExposed && !spottedEnemies.empty()) {
-        bool underThreat = (mostExposed->hp < mostExposed->maxHp);
+    // Shield threatened Core or exposed forward Hub (7E) — Fortress & Adaptive fortify proactively!
+    if (tier >= 3 && bot.energy >= 7 && mostExposed && (!spottedEnemies.empty() || persona == BotPersonality::Fortress)) {
+        bool underThreat = (mostExposed->hp < mostExposed->maxHp) || (persona == BotPersonality::Fortress && countOwn(UnitType::Collector) >= 1);
         for (const Entity* en : spottedEnemies) {
-            if (wrapDist2D(mostExposed->pos, en->pos, ws) < 34.0f) { underThreat = true; break; }
+            float threatRange = (persona == BotPersonality::Fortress || persona == BotPersonality::Adaptive) ? 42.0f : 34.0f;
+            if (wrapDist2D(mostExposed->pos, en->pos, ws) < threatRange) { underThreat = true; break; }
         }
         if (underThreat && !hasOwnNear(UnitType::Shield, mostExposed->pos, 10.5f)) {
             if (tryBuildNear(mostExposed, UnitType::Shield, 4.2f, 7.2f)) return cmd;
         }
+    }
+
+    // Economic personality invests in Capacitors (5E mode) once core economy is rolling
+    if (gs.config.enable5eUnits && (persona == BotPersonality::Economic || persona == BotPersonality::Adaptive) &&
+        bot.energy >= 5 && countOwn(UnitType::Collector) >= 1 && countOwn(UnitType::Capacitor) < 2 && core) {
+        if (tryBuildNear(core, UnitType::Capacitor, 4.5f, 8.5f)) return cmd;
     }
 
     // 4. SUBTREE CASCADE & TACTICAL OFFENSE (Moonbase Commander Hard AI core!)
@@ -370,16 +346,49 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         };
         TargetCandidate best;
 
-        for (const Entity* en : spottedEnemies) {
-            std::unordered_set<int> vis;
-            int subtree = (tier >= 2) ? estimateVisibleSubtreeSize(spottedEnemies, en->id, vis) : 1;
-            int neighbors = countDirectTetherNeighbors(spottedEnemies, en);
+        // Pre-filter active enemy shields & precompute child counts in O(E) instead of O(E^3)
+        std::vector<const Entity*> enemyShields;
+        enemyShields.reserve(8);
+        const size_t nEn = spottedEnemies.size();
+        std::vector<std::vector<size_t>> enChildren(nEn);
+        std::vector<int> enParentIdx(nEn, -1);
+        for (size_t i = 0; i < nEn; ++i) {
+            const Entity* e = spottedEnemies[i];
+            if (e->type == UnitType::Shield && e->empTurns == 0 && e->virusTurns == 0) {
+                enemyShields.push_back(e);
+            }
+            if (e->parentId >= 0) {
+                for (size_t j = 0; j < nEn; ++j) {
+                    if (spottedEnemies[j]->id == e->parentId) {
+                        enChildren[j].push_back(i);
+                        enParentIdx[i] = static_cast<int>(j);
+                        break;
+                    }
+                }
+            }
+        }
+        std::vector<int> subtreeCache(nEn, -1);
+        std::vector<uint8_t> subtreeVis(nEn, 0);
+        auto getSubtree = [&](auto&& self, size_t idx) -> int {
+            if (subtreeCache[idx] >= 0) return subtreeCache[idx];
+            if (subtreeVis[idx]) return 0;
+            subtreeVis[idx] = 1;
+            int sz = 1;
+            for (size_t ch : enChildren[idx]) sz += self(self, ch);
+            subtreeVis[idx] = 0;
+            subtreeCache[idx] = sz;
+            return sz;
+        };
+
+        for (size_t ei = 0; ei < nEn; ++ei) {
+            const Entity* en = spottedEnemies[ei];
+            int subtree = (tier >= 2) ? getSubtree(getSubtree, ei) : 1;
+            int neighbors = static_cast<int>(enChildren[ei].size()) + (enParentIdx[ei] >= 0 ? 1 : 0);
 
             // Check if target is under an active enemy Shield dome
             const Entity* covShield = nullptr;
-            for (const Entity* sh : spottedEnemies) {
-                if (sh->type == UnitType::Shield && sh->empTurns == 0 && sh->virusTurns == 0 &&
-                    wrapDist2D(sh->pos, en->pos, ws) <= 10.5f) {
+            for (const Entity* sh : enemyShields) {
+                if (wrapDistSq2D(sh->pos, en->pos, ws) <= 10.5f * 10.5f) {
                     covShield = sh;
                     break;
                 }
@@ -438,9 +447,25 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
                 if (tryLaunch(*ln, UnitType::Spike, tgt->pos, noiseStd * 0.65f)) return cmd;
             }
 
-            // D) High-value 7E ordnance on healthy Core / Collector / Hub clusters
+            // D) High-value 7E ordnance on healthy Core / Collector / Hub clusters (weighted by personality)
             if (bot.energy >= 7 && tier >= 4 && tgt->hp >= 4 && !best.coveringShield) {
                 float r = rng.nextFloat();
+                if (persona == BotPersonality::Saboteur) {
+                    if ((tgt->type == UnitType::Collector || tgt->type == UnitType::Hub) && tgt->leechTurns == 0 && r < 0.55f) {
+                        if (tryLaunch(*ln, UnitType::Leech, tgt->pos, noiseStd * 0.6f)) return cmd;
+                    }
+                    if (tgt->virusTurns == 0 && r < 0.85f) {
+                        if (tryLaunch(*ln, UnitType::Virus, tgt->pos, noiseStd * 0.6f)) return cmd;
+                    }
+                } else if (persona == BotPersonality::Siege) {
+                    if (r < 0.60f) {
+                        if (tryLaunch(*ln, UnitType::BunkerBuster, tgt->pos, noiseStd * 0.55f)) return cmd;
+                    }
+                } else if (persona == BotPersonality::Aggressor) {
+                    if (!gs.terrain.isUnderwater(tgt->pos.x, tgt->pos.y) && r < 0.72f) {
+                        if (tryLaunch(*ln, UnitType::Crawler, tgt->pos, noiseStd * 0.65f)) return cmd;
+                    }
+                }
                 if ((tgt->type == UnitType::Collector || tgt->type == UnitType::Hub) && tgt->leechTurns == 0 && r < 0.30f) {
                     if (tryLaunch(*ln, UnitType::Leech, tgt->pos, noiseStd * 0.7f)) return cmd;
                 } else if (best.neighbors >= 2 && tgt->virusTurns == 0 && r < 0.55f) {
@@ -468,7 +493,7 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
 
     // 5. STRATEGIC INFRASTRUCTURE: Offense Hub (46.8u range), Anti-Air, DroneBay, Tesla Pylon
     if (!buildLaunchers.empty() && core) {
-        int desiredAA = (tier >= 5) ? 2 : 1;
+        int desiredAA = (persona == BotPersonality::Fortress) ? 3 : ((tier >= 5) ? 2 : 1);
         if (bot.energy >= 1 && countOwn(UnitType::Flak) < desiredAA) {
             if (tryBuildNear(mostExposed ? mostExposed : core, UnitType::Flak, 5.0f, 9.2f)) return cmd;
         }
@@ -477,15 +502,19 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         for (const Entity* en : spottedEnemies) {
             if (wrapDist2D(mostExposed->pos, en->pos, ws) > 23.0f) { enemyOutOfCoreRange = true; break; }
         }
-        if (bot.energy >= 7 && tier >= 3 && (countOwn(UnitType::Collector) >= 1 || enemyOutOfCoreRange) &&
-            countOwn(UnitType::Cannon) + countOwn(UnitType::MortarHub) < 2) {
-            UnitType heavyHub = (rng.nextFloat() < 0.65f) ? UnitType::Cannon : UnitType::MortarHub;
+        int desiredHeavyHubs = (persona == BotPersonality::Siege) ? 3 : 2;
+        if (bot.energy >= 7 && tier >= 3 && (countOwn(UnitType::Collector) >= 1 || enemyOutOfCoreRange || persona == BotPersonality::Siege) &&
+            countOwn(UnitType::Cannon) + countOwn(UnitType::MortarHub) < desiredHeavyHubs) {
+            float cannonChance = (persona == BotPersonality::Siege) ? 0.45f : 0.65f;
+            UnitType heavyHub = (rng.nextFloat() < cannonChance) ? UnitType::Cannon : UnitType::MortarHub;
             if (tryBuildNear(mostExposed ? mostExposed : core, heavyHub, 6.5f, 13.5f)) return cmd;
         }
-        if (bot.energy >= 3 && tier >= 4 && countOwn(UnitType::DroneBay) == 0 && rng.nextFloat() < 0.45f) {
+        float droneChance = (persona == BotPersonality::Fortress || persona == BotPersonality::Adaptive) ? 0.80f : 0.45f;
+        if (bot.energy >= 3 && tier >= 4 && countOwn(UnitType::DroneBay) == 0 && rng.nextFloat() < droneChance) {
             if (tryBuildNear(core, UnitType::DroneBay, 4.5f, 7.5f)) return cmd;
         }
-        if (bot.energy >= 1 && tier >= 4 && countOwn(UnitType::Pylon) == 0 && rng.nextFloat() < 0.35f) {
+        float pylonChance = (persona == BotPersonality::Fortress) ? 0.75f : 0.35f;
+        if (bot.energy >= 1 && tier >= 4 && countOwn(UnitType::Pylon) == 0 && rng.nextFloat() < pylonChance) {
             if (tryBuildNear(core, UnitType::Pylon, 6.0f, 9.5f)) return cmd;
         }
     }
@@ -547,15 +576,17 @@ TurnCmd BotAI::chooseCommand(const GameState& gs, int botPlayerId) {
         Vec2 dest{wrapCoord(scoutL->pos.x + dir.x * dist, ws),
                   wrapCoord(scoutL->pos.y + dir.y * dist, ws)};
 
+        int maxTowers = (persona == BotPersonality::Recon) ? 5 : 3;
+        int maxScouts = (persona == BotPersonality::Recon) ? 3 : 2;
         if (bot.energy >= 1 && GameData::instance().unit(scoutL->type).canBuildStructures &&
-            countOwn(UnitType::Tower) < 3) {
+            countOwn(UnitType::Tower) < maxTowers) {
             if (tryLaunch(*scoutL, UnitType::Tower, dest, 0.18f)) return cmd;
         }
         if (bot.energy >= 3 && GameData::instance().unit(scoutL->type).canBuildStructures &&
-            countOwn(UnitType::Scout) < 2) {
+            countOwn(UnitType::Scout) < maxScouts) {
             if (tryLaunch(*scoutL, UnitType::Scout, dest, 0.22f)) return cmd;
         }
-        if (bot.energy >= 1 && !hasConcreteObjective) {
+        if (bot.energy >= 1 && (!hasConcreteObjective || persona == BotPersonality::Recon)) {
             if (tryLaunch(*scoutL, UnitType::Flare, dest, 0.25f)) return cmd;
         }
     }
