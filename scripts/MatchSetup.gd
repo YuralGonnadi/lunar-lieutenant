@@ -6,6 +6,7 @@ extends Control
 ## - 15-Planet scrollable carousel with crystal arrows + SegmentedOptionRow hardware rockers (no TERRAIN/SEED clutter)
 
 const SegmentedOptionRowScript := preload("res://scripts/SegmentedOptionRow.gd")
+const MatchConfigModalScript := preload("res://scripts/MatchConfigModal.gd")
 
 const FONT_DISPLAY_PATH := "res://assets/fonts/RussoOne-Regular.ttf"
 const FONT_BOLD_PATH := "res://assets/fonts/ChakraPetch-Bold.ttf"
@@ -28,6 +29,7 @@ var _selected_slot_idx: int = 0
 var _is_hotseat: bool = false
 var _bot_modal: BotRosterModal = null
 var _bot_modal_slot: int = 1
+var _config_modal: CanvasLayer = null
 
 var _font_display: Font = null
 var _font_bold: Font = null
@@ -36,17 +38,18 @@ var _preview_sim: Node = null
 var _preview_sig: String = ""
 var _last_p0_color_id: int = -1
 
+const MAP_TYPE_NAMES: Array[String] = ["BASINS", "ISLANDS", "CANYONS", "CALDERA", "MESAS"]
+
 var _opt_clock: Control = null
 var _opt_wind: Control = null
 var _opt_fog: Control = null
 var _opt_size: Control = null
 var _opt_treaty: Control = null
-var _opt_5e_units: Control = null
-var _opt_shield_panels: Control = null
-var _opt_shield_pylons: Control = null
+var _opt_map_type: Control = null
 
 @onready var _slots_vbox: VBoxContainer = %SlotsVBox
 @onready var _setup_badge_btn: Button = %SetupBadgeBtn
+@onready var _config_btn: Button = %ConfigurationBtn
 @onready var _geothermal_toggle_btn: Button = %GeothermalToggleBtn
 @onready var _graphics_toggle_btn: Button = %GraphicsToggleBtn
 @onready var _biome_card: PanelContainer = %BiomeCard
@@ -134,6 +137,10 @@ func _ready() -> void:
 	add_child(_bot_modal)
 	_bot_modal.bot_selected.connect(_on_bot_roster_selected)
 
+	_config_modal = MatchConfigModalScript.new()
+	add_child(_config_modal)
+	_config_modal.config_updated.connect(_on_config_modal_updated)
+
 	_apply_fonts_recursive(self)
 	UIThemeFX.install_backdrop(self, "setup")
 	UIThemeFX.apply_to(self, Color(0.68, 0.80, 0.96, 0.96))
@@ -141,15 +148,30 @@ func _ready() -> void:
 	_setup_badge_btn.text = "HOTSEAT SETUP" if _is_hotseat else "GAME SETUP"
 	UIThemeFX.apply_candy_pill_button(_setup_badge_btn, Color(0.20, 0.72, 0.42), Color(1.0, 1.0, 1.0), false)
 	UIThemeFX.apply_candy_pill_button(_graphics_toggle_btn, Color(0.32, 0.42, 0.60))
-	UIThemeFX.apply_candy_pill_button(_back_btn, Color(0.76, 0.20, 0.22), Color(1.0, 1.0, 1.0), true)
-	UIThemeFX.apply_candy_pill_button(_launch_btn, Color(0.22, 0.68, 0.48), Color(1.0, 1.0, 1.0), true)
+	UIThemeFX.apply_textured_action_button(_back_btn, Color(0.78, 0.20, 0.22), Color(1.0, 1.0, 1.0))
+	UIThemeFX.apply_textured_action_button(_launch_btn, Color(0.20, 0.70, 0.46), Color(1.0, 1.0, 1.0))
 
 	_map_title_plate.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.94), Color(0.56, 0.68, 0.86, 0.95), 4, 8.0, 4.0))
+	_map_title_plate.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_map_title_plate.tooltip_text = "Click to cycle Map Terrain Archetype"
+	_map_title_plate.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			var cur_mt: int = int(_config.get("map_type", 0))
+			_config["map_type"] = -1 if cur_mt == MAP_TYPE_NAMES.size() - 1 else (0 if cur_mt < 0 else cur_mt + 1)
+			_refresh_sector_controls()
+	)
+	_map_title_plate.mouse_entered.connect(func():
+		_map_title_plate.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.10, 0.15, 0.26, 0.96), Color(0.74, 0.88, 1.0, 1.0), 4, 8.0, 4.0))
+	)
+	_map_title_plate.mouse_exited.connect(func():
+		_map_title_plate.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.94), Color(0.56, 0.68, 0.86, 0.95), 4, 8.0, 4.0))
+	)
 	_carousel_top_groove.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.055, 0.075, 0.145, 0.94), Color(0.46, 0.58, 0.76, 0.90), 4, 10.0, 3.0))
 	_options_banner.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.28, 0.36, 0.52, 0.96), Color(0.78, 0.88, 1.0, 0.98), 4, 12.0, 2.0))
 
 	_graphics_toggle_btn.pressed.connect(_on_graphics_toggle)
 	_geothermal_toggle_btn.pressed.connect(_on_geothermal_toggle)
+	_config_btn.pressed.connect(_on_configuration_pressed)
 	_prev_biome_btn.pressed.connect(func():
 		var count: int = GameConstants.PLANETS.size()
 		_select_planet(posmod(int(_config["biome_id"]) - 1, count))
@@ -400,7 +422,6 @@ func _select_planet(bid: int) -> void:
 	var count: int = GameConstants.PLANETS.size()
 	var safe_bid: int = clampi(bid, 0, count - 1)
 	_config["biome_id"] = safe_bid
-	_config["map_type"] = int(GameConstants.PLANETS[safe_bid]["map_type"])
 	if safe_bid < _carousel_offset:
 		_carousel_offset = safe_bid
 	elif safe_bid >= _carousel_offset + VISIBLE_PLANET_CARDS:
@@ -543,10 +564,12 @@ func _build_segmented_options() -> void:
 	_opt_size = SegmentedOptionRowScript.new()
 	_opt_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_opt_size.setup("SIZE", [
+		{"text": "84u", "value": 84.0},
 		{"text": "108u", "value": 108.0},
 		{"text": "144u", "value": 144.0},
 		{"text": "192u", "value": 192.0},
-	], 1, _font_display, _font_bold)
+		{"text": "240u", "value": 240.0},
+	], 2, _font_display, _font_bold)
 	_opt_size.option_selected.connect(func(_i: int, val: Variant):
 		_config["world_size"] = float(val)
 		_refresh_sector_controls()
@@ -589,44 +612,21 @@ func _build_segmented_options() -> void:
 	)
 	_options_columns.add_child(_opt_fog)
 
-	_opt_5e_units = SegmentedOptionRowScript.new()
-	_opt_5e_units.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_opt_5e_units.setup("5E UNITS", [
-		{"text": "OFF", "value": false},
-		{"text": "ON (PLAYTEST)", "value": true},
-	], 1 if GameSession.enable_5e_units else 0, _font_display, _font_bold)
-	_opt_5e_units.option_selected.connect(func(_i: int, val: Variant):
-		var en: bool = bool(val)
-		_config["enable_5e_units"] = en
-		GameSession.set_enable_5e_units(en)
+	_opt_map_type = SegmentedOptionRowScript.new()
+	_opt_map_type.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_opt_map_type.setup("MAP TYPE", [
+		{"text": "BASINS", "value": 0},
+		{"text": "ISLANDS", "value": 1},
+		{"text": "CANYONS", "value": 2},
+		{"text": "CALDERA", "value": 3},
+		{"text": "MESAS", "value": 4},
+		{"text": "RANDOM", "value": -1},
+	], 0, _font_display, _font_bold)
+	_opt_map_type.option_selected.connect(func(_i: int, val: Variant):
+		_config["map_type"] = int(val)
+		_refresh_sector_controls()
 	)
-	_options_columns.add_child(_opt_5e_units)
-
-	_opt_shield_panels = SegmentedOptionRowScript.new()
-	_opt_shield_panels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_opt_shield_panels.setup("SHIELD PANELS", [
-		{"text": "SOLID", "value": false},
-		{"text": "DESTRUCTIBLE", "value": true},
-	], 1 if GameSession.shield_panel_destruction else 0, _font_display, _font_bold)
-	_opt_shield_panels.option_selected.connect(func(_i: int, val: Variant):
-		var en: bool = bool(val)
-		_config["shield_panel_destruction"] = en
-		GameSession.set_shield_panel_destruction(en)
-	)
-	_options_columns.add_child(_opt_shield_panels)
-
-	_opt_shield_pylons = SegmentedOptionRowScript.new()
-	_opt_shield_pylons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_opt_shield_pylons.setup("SHIELD PYLONS", [
-		{"text": "SOLID", "value": false},
-		{"text": "DESTRUCTIBLE", "value": true},
-	], 1 if GameSession.destructible_shield_pylons else 0, _font_display, _font_bold)
-	_opt_shield_pylons.option_selected.connect(func(_i: int, val: Variant):
-		var en: bool = bool(val)
-		_config["destructible_shield_pylons"] = en
-		GameSession.set_destructible_shield_pylons(en)
-	)
-	_options_columns.add_child(_opt_shield_pylons)
+	_options_columns.add_child(_opt_map_type)
 
 
 func _active_player_count() -> int:
@@ -724,6 +724,24 @@ func _on_graphics_toggle() -> void:
 func _on_geothermal_toggle() -> void:
 	var geo: bool = GameSession.toggle_geothermal_vents()
 	_config["geothermal_vents"] = geo
+	_refresh_sector_controls()
+
+
+func _on_configuration_pressed() -> void:
+	if _config_modal == null:
+		return
+	var players: Array = _config.get("players", [])
+	var fid: int = 0
+	if _selected_slot_idx >= 0 and _selected_slot_idx < players.size():
+		fid = int(players[_selected_slot_idx].get("faction_id", 0)) % FACTIONS.size()
+	_config_modal.open_modal(fid)
+
+
+func _on_config_modal_updated() -> void:
+	_config["geothermal_vents"] = GameSession.geothermal_vents
+	_config["enable_5e_units"] = GameSession.enable_5e_units
+	_config["shield_panel_destruction"] = GameSession.shield_panel_destruction
+	_config["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
 	_refresh_sector_controls()
 
 
@@ -844,15 +862,18 @@ func _refresh_slots() -> void:
 		var p0_liv: Dictionary = LIVERIES[p0_cid]
 		var p0_btn_col: Color = (p0_liv["primary"] as Color).lerp(p0_liv["emissive"] as Color, 0.72)
 		UIThemeFX.apply_candy_pill_button(_setup_badge_btn, p0_btn_col, Color(1.0, 1.0, 1.0), false)
-		UIThemeFX.apply_candy_pill_button(_launch_btn, p0_btn_col, Color(1.0, 1.0, 1.0), true)
+		UIThemeFX.apply_textured_action_button(_launch_btn, p0_btn_col, Color(1.0, 1.0, 1.0))
 
 
 func _refresh_sector_controls() -> void:
 	var count: int = GameConstants.PLANETS.size()
 	var bid: int = clampi(int(_config["biome_id"]), 0, count - 1)
 	var biome: Dictionary = GameConstants.PLANETS[bid]
-	_config["map_type"] = int(biome["map_type"])
-	_biome_title.text = "%s // %s" % [String(biome["name"]), String(biome["terrain"])]
+	var raw_mt: int = int(_config.get("map_type", 0))
+	var mtype: int = -1 if raw_mt < 0 else clampi(raw_mt, 0, MAP_TYPE_NAMES.size() - 1)
+	_config["map_type"] = mtype
+	var mtype_label: String = "RANDOM" if mtype < 0 else MAP_TYPE_NAMES[mtype]
+	_biome_title.text = "%s // %s" % [String(biome["name"]), mtype_label]
 	var ws: float = float(_config["world_size"])
 	_biome_subtitle.text = "%du SECTOR" % int(round(ws))
 
@@ -877,16 +898,24 @@ func _refresh_sector_controls() -> void:
 		_opt_size.set_selected_value(ws)
 	if _opt_treaty != null:
 		_opt_treaty.set_selected_value(int(_config["treaty_rounds"]))
-	if _opt_5e_units != null:
-		_opt_5e_units.set_selected_value(bool(_config.get("enable_5e_units", GameSession.enable_5e_units)))
-	if _opt_shield_panels != null:
-		_opt_shield_panels.set_selected_value(bool(_config.get("shield_panel_destruction", GameSession.shield_panel_destruction)))
-	if _opt_shield_pylons != null:
-		_opt_shield_pylons.set_selected_value(bool(_config.get("destructible_shield_pylons", GameSession.destructible_shield_pylons)))
+	if _opt_map_type != null:
+		_opt_map_type.set_selected_value(mtype)
 
 	var geo: bool = bool(_config.get("geothermal_vents", GameSession.geothermal_vents))
 	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % ("GEOTHERMAL" if geo else "POOLS")
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if geo else Color(0.50, 0.28, 0.78))
+
+	var ov_count: int = GameSession.get_unit_override_count()
+	if GameSession.shield_panel_destruction:
+		ov_count += 1
+	if GameSession.destructible_shield_pylons:
+		ov_count += 1
+	if GameSession.geothermal_vents:
+		ov_count += 1
+	if GameSession.enable_5e_units:
+		ov_count += 1
+	_config_btn.text = "CONFIGURATION (%d)" % ov_count if ov_count > 0 else "CONFIGURATION"
+	UIThemeFX.apply_candy_pill_button(_config_btn, Color(0.86, 0.54, 0.14) if ov_count > 0 else Color(0.22, 0.54, 0.84))
 
 	var ultra: bool = bool(_config["ultra_sdfgi"])
 	_graphics_toggle_btn.text = "GRAPHICS: ULTRA" if ultra else "GRAPHICS: HIGH"
@@ -899,16 +928,18 @@ func _refresh_live_terrain_preview() -> void:
 	if _preview_sim == null or _terrain_preview == null:
 		return
 	var bid: int = clampi(int(_config["biome_id"]), 0, GameConstants.PLANETS.size() - 1)
-	var sig: String = "theme_%d" % bid
+	var raw_mt: int = int(_config.get("map_type", int(GameConstants.PLANETS[bid]["map_type"])))
+	var ws: float = float(_config.get("world_size", 144.0))
+	var sig: String = "theme_%d_mt_%d_ws_%d_geo_%d" % [bid, raw_mt, int(round(ws)), 1 if GameSession.geothermal_vents else 0]
 	if sig == _preview_sig:
 		return
 	_preview_sig = sig
-	var mtype: int = int(GameConstants.PLANETS[bid]["map_type"])
+	var preview_mt: int = posmod(bid * 3 + 1, MAP_TYPE_NAMES.size()) if raw_mt < 0 else clampi(raw_mt, 0, MAP_TYPE_NAMES.size() - 1)
 	var pcfg := {
-		"seed": 71000 + bid * 137,
+		"seed": 71000 + bid * 137 + (555 if raw_mt < 0 else 0),
 		"biome_id": bid,
-		"map_type": mtype,
-		"world_size": 144.0,
+		"map_type": preview_mt,
+		"world_size": ws,
 		"fog_enabled": false,
 		"geothermal_vents": GameSession.geothermal_vents,
 	}
@@ -917,7 +948,7 @@ func _refresh_live_terrain_preview() -> void:
 		_preview_sim.get_height_fog_image(),
 		_preview_sim.get_liquid_image(),
 		_preview_sim.get_vents(),
-		144.0,
+		ws,
 		bid
 	)
 
@@ -940,7 +971,10 @@ func _on_launch_pressed() -> void:
 	_config["geothermal_vents"] = GameSession.geothermal_vents
 	_config["shield_panel_destruction"] = GameSession.shield_panel_destruction
 	_config["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
-	GameSession.match_config = _config.duplicate(true)
+	var launch_cfg: Dictionary = _config.duplicate(true)
+	if int(launch_cfg.get("map_type", 0)) < 0:
+		launch_cfg["map_type"] = randi() % MAP_TYPE_NAMES.size()
+	GameSession.match_config = launch_cfg
 	GameSession.ultra_sdfgi = bool(_config.get("ultra_sdfgi", false))
 	if GameSession.voice_mode == GameSession.VOICE_MODE_COMMS and DisplayServer.get_name() != "headless" and ResourceLoader.exists(voice_path):
 		var st := load(voice_path) as AudioStream

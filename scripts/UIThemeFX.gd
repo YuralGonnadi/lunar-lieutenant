@@ -443,6 +443,122 @@ static func make_candy_pill_style(base_col: Color, hovered: bool = false, presse
 	return sb
 
 
+static var _textured_action_tex_cache: Dictionary = {}
+
+
+static func _get_textured_action_texture(pressed: bool) -> ImageTexture:
+	var key: String = "pressed" if pressed else "normal"
+	if _textured_action_tex_cache.has(key):
+		return _textured_action_tex_cache[key] as ImageTexture
+	var w: int = 256
+	var h: int = 96
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var chamfer: float = 16.0
+	for y in range(h):
+		var fy: float = float(y) / float(h - 1)
+		for x in range(w):
+			# Chamfered octagonal tactical armor plate SDF
+			var dx: float = minf(float(x), float(w - 1 - x))
+			var dy: float = minf(float(y), float(h - 1 - y))
+			var c_dist: float = (dx + dy) - chamfer
+			if c_dist < 0.0:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			var edge_d: float = minf(minf(dx, dy), c_dist * 0.7071)
+			# Anti-aliased outer edge
+			var alpha: float = clampf(edge_d * 1.15, 0.0, 1.0)
+			# Brushed horizontal metal grain + diagonal diamond micro-tread texture
+			var brush: float = sin(float(y) * 1.9 + sin(float(x) * 0.07) * 3.0) * 0.032
+			var hash_v: float = fposmod(sin(float(x) * 12.9898 + float(y) * 78.233) * 43758.5453, 1.0)
+			var grain: float = (hash_v - 0.5) * 0.045
+			var diag1: float = absf(fposmod(float(x + y) * 0.16, 2.0) - 1.0)
+			var diag2: float = absf(fposmod(float(x - y + 512) * 0.16, 2.0) - 1.0)
+			var tread: float = (1.0 - minf(diag1, diag2)) * 0.065
+
+			# Vertical metallic lighting gradient (bright top bevel -> rich brushed mid -> deep shadow lip)
+			var lit: float
+			if pressed:
+				lit = lerpf(0.68, 0.92, fy) - 0.06
+			else:
+				lit = lerpf(1.16, 0.62, pow(fy, 1.15))
+				# Crisp upper glass/metallic specular ridge
+				if dy < 14.0 and float(y) < float(h) * 0.5:
+					lit += (1.0 - dy / 14.0) * 0.22
+			var val: float = clampf(lit + brush + grain + tread, 0.18, 1.35)
+
+			# Outer dark-steel armor bezel (0..4px), glowing metallic inner rim (4..7px), recessed groove (7..10px)
+			if edge_d < 3.2:
+				val = 0.24
+			elif edge_d < 5.8:
+				val = 1.32 if not pressed else 0.92
+			elif edge_d < 8.0:
+				val *= 0.62
+
+			# Side industrial chevron grip ribs on left & right flanks
+			var flank_x: float = minf(float(x), float(w - 1 - x))
+			if flank_x >= 14.0 and flank_x <= 34.0 and dy >= 22.0:
+				var rib: float = fposmod(flank_x + absf(float(y) - float(h) * 0.5) * 0.55, 7.0)
+				if rib < 2.2:
+					val *= 0.74
+				elif rib < 3.5:
+					val *= 1.12
+
+			# 4 machined corner hex-bolt rivets
+			for bx in [18.0, float(w - 19)]:
+				for by in [16.0, float(h - 17)]:
+					var rd: float = Vector2(float(x) - bx, float(y) - by).length()
+					if rd < 4.5:
+						if rd > 3.2:
+							val = 0.26
+						elif rd < 1.6:
+							val = 0.38
+						else:
+							val = 1.24
+
+			img.set_pixel(x, y, Color(val, val, val, alpha))
+	var tex := ImageTexture.create_from_image(img)
+	_textured_action_tex_cache[key] = tex
+	return tex
+
+
+static func make_textured_action_style(base_col: Color, hovered: bool = false, pressed: bool = false) -> StyleBoxTexture:
+	var sb := StyleBoxTexture.new()
+	sb.texture = _get_textured_action_texture(pressed)
+	sb.texture_margin_left = 42.0
+	sb.texture_margin_right = 42.0
+	sb.texture_margin_top = 24.0
+	sb.texture_margin_bottom = 24.0
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	var tint := base_col
+	if pressed:
+		tint = base_col.darkened(0.16)
+	elif hovered:
+		tint = base_col.lightened(0.22)
+	sb.modulate_color = tint
+	sb.content_margin_left = 22.0
+	sb.content_margin_right = 22.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	return sb
+
+
+static func apply_textured_action_button(btn: Button, base_col: Color, text_col: Color = Color(1.0, 1.0, 1.0)) -> void:
+	if btn == null:
+		return
+	btn.add_theme_stylebox_override("normal", make_textured_action_style(base_col, false, false))
+	btn.add_theme_stylebox_override("hover", make_textured_action_style(base_col, true, false))
+	btn.add_theme_stylebox_override("pressed", make_textured_action_style(base_col, false, true))
+	btn.add_theme_stylebox_override("disabled", make_textured_action_style(base_col.darkened(0.30), false, true))
+	btn.add_theme_stylebox_override("focus", make_textured_action_style(base_col, false, false))
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+	btn.add_theme_color_override("font_pressed_color", Color(0.92, 0.96, 1.0))
+	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.10, 0.98))
+	btn.add_theme_constant_override("outline_size", 4)
+	attach_button_fx(btn)
+
+
 static func apply_candy_pill_button(btn: Button, base_col: Color, text_col: Color = Color(1.0, 1.0, 1.0), hero_capsule: bool = false) -> void:
 	if btn == null:
 		return

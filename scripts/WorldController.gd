@@ -375,7 +375,7 @@ func _load_sim_data() -> bool:
 		return false
 	if sim.has_method("load_data_from_json") and FileAccess.file_exists("res://data/factions.json") and FileAccess.file_exists("res://data/units.json"):
 		var fj: String = FileAccess.get_file_as_string("res://data/factions.json")
-		var uj: String = FileAccess.get_file_as_string("res://data/units.json")
+		var uj: String = GameSession.get_effective_units_json()
 		if not fj.is_empty() and not uj.is_empty() and bool(sim.load_data_from_json(fj, uj)):
 			return true
 	var data_dir: String = ProjectSettings.globalize_path("res://data")

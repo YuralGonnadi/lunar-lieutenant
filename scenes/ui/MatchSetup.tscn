@@ -67,6 +67,14 @@ theme_override_constants/outline_size = 3
 theme_override_font_sizes/font_size = 12
 text = "CLICK COMMANDER SLOT OR WHEEL TO CONFIGURE // 15 PLANETARY SECTORS"
 
+[node name="ConfigurationBtn" type="Button" parent="RootMargin/RootVBox/HeaderBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(196, 36)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 12
+text = "CONFIGURATION"
+
 [node name="GeothermalToggleBtn" type="Button" parent="RootMargin/RootVBox/HeaderBar"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(224, 36)
@@ -219,22 +227,27 @@ layout_mode = 2
 theme_override_constants/separation = 18
 
 [node name="MapPreviewVBox" type="VBoxContainer" parent="RootMargin/RootVBox/BiomeCard/BottomHBox"]
+custom_minimum_size = Vector2(216, 0)
 layout_mode = 2
 alignment = 1
 theme_override_constants/separation = 6
 
 [node name="MapTitlePlate" type="PanelContainer" parent="RootMargin/RootVBox/BiomeCard/BottomHBox/MapPreviewVBox"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(216, 30)
 layout_mode = 2
 
 [node name="BiomeTitle" type="Label" parent="RootMargin/RootVBox/BiomeCard/BottomHBox/MapPreviewVBox/MapTitlePlate"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
 horizontal_alignment = 1
+clip_text = true
+text_overrun_behavior = 3
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_outline_color = Color(0.02, 0.04, 0.24, 0.96)
 theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 14
 text = "LUNA // BASINS"
 
 [node name="RadarContainer" type="Control" parent="RootMargin/RootVBox/BiomeCard/BottomHBox/MapPreviewVBox"]
@@ -349,21 +362,24 @@ theme_override_constants/v_separation = 6
 columns = 2
 
 [node name="ActionButtonsVBox" type="VBoxContainer" parent="RootMargin/RootVBox/BiomeCard/BottomHBox"]
-custom_minimum_size = Vector2(204, 0)
+custom_minimum_size = Vector2(268, 0)
 layout_mode = 2
-alignment = 2
+size_flags_vertical = 3
+alignment = 1
 theme_override_constants/separation = 14
 
 [node name="BackButton" type="Button" parent="RootMargin/RootVBox/BiomeCard/BottomHBox/ActionButtonsVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(204, 62)
+custom_minimum_size = Vector2(268, 102)
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 25
 text = "CANCEL"
 
 [node name="LaunchButton" type="Button" parent="RootMargin/RootVBox/BiomeCard/BottomHBox/ActionButtonsVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(204, 66)
+custom_minimum_size = Vector2(268, 114)
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 28
 text = "START"

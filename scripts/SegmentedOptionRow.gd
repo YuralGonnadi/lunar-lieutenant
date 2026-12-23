@@ -72,10 +72,11 @@ func setup(p_label: String, p_options: Array, p_selected_idx: int = 0, p_font_la
 		btn.text = String(opt.get("text", ""))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(36, 24)
+		btn.clip_text = true
+		btn.custom_minimum_size = Vector2(28, 24)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 10 if options.size() >= 6 else 11)
 		if p_font_seg != null:
 			btn.add_theme_font_override("font", p_font_seg)
 		btn.add_theme_constant_override("outline_size", 3)

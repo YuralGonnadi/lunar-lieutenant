@@ -123,8 +123,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
         0, // 13: CERES (Salt-Dome Basins)
         1, // 14: OBERON (Chasm Archipelago)
     };
-    mapType = (mapArchetype >= 0) ? clampi(PLANET_ARCHETYPES[biomeId], 0, 4) : PLANET_ARCHETYPES[biomeId];
-    (void)mapArchetype;
+    mapType = (mapArchetype >= 0) ? clampi(mapArchetype, 0, 4) : PLANET_ARCHETYPES[biomeId];
     worldSize = sizeWorld;
     if (!name.empty()) mapName = name;
 
@@ -289,7 +288,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     }
 
     // Stamp macro natural craters & water-bearing impact basins across the wrapped surface
-    float mapScale = clampf(worldSize / 96.0f, 0.72f, 2.0f);
+    float mapScale = clampf(worldSize / 96.0f, 0.72f, 2.5f);
     int numCraters = (biomeId == 0) ? 16 : ((biomeId == 2) ? 8 : 12);
     for (int c = 0; c < numCraters; ++c) {
         float cx = rng.range(0.0f, worldSize);

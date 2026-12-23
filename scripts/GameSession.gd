@@ -81,6 +81,8 @@ static var geothermal_vents: bool = false
 static var enable_5e_units: bool = false
 static var shield_panel_destruction: bool = false
 static var destructible_shield_pylons: bool = false
+static var unit_overrides: Dictionary = {} # unit_id (String) -> {field: value}
+static var _base_units_cache: Array = []
 static var show_health_bars: bool = true
 static var hotkey_toggle_health_bars: int = KEY_B
 static var hotkey_home_camera: int = KEY_H
@@ -109,6 +111,11 @@ static func load_settings() -> void:
 	enable_5e_units = bool(cfg.get_value("gameplay", "enable_5e_units", false))
 	shield_panel_destruction = bool(cfg.get_value("gameplay", "shield_panel_destruction", false))
 	destructible_shield_pylons = bool(cfg.get_value("gameplay", "destructible_shield_pylons", false))
+	var ov_raw: String = str(cfg.get_value("unit_config", "overrides_json", ""))
+	if not ov_raw.is_empty():
+		var parsed: Variant = JSON.parse_string(ov_raw)
+		if parsed is Dictionary:
+			unit_overrides = (parsed as Dictionary).duplicate(true)
 	show_health_bars = bool(cfg.get_value("ui", "show_health_bars", true))
 	hotkey_toggle_health_bars = int(cfg.get_value("hotkeys", "toggle_health_bars", KEY_B))
 	hotkey_home_camera = int(cfg.get_value("hotkeys", "home_camera", KEY_H))
@@ -127,6 +134,7 @@ static func save_settings() -> void:
 	cfg.set_value("gameplay", "enable_5e_units", enable_5e_units)
 	cfg.set_value("gameplay", "shield_panel_destruction", shield_panel_destruction)
 	cfg.set_value("gameplay", "destructible_shield_pylons", destructible_shield_pylons)
+	cfg.set_value("unit_config", "overrides_json", JSON.stringify(unit_overrides))
 	cfg.set_value("ui", "show_health_bars", show_health_bars)
 	cfg.set_value("hotkeys", "toggle_health_bars", hotkey_toggle_health_bars)
 	cfg.set_value("hotkeys", "home_camera", hotkey_home_camera)
@@ -261,6 +269,88 @@ static func toggle_show_health_bars() -> bool:
 static func get_show_health_bars_label() -> String:
 	load_settings()
 	return "ON" if show_health_bars else "OFF"
+
+
+static func get_base_units_list() -> Array:
+	if _base_units_cache.is_empty() and FileAccess.file_exists("res://data/units.json"):
+		var raw: String = FileAccess.get_file_as_string("res://data/units.json")
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary and (parsed as Dictionary).has("units") and (parsed as Dictionary)["units"] is Array:
+			_base_units_cache = ((parsed as Dictionary)["units"] as Array).duplicate(true)
+	return _base_units_cache
+
+
+static func get_unit_override(unit_id: String, field: String, default_val: Variant) -> Variant:
+	load_settings()
+	if unit_overrides.has(unit_id):
+		var u_ov: Variant = unit_overrides[unit_id]
+		if u_ov is Dictionary and (u_ov as Dictionary).has(field):
+			return (u_ov as Dictionary)[field]
+	return default_val
+
+
+static func set_unit_override(unit_id: String, field: String, value: Variant, default_val: Variant) -> void:
+	load_settings()
+	var is_default: bool = false
+	if (value is float or value is int) and (default_val is float or default_val is int):
+		is_default = is_equal_approx(float(value), float(default_val))
+	else:
+		is_default = (value == default_val)
+	if is_default:
+		if unit_overrides.has(unit_id) and unit_overrides[unit_id] is Dictionary:
+			(unit_overrides[unit_id] as Dictionary).erase(field)
+			if (unit_overrides[unit_id] as Dictionary).is_empty():
+				unit_overrides.erase(unit_id)
+	else:
+		if not unit_overrides.has(unit_id) or not (unit_overrides[unit_id] is Dictionary):
+			unit_overrides[unit_id] = {}
+		(unit_overrides[unit_id] as Dictionary)[field] = value
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func get_unit_override_count() -> int:
+	load_settings()
+	var total: int = 0
+	for uid in unit_overrides.keys():
+		var d: Variant = unit_overrides[uid]
+		if d is Dictionary:
+			total += (d as Dictionary).size()
+	return total
+
+
+static func reset_unit_overrides() -> void:
+	load_settings()
+	unit_overrides.clear()
+	geothermal_vents = false
+	enable_5e_units = false
+	shield_panel_destruction = false
+	destructible_shield_pylons = false
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func get_effective_units_json() -> String:
+	load_settings()
+	if not FileAccess.file_exists("res://data/units.json"):
+		return ""
+	var raw: String = FileAccess.get_file_as_string("res://data/units.json")
+	if unit_overrides.is_empty():
+		return raw
+	var parsed: Variant = JSON.parse_string(raw)
+	if not (parsed is Dictionary) or not (parsed as Dictionary).has("units"):
+		return raw
+	var units_arr: Array = (parsed as Dictionary)["units"]
+	for i in range(units_arr.size()):
+		if not (units_arr[i] is Dictionary):
+			continue
+		var u: Dictionary = units_arr[i]
+		var uid: String = str(u.get("id", ""))
+		if unit_overrides.has(uid) and unit_overrides[uid] is Dictionary:
+			var ov: Dictionary = unit_overrides[uid]
+			for k in ov.keys():
+				u[k] = ov[k]
+	return JSON.stringify(parsed)
 
 
 static func get_hotkey(action_id: String) -> int:
