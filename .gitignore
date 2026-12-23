@@ -21,6 +21,18 @@ gdext/godot-cpp/bin/
 *.key
 *.pfx
 
+# Local AI agent configs, skills & session notes (never push to GitHub)
+.agents/
+.gemini/
+.claude/
+.cursor/
+AGENTS.md
+CLAUDE.md
+EXTERNAL_AUDIT_ASTRA_NOTES.md
+NEXT_QUOTA_TASKS.md
+FIX_LIST.md
+FIX_LIST.pdf
+
 # OS / Editor junk
 .DS_Store
 Thumbs.db
