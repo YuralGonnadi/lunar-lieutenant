@@ -213,6 +213,25 @@ var _current_biome_id: int = 0
 var _enable_5e_units: bool = false
 var _cached_geothermal_mode: bool = false
 
+# Replay archive & spectator playback state
+var _is_replay_mode: bool = false
+var _replay_data: Dictionary = {}
+var _replay_cmds: Array = []
+var _replay_cursor: int = 0
+var _replay_playing: bool = true
+var _replay_speed: float = 1.0
+var _replay_delay_timer: float = 0.0
+var _replay_step_once: bool = false
+var _replay_viewer_mode: int = -1 # -1 = ALL VISION (no fog), >=0 = specific player POV
+var _replay_autosaved: bool = false
+var _replay_hash_checked: bool = false
+var _last_replay_fog_sent: int = -1
+var _replay_bar_layer: CanvasLayer = null
+var _replay_play_btn: Button = null
+var _replay_speed_btns: Array[Button] = []
+var _replay_vision_btn: Button = null
+var _replay_status_label: Label = null
+
 
 func _ready() -> void:
 	GameSession.apply_native_display_resolution()
@@ -456,6 +475,7 @@ func _start_configured_match() -> void:
 	_hud_force_sync = true
 	_last_hud_clock_sec = -1
 	_last_hud_aim_angle = -9999.0
+	_last_replay_fog_sent = -1
 	_fast_xform_entities.clear()
 	_fast_visual_entities.clear()
 	_fast_entity_lists_valid = false
@@ -472,7 +492,40 @@ func _start_configured_match() -> void:
 	var sn := _steam_net()
 	var is_online: bool = (sn != null and sn.is_online_match())
 
-	var cfg: Dictionary = _resolve_match_config().duplicate(true)
+	_is_replay_mode = (not is_online) and GameSession.replay_mode and not GameSession.replay_data.is_empty()
+	_replay_autosaved = false
+	_replay_hash_checked = false
+	_replay_cursor = 0
+	_replay_playing = true
+	_replay_speed = 1.0
+	_replay_delay_timer = 0.65
+	_replay_step_once = false
+	_replay_viewer_mode = -1
+	_replay_cmds = []
+
+	var cfg: Dictionary
+	if _is_replay_mode:
+		_replay_data = GameSession.replay_data
+		_replay_cmds = _replay_data.get("commands", []) as Array
+		cfg = (_replay_data.get("config", GameSession.get_default_config()) as Dictionary).duplicate(true)
+		# Apply recorded unit_overrides so replay reproduces custom-balance matches bit-identically
+		var rec_ov: Variant = cfg.get("unit_overrides", {})
+		if rec_ov is Dictionary and not (rec_ov as Dictionary).is_empty() and sim.has_method("load_data_from_json"):
+			var saved_ov: Dictionary = GameSession.unit_overrides.duplicate(true)
+			GameSession.unit_overrides = (rec_ov as Dictionary).duplicate(true)
+			_load_sim_data()
+			GameSession.unit_overrides = saved_ov
+		var embedded_map: String = str(_replay_data.get("embedded_custom_map", ""))
+		if not embedded_map.is_empty():
+			var tmp_rp := "user://_replay_active_map.llmap"
+			var fa := FileAccess.open(tmp_rp, FileAccess.WRITE)
+			if fa != null:
+				fa.store_string(embedded_map)
+				fa.close()
+				cfg["custom_map_path"] = ProjectSettings.globalize_path(tmp_rp)
+	else:
+		_replay_data = {}
+		cfg = _resolve_match_config().duplicate(true)
 	if not cfg.has("enable_5e_units"):
 		cfg["enable_5e_units"] = GameSession.enable_5e_units
 	if not cfg.has("geothermal_vents"):
@@ -481,6 +534,16 @@ func _start_configured_match() -> void:
 		cfg["shield_panel_destruction"] = GameSession.shield_panel_destruction
 	if not cfg.has("destructible_shield_pylons"):
 		cfg["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
+	var cmp: String = str(cfg.get("custom_map_path", "")).strip_edges()
+	if not _is_replay_mode and cmp.is_empty():
+		cmp = GameSession.custom_map_path.strip_edges()
+	if not cmp.is_empty():
+		if cmp.begins_with("user://") or cmp.begins_with("res://"):
+			cmp = ProjectSettings.globalize_path(cmp)
+		if FileAccess.file_exists(cmp):
+			cfg["custom_map_path"] = cmp
+		else:
+			cfg.erase("custom_map_path")
 	_active_match_cfg = cfg.duplicate(true)
 	_enable_5e_units = bool(cfg.get("enable_5e_units", false))
 	_match_geothermal_vents = bool(cfg.get("geothermal_vents", false))
@@ -488,7 +551,10 @@ func _start_configured_match() -> void:
 	var ultra: bool = _resolve_ultra_sdfgi(cfg)
 	sim.start_match(cfg)
 	if sim.has_method("set_auto_timeout_enabled"):
-		sim.set_auto_timeout_enabled(not is_online)
+		sim.set_auto_timeout_enabled((not is_online) and (not _is_replay_mode))
+	if hud != null and hud.has_method("set_replay_spectator_mode"):
+		hud.set_replay_spectator_mode(_is_replay_mode)
+	_setup_replay_transport_bar()
 
 	var defs: Array = sim.get_unit_defs()
 	_unit_defs_by_type.clear()
@@ -633,6 +699,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if _paused:
 				return
+			if _is_replay_mode:
+				if ke.keycode == KEY_SPACE:
+					_toggle_replay_play()
+				elif ke.keycode == KEY_RIGHT:
+					_replay_step_once = true
+				elif ke.keycode == KEY_V:
+					_cycle_replay_vision()
+				elif ke.keycode == KEY_1:
+					_set_replay_speed(0.5)
+				elif ke.keycode == KEY_2:
+					_set_replay_speed(1.0)
+				elif ke.keycode == KEY_3:
+					_set_replay_speed(2.0)
+				elif ke.keycode == KEY_4:
+					_set_replay_speed(4.0)
+				return
+			if ke.keycode == KEY_F9:
+				_on_manual_save_replay()
+				return
 			if ke.keycode == GameSession.hotkey_cycle_launcher:
 				cycle_launcher(1)
 			elif ke.keycode == KEY_1:
@@ -658,7 +743,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _charging and _space_charging:
 				_fire_charged_shot(false)
 
-	elif event is InputEventMouseButton and not _paused and not _hotseat_cover_pending:
+	elif event is InputEventMouseButton and not _paused and not _hotseat_cover_pending and not _is_replay_mode:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -1221,6 +1306,8 @@ func _apply_cinematic_lighting(biome_id: int, ultra_sdfgi: bool) -> void:
 
 func _on_return_to_menu() -> void:
 	_cancel_charge()
+	if _is_replay_mode:
+		GameSession.clear_replay_mode()
 	var sn := _steam_net()
 	if sn != null and (sn.is_online_match() or sn.current_lobby_id != 0):
 		sn.leave_lobby()
@@ -1302,14 +1389,14 @@ func _process(delta: float) -> void:
 	var cur_turn: int = int(ms.get("current_turn_player", 0))
 	var phase: int = int(ms.get("phase", 0))
 	var is_local_turn: bool = (
-		not _hotseat_cover_pending and not sim_paused
+		not _is_replay_mode and not _hotseat_cover_pending and not sim_paused
 		and phase == 0 and cur_turn == local_pid
 		and local_pid < players.size() and int(players[local_pid].get("kind", 1)) == 0
 	)
 	var cmd_executed_this_frame: bool = false
 
 	# Turn handoff detection (hotseat switches viewer with privacy cover; online/LAN locks each peer to local_pid)
-	if cur_turn != _last_turn_player and cur_turn >= 0 and cur_turn < players.size():
+	if not _is_replay_mode and cur_turn != _last_turn_player and cur_turn >= 0 and cur_turn < players.size():
 		var prev_turn: int = _last_turn_player
 		if prev_turn >= 0 and prev_turn < players.size():
 			var prev_was_local: bool = (prev_turn == local_pid) if is_online else (int(players[prev_turn].get("kind", 1)) == 0)
@@ -1392,9 +1479,11 @@ func _process(delta: float) -> void:
 			if _drain_pending_net_commands(sn):
 				cmd_executed_this_frame = true
 
-		# Fixed-timestep 60 Hz simulation stepping (bit-identical determinism across 60/120/144+ FPS!)
-		_sim_accumulator += dt
-		while _sim_accumulator >= SIM_DT and substeps < MAX_SIM_SUBSTEPS_PER_FRAME:
+		# Fixed-timestep 60 Hz simulation stepping (bit-identical determinism across 60/120/144+ FPS & Replay speeds!)
+		var step_mul: float = _replay_speed if (_is_replay_mode and (_replay_playing or _replay_step_once)) else (0.0 if _is_replay_mode else 1.0)
+		var max_sub: int = MAX_SIM_SUBSTEPS_PER_FRAME * (4 if _is_replay_mode else 1)
+		_sim_accumulator += dt * step_mul
+		while _sim_accumulator >= SIM_DT and substeps < max_sub:
 			sim.step_sim(SIM_DT)
 			_sim_accumulator -= SIM_DT
 			substeps += 1
@@ -1410,31 +1499,46 @@ func _process(delta: float) -> void:
 			phase = int(ms.get("phase", 0))
 			cur_turn = int(ms.get("current_turn_player", 0))
 
-		# Online host-authoritative turn timeout (clients wait for host's authoritative EndTurn command)
-		if is_online and sn.is_host and phase == 0 and int(ms.get("turn_time_sec", 0)) > 0 and float(ms.get("turn_clock", 1.0)) <= 0.0:
-			var timeout_cmd: Dictionary = {"player_id": cur_turn, "kind": 1}
-			_execute_and_broadcast_local_cmd(timeout_cmd)
-			cmd_executed_this_frame = true
-			ms = sim.get_match_state()
-			_refresh_sim_snapshots(ms)
-			players = _cached_players
-			phase = int(ms.get("phase", 0))
-			cur_turn = int(ms.get("current_turn_player", 0))
-
-		# Step BotAI when active player is a Bot
-		if phase == 0 and cur_turn >= 0 and cur_turn < players.size() and int(players[cur_turn].get("kind", 0)) == 1:
-			if not is_online or sn.is_host:
-				_bot_think_timer += dt
-				if _bot_think_timer >= 0.55:
-					_bot_think_timer = 0.0
-					var bot_cmd: Dictionary = sim.choose_bot_command(cur_turn)
-					_execute_and_broadcast_local_cmd(bot_cmd)
-					cmd_executed_this_frame = true
-					ms = sim.get_match_state()
-					_refresh_sim_snapshots(ms)
-					players = _cached_players
+		if _is_replay_mode:
+			if _step_replay_playback(dt, ms, players, phase):
+				cmd_executed_this_frame = true
+				ms = sim.get_match_state()
+				_refresh_sim_snapshots(ms)
+				players = _cached_players
+				phase = int(ms.get("phase", 0))
+				cur_turn = int(ms.get("current_turn_player", 0))
 		else:
-			_bot_think_timer = 0.0
+			# Online host-authoritative turn timeout (clients wait for host's authoritative EndTurn command)
+			if is_online and sn.is_host and phase == 0 and int(ms.get("turn_time_sec", 0)) > 0 and float(ms.get("turn_clock", 1.0)) <= 0.0:
+				var timeout_cmd: Dictionary = {"player_id": cur_turn, "kind": 1}
+				_execute_and_broadcast_local_cmd(timeout_cmd)
+				cmd_executed_this_frame = true
+				ms = sim.get_match_state()
+				_refresh_sim_snapshots(ms)
+				players = _cached_players
+				phase = int(ms.get("phase", 0))
+				cur_turn = int(ms.get("current_turn_player", 0))
+
+			# Step BotAI when active player is a Bot
+			if phase == 0 and cur_turn >= 0 and cur_turn < players.size() and int(players[cur_turn].get("kind", 0)) == 1:
+				if not is_online or sn.is_host:
+					_bot_think_timer += dt
+					if _bot_think_timer >= 0.55:
+						_bot_think_timer = 0.0
+						var bot_cmd: Dictionary = sim.choose_bot_command(cur_turn)
+						_execute_and_broadcast_local_cmd(bot_cmd)
+						cmd_executed_this_frame = true
+						ms = sim.get_match_state()
+						_refresh_sim_snapshots(ms)
+						players = _cached_players
+						phase = int(ms.get("phase", 0))
+			else:
+				_bot_think_timer = 0.0
+
+			# Auto-save deterministic match replay on GameOver!
+			if phase == 3 and not _replay_autosaved:
+				_replay_autosaved = true
+				_auto_save_completed_replay(ms, players)
 
 	if _cached_state_version != _cached_valid_launchers_ver or local_pid != _cached_valid_launchers_pid:
 		_cached_valid_launchers_ver = _cached_state_version
@@ -1482,7 +1586,14 @@ func _process(delta: float) -> void:
 
 	var ws: float = float(ms.get("world_size", 144.0))
 	var fog_enabled: bool = bool(ms.get("fog_enabled", true))
-	var viewer_id: int = int(ms.get("viewer_player_id", local_pid))
+	if _is_replay_mode:
+		fog_enabled = (_replay_viewer_mode >= 0) and bool(ms.get("fog_enabled", true))
+		var fog_sent_i: int = 1 if fog_enabled else 0
+		if fog_sent_i != _last_replay_fog_sent:
+			_last_replay_fog_sent = fog_sent_i
+			if planetary_world != null and planetary_world.has_method("set_fog_enabled"):
+				planetary_world.set_fog_enabled(fog_enabled)
+	var viewer_id: int = _replay_viewer_mode if (_is_replay_mode and _replay_viewer_mode >= 0) else int(ms.get("viewer_player_id", local_pid))
 	var viewer_team: int = int(players[viewer_id].get("team", 0)) if (viewer_id >= 0 and viewer_id < players.size()) else 0
 	var state_changed: bool = (_cached_state_version != prev_state_ver) or terrain_dirty or cmd_executed_this_frame
 
@@ -2323,7 +2434,9 @@ func _sync_hud(
 	# Compute projected floating Armor/HP bars ONLY when camera moved, state/fog/selection changed, viewport resized, or a balloon is bobbing
 	var ws: float = float(ms.get("world_size", 144.0))
 	var fog_enabled: bool = bool(ms.get("fog_enabled", true))
-	var viewer_id: int = int(ms.get("viewer_player_id", local_pid))
+	if _is_replay_mode:
+		fog_enabled = (_replay_viewer_mode >= 0) and bool(ms.get("fog_enabled", true))
+	var viewer_id: int = _replay_viewer_mode if (_is_replay_mode and _replay_viewer_mode >= 0) else int(ms.get("viewer_player_id", local_pid))
 	var vp_rect: Rect2 = get_viewport().get_visible_rect()
 	var show_bars: bool = GameSession.show_health_bars
 	var armor_bars_dirty: bool = camera.moved_this_frame \
@@ -2603,3 +2716,220 @@ func _on_steam_pause_state_received(paused_now: bool, by_name: String) -> void:
 
 func _on_steam_rematch_received(_match_cfg: Dictionary) -> void:
 	_start_configured_match()
+
+
+# ==============================================================================
+# REPLAY ARCHIVE SAVE & SPECTATOR PLAYBACK SYSTEM
+# ==============================================================================
+
+func _auto_save_completed_replay(ms: Dictionary, players: Array) -> void:
+	if _is_replay_mode or sim == null or not sim.has_method("get_replay_commands"):
+		return
+	var cmds: Array = sim.get_replay_commands()
+	if cmds.is_empty():
+		return
+	var fhash: int = int(sim.compute_state_hash())
+	var saved_p: String = GameSession.save_replay_archive(_active_match_cfg, cmds, ms, players, fhash)
+	if not saved_p.is_empty():
+		_show_toast("MATCH REPLAY SAVED TO REPLAY THEATRE", 3.0)
+
+
+func _on_manual_save_replay() -> void:
+	if _is_replay_mode or sim == null or not sim.has_method("get_replay_commands"):
+		return
+	var cmds: Array = sim.get_replay_commands()
+	var ms: Dictionary = sim.get_match_state()
+	var players: Array = sim.get_players()
+	var fhash: int = int(sim.compute_state_hash())
+	var saved_p: String = GameSession.save_replay_archive(_active_match_cfg, cmds, ms, players, fhash)
+	if not saved_p.is_empty():
+		_show_toast("REPLAY ARCHIVED (%d CMDS) // %s" % [cmds.size(), saved_p.get_file()], 2.8)
+	else:
+		_show_toast("FAILED TO SAVE REPLAY ARCHIVE", 2.4)
+
+
+func _setup_replay_transport_bar() -> void:
+	if _replay_bar_layer != null and is_instance_valid(_replay_bar_layer):
+		_replay_bar_layer.queue_free()
+		_replay_bar_layer = null
+	_replay_speed_btns.clear()
+	if not _is_replay_mode:
+		return
+
+	_replay_bar_layer = CanvasLayer.new()
+	_replay_bar_layer.name = "ReplayTransportLayer"
+	_replay_bar_layer.layer = 20
+	add_child(_replay_bar_layer)
+
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = -450.0
+	panel.offset_right = 450.0
+	panel.offset_top = -78.0
+	panel.offset_bottom = -14.0
+	panel.add_theme_stylebox_override("panel", UIThemeFX.make_chamfer_panel(Color(0.055, 0.08, 0.15, 0.94), Color(0.56, 0.76, 0.98, 0.96), 10, 14.0, 8.0))
+	_replay_bar_layer.add_child(panel)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 8)
+	panel.add_child(hbox)
+
+	_replay_play_btn = Button.new()
+	_replay_play_btn.text = "PAUSE"
+	_replay_play_btn.custom_minimum_size = Vector2(86, 36)
+	_replay_play_btn.focus_mode = Control.FOCUS_NONE
+	_replay_play_btn.pressed.connect(_toggle_replay_play)
+	hbox.add_child(_replay_play_btn)
+
+	var step_btn := Button.new()
+	step_btn.text = "STEP >"
+	step_btn.custom_minimum_size = Vector2(78, 36)
+	step_btn.focus_mode = Control.FOCUS_NONE
+	UIThemeFX.apply_candy_pill_button(step_btn, Color(0.28, 0.50, 0.80), Color(1.0, 1.0, 1.0))
+	step_btn.pressed.connect(func(): _replay_step_once = true)
+	hbox.add_child(step_btn)
+
+	for spd in [0.5, 1.0, 2.0, 4.0]:
+		var sb := Button.new()
+		sb.text = "%gx" % spd
+		sb.custom_minimum_size = Vector2(46, 36)
+		sb.focus_mode = Control.FOCUS_NONE
+		var s_cap: float = spd
+		sb.pressed.connect(func(): _set_replay_speed(s_cap))
+		hbox.add_child(sb)
+		_replay_speed_btns.append(sb)
+
+	_replay_status_label = Label.new()
+	_replay_status_label.text = "REPLAY // CMD 0 / %d" % _replay_cmds.size()
+	_replay_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_replay_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_replay_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_replay_status_label.add_theme_font_size_override("font_size", 12)
+	_replay_status_label.add_theme_color_override("font_color", Color(0.96, 0.90, 0.42))
+	hbox.add_child(_replay_status_label)
+
+	_replay_vision_btn = Button.new()
+	_replay_vision_btn.text = "VISION: ALL"
+	_replay_vision_btn.custom_minimum_size = Vector2(114, 36)
+	_replay_vision_btn.focus_mode = Control.FOCUS_NONE
+	_replay_vision_btn.pressed.connect(_cycle_replay_vision)
+	hbox.add_child(_replay_vision_btn)
+
+	var restart_btn := Button.new()
+	restart_btn.text = "RESTART"
+	restart_btn.custom_minimum_size = Vector2(84, 36)
+	restart_btn.focus_mode = Control.FOCUS_NONE
+	UIThemeFX.apply_candy_pill_button(restart_btn, Color(0.38, 0.48, 0.68), Color(1.0, 1.0, 1.0))
+	restart_btn.pressed.connect(func(): _start_configured_match())
+	hbox.add_child(restart_btn)
+
+	var exit_btn := Button.new()
+	exit_btn.text = "THEATRE"
+	exit_btn.custom_minimum_size = Vector2(92, 36)
+	exit_btn.focus_mode = Control.FOCUS_NONE
+	UIThemeFX.apply_candy_pill_button(exit_btn, Color(0.78, 0.22, 0.24), Color(1.0, 1.0, 1.0))
+	exit_btn.pressed.connect(func():
+		GameSession.clear_replay_mode()
+		GameSession.transition_to_scene(get_tree(), "res://scenes/ui/ReplayTheatre.tscn", 0.24, 0.24)
+	)
+	hbox.add_child(exit_btn)
+
+	_refresh_replay_bar_ui()
+
+
+func _toggle_replay_play() -> void:
+	_replay_playing = not _replay_playing
+	_refresh_replay_bar_ui()
+
+
+func _set_replay_speed(spd: float) -> void:
+	_replay_speed = spd
+	_refresh_replay_bar_ui()
+
+
+func _cycle_replay_vision() -> void:
+	var pcnt: int = _cached_players.size()
+	if pcnt <= 0:
+		_replay_viewer_mode = -1
+	else:
+		_replay_viewer_mode += 1
+		if _replay_viewer_mode >= pcnt:
+			_replay_viewer_mode = -1
+	if _replay_viewer_mode >= 0 and sim != null and sim.has_method("set_viewer_player"):
+		sim.set_viewer_player(_replay_viewer_mode)
+	_entity_meta_ver = -2
+	_last_armor_ver = -2
+	_hud_force_sync = true
+	_refresh_replay_bar_ui()
+
+
+func _refresh_replay_bar_ui() -> void:
+	if not _is_replay_mode:
+		return
+	if _replay_play_btn != null:
+		_replay_play_btn.text = "PAUSE" if _replay_playing else "PLAY"
+		UIThemeFX.apply_candy_pill_button(_replay_play_btn, Color(0.84, 0.52, 0.16) if _replay_playing else Color(0.18, 0.72, 0.42), Color(1.0, 1.0, 1.0))
+	var spds: Array[float] = [0.5, 1.0, 2.0, 4.0]
+	for i in range(_replay_speed_btns.size()):
+		var active_s: bool = is_equal_approx(_replay_speed, spds[i])
+		UIThemeFX.apply_candy_pill_button(_replay_speed_btns[i], Color(0.22, 0.66, 0.90) if active_s else Color(0.20, 0.26, 0.40), Color(1.0, 1.0, 1.0))
+	if _replay_vision_btn != null:
+		if _replay_viewer_mode < 0:
+			_replay_vision_btn.text = "VISION: ALL"
+			UIThemeFX.apply_candy_pill_button(_replay_vision_btn, Color(0.52, 0.34, 0.84), Color(1.0, 1.0, 1.0))
+		else:
+			_replay_vision_btn.text = "POV: P%d" % (_replay_viewer_mode + 1)
+			var col_v: Color = GameConstants.LIVERIES[_replay_viewer_mode % GameConstants.LIVERIES.size()]["emissive"]
+			UIThemeFX.apply_candy_pill_button(_replay_vision_btn, col_v * 0.82, Color(1.0, 1.0, 1.0))
+
+
+func _step_replay_playback(dt: float, ms: Dictionary, players: Array, phase: int) -> bool:
+	var gen_num: int = int(ms.get("round_number", 1))
+	var cur_pid: int = int(ms.get("current_turn_player", 0))
+	var cur_name: String = str((players[cur_pid] as Dictionary).get("name", "P%d" % (cur_pid + 1))) if (cur_pid >= 0 and cur_pid < players.size()) else ""
+
+	if _replay_cursor >= _replay_cmds.size():
+		if not _replay_hash_checked and (phase == 0 or phase == 3):
+			_replay_hash_checked = true
+			var expected_h: int = str(_replay_data.get("final_hash", "0")).to_int()
+			var actual_h: int = int(sim.compute_state_hash())
+			var badge: String = "HASH VERIFIED" if (expected_h == 0 or actual_h == expected_h) else "HASH MISMATCH (%d)" % actual_h
+			if _replay_status_label != null:
+				_replay_status_label.text = "REPLAY %s • %d/%d CMDS • GEN %d" % [badge, _replay_cmds.size(), _replay_cmds.size(), gen_num]
+			_show_toast("REPLAY PLAYBACK FINISHED (%s)" % badge, 3.0)
+		return false
+
+	if _replay_status_label != null:
+		_replay_status_label.text = "CMD %d / %d  •  GEN %d  •  %s" % [_replay_cursor, _replay_cmds.size(), gen_num, cur_name.to_upper()]
+
+	if phase != 0:
+		return false
+	if not _replay_playing and not _replay_step_once:
+		return false
+
+	if not _replay_step_once:
+		_replay_delay_timer -= dt * _replay_speed
+		if _replay_delay_timer > 0.0:
+			return false
+
+	_replay_step_once = false
+	var next_cmd: Dictionary = (_replay_cmds[_replay_cursor] as Dictionary).duplicate(true)
+	_replay_cursor += 1
+	_replay_delay_timer = 0.55
+
+	# Focus camera smoothly on launching structure so spectators always see the action
+	var lid: int = int(next_cmd.get("launcher_id", -1))
+	if lid > 0:
+		for e in _cached_entities:
+			if int(e.get("id", -1)) == lid:
+				var p_xz: Vector2 = e.get("pos_xz", Vector2.ZERO)
+				camera.jump_to(p_xz.x, p_xz.y, false)
+				break
+
+	if bool(sim.execute_command(next_cmd)):
+		_cached_state_version = -1
+		return true
+	return false

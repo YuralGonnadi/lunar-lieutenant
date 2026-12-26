@@ -97,6 +97,7 @@ var _entities: Array = []
 var _flare_zones: Array = []
 var _vents: Array = []
 var _players: Array = []
+var _editor_spawns: Array = []
 
 var _viewer_id: int = 0
 var _world_size: float = 144.0
@@ -152,6 +153,11 @@ func _process(delta: float) -> void:
 			var pulse: float = 0.26 + 0.14 * sin(_weather_pulse_t * 3.6)
 			_radar_mat.set_shader_parameter("u_weather_strength", pulse)
 		queue_redraw()
+
+
+func set_editor_spawns(spawns: Array) -> void:
+	_editor_spawns = spawns.duplicate()
+	queue_redraw()
 
 
 func set_weather_state(active: bool, accent: Color = Color(1.0, 0.78, 0.22)) -> void:
@@ -475,6 +481,19 @@ func _draw() -> void:
 			draw_arc(mp, 4.5, 0.0, TAU, 16, Color(1.00, 0.82, 0.32, 0.72), 1.1, true)
 			draw_circle(mp, 2.0, Color(1.00, 0.92, 0.56, 0.96))
 
+	var dark_outline := Color(0.015, 0.025, 0.05, 0.98)
+
+	# 2b. Optional Map Editor Spawn Pins (P1..P8 livery stars)
+	if not _editor_spawns.is_empty():
+		var fnt: Font = ThemeDB.fallback_font
+		for si in range(_editor_spawns.size()):
+			var sp_v: Vector2 = _extract_xz(_editor_spawns[si])
+			var col_s: Color = GameConstants.LIVERIES[si % GameConstants.LIVERIES.size()]["emissive"]
+			for mp in _get_wrapped_radar_points(sp_v, 0.485):
+				_draw_tactical_unit_marker(mp, 0, col_s, true, dark_outline)
+				if fnt != null:
+					draw_string(fnt, mp + Vector2(-4.0, -7.0), str(si + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.96))
+
 	# 3. Resolve viewer color + build entity lookup for friendly power-grid tether lines
 	var viewer_team: int = 0
 	var viewer_accent := Color(0.32, 0.68, 0.96, 1.0)
@@ -488,8 +507,6 @@ func _draw() -> void:
 	for e in _entities:
 		if e is Dictionary and bool(e.get("alive", true)):
 			entity_by_id[int(e.get("id", -1))] = e
-
-	var dark_outline := Color(0.015, 0.025, 0.05, 0.98)
 
 	# 3a. Friendly Power-Grid Tether Lines (connects allied structures to parent hubs!)
 	var max_seg_px: float = minf(size.x, size.y) * 0.44

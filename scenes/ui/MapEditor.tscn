@@ -1,0 +1,24 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/MapEditor.gd" id="1_editor"]
+[ext_resource type="PackedScene" path="res://scenes/world/PlanetaryWorld.tscn" id="2_pw"]
+[ext_resource type="Script" path="res://scripts/TacticalCamera.gd" id="3_cam"]
+
+[node name="MapEditor" type="Node3D"]
+script = ExtResource("1_editor")
+
+[node name="SimBridge" type="LLSimBridge" parent="."]
+
+[node name="PlanetaryWorld" parent="." instance=ExtResource("2_pw")]
+
+[node name="TacticalCamera" type="Camera3D" parent="."]
+script = ExtResource("3_cam")
+current = true
+fov = 42.0
+near = 0.5
+far = 380.0
+
+[node name="OverlaysRoot" type="Node3D" parent="."]
+
+[node name="EditorHUD" type="CanvasLayer" parent="."]
+layer = 10

@@ -1116,6 +1116,179 @@ func _check_astra_regressions() -> void:
 		b_ai.free()
 
 
+func _check_map_editor() -> void:
+	var b: Node = _create_bridge()
+	if b == null:
+		return
+	# 1. Reset flat, sculpt, snapshot, paint water, add vent, set spawn
+	b.editor_reset_flat(2, 108.0, "SMOKE FORGE")
+	var ms0: Dictionary = b.get_match_state()
+	if int(ms0.get("biome_id", -1)) != 2 or not is_equal_approx(float(ms0.get("world_size", 0.0)), 108.0):
+		_fail("MapEditor editor_reset_flat failed: biome=%s ws=%s" % [str(ms0.get("biome_id")), str(ms0.get("world_size"))])
+		b.free()
+		return
+	b.editor_sculpt_profile(54.0, 54.0, 9.0, 3.2, 1)
+	var h_peak: float = float(b.get_terrain_height(54.0, 54.0))
+	if h_peak < 2.8:
+		_fail("MapEditor editor_sculpt_profile did not raise plateau peak (got %.2f)" % h_peak)
+		b.free()
+		return
+	var rc: Dictionary = b.editor_raycast(54.0, 30.0, 54.0, 0.0, -1.0, 0.0)
+	var ring_pts: Array = b.editor_sample_ring(54.0, 54.0, 8.0, 32)
+	if not bool(rc.get("hit", false)) or absf(float(rc.get("height", -99.0)) - h_peak) > 0.15 or ring_pts.size() != 33 or not bool(b.is_buildable_at(54.0, 54.0)):
+		_fail("MapEditor C++ raycast/ring/buildable check failed: hit=%s h=%.2f ring=%d build=%s" % [str(rc.get("hit")), float(rc.get("height", -99.0)), ring_pts.size(), str(b.is_buildable_at(54.0, 54.0))])
+		b.free()
+		return
+	var snap: Dictionary = b.editor_capture_snapshot()
+	b.editor_flatten(54.0, 54.0, 6.0, 1.5, 0.85)
+	b.editor_smooth(54.0, 54.0, 8.0, 0.5)
+	b.editor_paint_water(22.0, 22.0, 7.0, 2.4)
+	b.editor_settle_water(32)
+	b.editor_add_vent(82.0, 82.0, 3.4, false)
+	b.editor_auto_space_spawns(4)
+	b.editor_set_spawn(0, 30.0, 70.0)
+	var snap_after: Dictionary = b.editor_capture_snapshot()
+
+	var wd_before: float = float(b.get_water_depth(22.0, 22.0))
+	var pd_before: float = float(b.get_pool_depth(82.0, 82.0))
+	var vents_before: int = (b.get_vents() as Array).size()
+	var sp_before: Vector2 = (b.editor_get_spawns() as Array)[0]
+	if wd_before <= 0.5 or pd_before <= 0.05 or vents_before != 1 or sp_before.distance_to(Vector2(30.0, 70.0)) > 0.25:
+		_fail("MapEditor sculpt/paint/vent/spawn check failed: wd=%.2f pd=%.2f vents=%d sp=%s" % [wd_before, pd_before, vents_before, str(sp_before)])
+		b.free()
+		return
+
+	# 2. Save -> reset -> Load round-trip verifies heights, waterDepth, poolDepth, vents & spawns
+	var tmp_vpath := "user://smoke_editor_test.llmap"
+	var tmp_abs: String = ProjectSettings.globalize_path(tmp_vpath)
+	if not bool(b.editor_save_map(tmp_abs)):
+		_fail("MapEditor editor_save_map failed for %s" % tmp_abs)
+		b.free()
+		return
+	b.editor_reset_flat(0, 144.0, "TEMP CLEAR")
+	if not bool(b.editor_load_map(tmp_abs)):
+		_fail("MapEditor editor_load_map failed for %s" % tmp_abs)
+		DirAccess.remove_absolute(tmp_abs)
+		b.free()
+		return
+	var wd_after: float = float(b.get_water_depth(22.0, 22.0))
+	var pd_after: float = float(b.get_pool_depth(82.0, 82.0))
+	var vents_after: int = (b.get_vents() as Array).size()
+	var sp_after: Vector2 = (b.editor_get_spawns() as Array)[0]
+	if absf(wd_after - wd_before) > 0.05 or absf(pd_after - pd_before) > 0.05 or vents_after != 1 or sp_after.distance_to(sp_before) > 0.1:
+		_fail("MapEditor save/load mismatch: wd=%.2f/%.2f pd=%.2f/%.2f vents=%d sp=%s" % [wd_before, wd_after, pd_before, pd_after, vents_after, str(sp_after)])
+		DirAccess.remove_absolute(tmp_abs)
+		b.free()
+		return
+	_pass("MapEditor terraformer save/load round-trip (heights, water, pools, vents, spawns) verified")
+
+	# 3. Verify binary snapshot Undo & Redo cleanly restore pre-edit and post-edit state
+	if not bool(b.editor_restore_snapshot(snap)) or float(b.get_water_depth(22.0, 22.0)) > 0.01 or (b.get_vents() as Array).size() != 0:
+		_fail("MapEditor snapshot Undo failed to restore prior state")
+		DirAccess.remove_absolute(tmp_abs)
+		b.free()
+		return
+	if not bool(b.editor_restore_snapshot(snap_after)) or absf(float(b.get_water_depth(22.0, 22.0)) - wd_before) > 0.05 or (b.get_vents() as Array).size() != 1:
+		_fail("MapEditor snapshot Redo failed to restore edited state")
+		DirAccess.remove_absolute(tmp_abs)
+		b.free()
+		return
+	_pass("MapEditor binary snapshot Undo/Redo verified")
+
+	# 4. Verify start_match() loads custom .llmap with custom biome/size/spawn
+	var cfg := GameSession.get_default_config()
+	cfg["custom_map_path"] = tmp_abs
+	b.start_match(cfg)
+	var ms_custom: Dictionary = b.get_match_state()
+	var core0_pos := Vector2.ZERO
+	for e in b.get_entities():
+		if int(e.get("owner_id", -1)) == 0 and int(e.get("type", -1)) == 0:
+			core0_pos = e.get("pos_xz", Vector2.ZERO)
+			break
+	DirAccess.remove_absolute(tmp_abs)
+	if int(ms_custom.get("biome_id", -1)) != 2 or not is_equal_approx(float(ms_custom.get("world_size", 0.0)), 108.0) or core0_pos.distance_to(Vector2(30.0, 70.0)) > 0.5:
+		_fail("Custom map start_match failed: biome=%s ws=%s core0=%s" % [str(ms_custom.get("biome_id")), str(ms_custom.get("world_size")), str(core0_pos)])
+	else:
+		_pass("Custom .llmap match launch (biome=2, 108u, custom P1 spawn) verified")
+	b.free()
+
+	# 5. Verify MapEditor.tscn loads, attaches script cleanly, and runs _ready() in SceneTree
+	var ed_scene := load("res://scenes/ui/MapEditor.tscn") as PackedScene
+	if ed_scene == null:
+		_fail("Could not load res://scenes/ui/MapEditor.tscn")
+	else:
+		var ed_inst := ed_scene.instantiate()
+		if ed_inst == null or ed_inst.get_script() == null:
+			_fail("Could not instantiate MapEditor.tscn with valid script")
+		else:
+			root.add_child(ed_inst)
+			var ok_ready: bool = ed_inst.get("_ui_root") != null and ed_inst.get("_radar") != null
+			root.remove_child(ed_inst)
+			ed_inst.free()
+			if ok_ready:
+				_pass("Scene load & _ready() OK: res://scenes/ui/MapEditor.tscn")
+			else:
+				_fail("MapEditor.tscn _ready() did not initialize UI/radar")
+
+
+func _check_replay_archive() -> void:
+	# 1. Deterministic Replay Archive save/load/playback hash verification
+	var br: Node = _create_bridge()
+	if br != null:
+		var rcfg: Dictionary = GameSession.get_default_config()
+		rcfg["seed"] = 918273
+		rcfg["biome_id"] = 2
+		rcfg["world_size"] = 108.0
+		br.start_match(rcfg)
+		for _t in range(3):
+			var ms_r: Dictionary = br.get_match_state()
+			var pid_r: int = int(ms_r.get("current_turn_player", 0))
+			var l_arr: Array = br.get_valid_launchers(pid_r)
+			if not l_arr.is_empty():
+				br.execute_command({"player_id": pid_r, "kind": 0, "launcher_id": int(l_arr[0]), "unit_type": 1, "angle_rad": 0.4 + float(_t) * 0.5, "power01": 0.52})
+			else:
+				br.execute_command({"player_id": pid_r, "kind": 1})
+			_step_until_aim(br, 260, 1.0 / 60.0)
+		var orig_hash: int = int(br.compute_state_hash())
+		var orig_cmds: Array = br.get_replay_commands()
+		var rep_path: String = GameSession.save_replay_archive(rcfg, orig_cmds, br.get_match_state(), br.get_players(), orig_hash, "SMOKE REPLAY")
+		var loaded_rep: Dictionary = GameSession.load_replay_archive(rep_path)
+		if rep_path.is_empty() or loaded_rep.is_empty() or (loaded_rep.get("commands", []) as Array).size() != orig_cmds.size():
+			_fail("Replay archive save/load failed: path=%s cmds=%d" % [rep_path, orig_cmds.size()])
+		else:
+			var br2: Node = _create_bridge()
+			br2.start_match(loaded_rep["config"])
+			for c in (loaded_rep["commands"] as Array):
+				br2.execute_command(c)
+				_step_until_aim(br2, 260, 1.0 / 60.0)
+			var replay_hash: int = int(br2.compute_state_hash())
+			br2.free()
+			GameSession.delete_replay_archive(rep_path)
+			if replay_hash == orig_hash:
+				_pass("Deterministic Replay archive save/load/playback verified (bit-identical hash=%d, cmds=%d)" % [replay_hash, orig_cmds.size()])
+			else:
+				_fail("Replay hash mismatch: orig=%d replay=%d" % [orig_hash, replay_hash])
+		br.free()
+
+	# 2. Verify ReplayTheatre.tscn loads & runs _ready() cleanly in SceneTree
+	var rt_scene := load("res://scenes/ui/ReplayTheatre.tscn") as PackedScene
+	if rt_scene == null:
+		_fail("Could not load res://scenes/ui/ReplayTheatre.tscn")
+	else:
+		var rt_inst := rt_scene.instantiate()
+		if rt_inst == null or rt_inst.get_script() == null:
+			_fail("Could not instantiate ReplayTheatre.tscn with valid script")
+		else:
+			root.add_child(rt_inst)
+			var ok_rt: bool = rt_inst.get("_list_vbox") != null and rt_inst.get("_radar") != null
+			root.remove_child(rt_inst)
+			rt_inst.free()
+			if ok_rt:
+				_pass("Scene load & _ready() OK: res://scenes/ui/ReplayTheatre.tscn")
+			else:
+				_fail("ReplayTheatre.tscn _ready() failed to build UI")
+
+
 var _ran_tests: bool = false
 
 
@@ -1129,6 +1302,8 @@ func _process(_delta: float) -> bool:
 	_check_aa_interceptor_rules()
 	_check_steep_slope_rejection()
 	_check_astra_regressions()
+	_check_map_editor()
+	_check_replay_archive()
 	_check_determinism()
 	_check_scenes()
 

@@ -65,6 +65,29 @@ public:
     float get_visibility_at(int viewerPlayerId, float x, float z) const;
     float get_world_size() const;
 
+    // Interactive Map Editor / Terraformer API
+    void editor_reset_flat(int biomeId, float worldSize, const std::string& mapName);
+    void editor_sculpt(float x, float z, float radius, float deltaH);
+    void editor_sculpt_profile(float x, float z, float radius, float deltaH, int profile);
+    void editor_flatten(float x, float z, float radius, float targetH, float strength);
+    void editor_smooth(float x, float z, float radius, float strength);
+    void editor_paint_water(float x, float z, float radius, float deltaDepth);
+    void editor_settle_water(int subSteps);
+    bool editor_step_water(float dt);
+    void editor_add_vent(float x, float z, float radius, bool geothermal);
+    void editor_remove_vent(float x, float z, float radius);
+    void editor_set_spawn(int slotIdx, float x, float z);
+    void editor_auto_space_spawns(int count);
+    gdmini::Array editor_get_spawns() const;
+    void editor_set_meta(const std::string& mapName, int biomeId);
+    bool editor_save_map(const std::string& absPath) const;
+    bool editor_load_map(const std::string& absPath);
+    gdmini::Dictionary editor_capture_snapshot() const;
+    bool editor_restore_snapshot(gdmini::Dictionary& snap);
+    gdmini::Dictionary editor_raycast(float ox, float oy, float oz, float dx, float dy, float dz) const;
+    gdmini::Array editor_sample_ring(float cx, float cz, float radius, int segs) const;
+    bool is_buildable_at(float x, float z) const;
+
 private:
     int resolve_viewer_id() const;
     void invalidate_snapshot_caches() const;

@@ -1152,6 +1152,470 @@ void Terrain::raisePlateau(float cx, float cz, float radius, float deltaH) {
     markFlowTilesRadius(wcx, wcz, radius + 2.0f);
 }
 
+void Terrain::editorSculpt(float cx, float cz, float radius, float deltaH, int profile) {
+    float cs = cellSize();
+    float r = clampf(radius, 1.0f, 32.0f);
+    float r2 = r * r;
+    int cellR = static_cast<int>(std::ceil(r / cs));
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    const bool fullGrid = (cellR * 2 + 1 >= GRID);
+    bool needRecomputeMax = false;
+    auto applyCell = [&](int ix, int iz, float dx, float dz) {
+        float d2 = dx * dx + dz * dz;
+        if (d2 >= r2) return;
+        float dist = std::sqrt(d2);
+        if (dist < r) {
+            float t = 0.0f;
+            if (profile == 1) {
+                t = smoothstep(r, r * 0.56f, dist);
+            } else if (profile == 2) {
+                float u = 1.0f - dist / r;
+                t = u * u;
+            } else {
+                t = smoothstep(r, 0.0f, dist);
+            }
+            int idx = iz * GRID + ix;
+            const float prevS = heights[idx] + std::max(waterDepth[idx], poolDepth[idx]);
+            float nh = clampf(heights[idx] + deltaH * t, -4.5f, 10.5f);
+            heights[idx] = nh;
+            baseHeights[idx] = nh;
+            if (nh > WATER_LEVEL + 0.05f && waterDepth[idx] > 0.0f && deltaH > 0.0f) {
+                waterDepth[idx] = std::max(0.0f, waterDepth[idx] - deltaH * t * 0.65f);
+                baseWaterDepth[idx] = waterDepth[idx];
+            }
+            float s = nh + std::max(waterDepth[idx], poolDepth[idx]);
+            if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+            else if (prevS >= maxSurfaceHeight - 1e-4f && s < prevS) needRecomputeMax = true;
+        }
+    };
+    if (fullGrid) {
+        for (int iz = 0; iz < GRID; ++iz) {
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int ix = 0; ix < GRID; ++ix) {
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    } else {
+        for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    }
+    if (needRecomputeMax) recomputeMaxSurfaceHeight();
+    waterDirty = true;
+    waterFlowTimer = 3.5f;
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, r + 3.0f);
+}
+
+void Terrain::editorFlatten(float cx, float cz, float radius, float targetH, float strength) {
+    float cs = cellSize();
+    float r = clampf(radius, 1.0f, 32.0f);
+    float r2 = r * r;
+    float str = clampf(strength, 0.05f, 1.0f);
+    float tgt = clampf(targetH, -4.5f, 10.5f);
+    int cellR = static_cast<int>(std::ceil(r / cs));
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    const bool fullGrid = (cellR * 2 + 1 >= GRID);
+    bool needRecomputeMax = false;
+    auto applyCell = [&](int ix, int iz, float dx, float dz) {
+        float d2 = dx * dx + dz * dz;
+        if (d2 >= r2) return;
+        float dist = std::sqrt(d2);
+        if (dist < r) {
+            float t = smoothstep(r, r * 0.25f, dist) * str;
+            int idx = iz * GRID + ix;
+            const float liq = std::max(waterDepth[idx], poolDepth[idx]);
+            const float prevS = heights[idx] + liq;
+            float nh = lerpf(heights[idx], tgt, t);
+            heights[idx] = nh;
+            baseHeights[idx] = nh;
+            float s = nh + liq;
+            if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+            else if (prevS >= maxSurfaceHeight - 1e-4f && s < prevS) needRecomputeMax = true;
+        }
+    };
+    if (fullGrid) {
+        for (int iz = 0; iz < GRID; ++iz) {
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int ix = 0; ix < GRID; ++ix) {
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    } else {
+        for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    }
+    if (needRecomputeMax) recomputeMaxSurfaceHeight();
+    waterDirty = true;
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, r + 2.0f);
+}
+
+void Terrain::editorSmooth(float cx, float cz, float radius, float strength) {
+    float cs = cellSize();
+    float r = clampf(radius, 1.0f, 32.0f);
+    float r2 = r * r;
+    float str = clampf(strength, 0.05f, 0.85f);
+    int cellR = static_cast<int>(std::ceil(r / cs));
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    const bool fullGrid = (cellR * 2 + 1 >= GRID);
+    const int haloR = cellR + 1;
+    if (haloR * 2 + 1 >= GRID) {
+        flowSurf_ = heights;
+    } else {
+        for (int dzIdx = -haloR; dzIdx <= haloR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            int row = iz * GRID;
+            for (int dxIdx = -haloR; dxIdx <= haloR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                flowSurf_[row + ix] = heights[row + ix];
+            }
+        }
+    }
+    bool needRecomputeMax = false;
+    auto applyCell = [&](int ix, int iz, float dx, float dz) {
+        float d2 = dx * dx + dz * dz;
+        if (d2 >= r2) return;
+        float dist = std::sqrt(d2);
+        if (dist < r) {
+            int row = iz * GRID;
+            int rowUp = wrapIdx(iz - 1) * GRID;
+            int rowDn = wrapIdx(iz + 1) * GRID;
+            float avg = (flowSurf_[row + wrapIdx(ix - 1)] +
+                         flowSurf_[row + wrapIdx(ix + 1)] +
+                         flowSurf_[rowUp + ix] +
+                         flowSurf_[rowDn + ix] +
+                         flowSurf_[row + ix] * 2.0f) / 6.0f;
+            float t = smoothstep(r, 0.0f, dist) * str;
+            int idx = row + ix;
+            const float liq = std::max(waterDepth[idx], poolDepth[idx]);
+            const float prevS = flowSurf_[idx] + liq;
+            float nh = lerpf(flowSurf_[idx], avg, t);
+            heights[idx] = nh;
+            baseHeights[idx] = nh;
+            float s = nh + liq;
+            if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+            else if (prevS >= maxSurfaceHeight - 1e-4f && s < prevS) needRecomputeMax = true;
+        }
+    };
+    if (fullGrid) {
+        for (int iz = 0; iz < GRID; ++iz) {
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int ix = 0; ix < GRID; ++ix) {
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    } else {
+        for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    }
+    if (needRecomputeMax) recomputeMaxSurfaceHeight();
+    waterDirty = true;
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, r + 2.0f);
+}
+
+void Terrain::editorPaintWater(float cx, float cz, float radius, float deltaDepth) {
+    float cs = cellSize();
+    float r = clampf(radius, 1.0f, 32.0f);
+    float r2 = r * r;
+    int cellR = static_cast<int>(std::ceil(r / cs));
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    const bool fullGrid = (cellR * 2 + 1 >= GRID);
+    bool needRecomputeMax = false;
+    auto applyCell = [&](int ix, int iz, float dx, float dz) {
+        float d2 = dx * dx + dz * dz;
+        if (d2 >= r2) return;
+        float dist = std::sqrt(d2);
+        if (dist < r) {
+            float t = smoothstep(r, 0.0f, dist);
+            int idx = iz * GRID + ix;
+            const float prevS = heights[idx] + std::max(waterDepth[idx], poolDepth[idx]);
+            if (deltaDepth > 0.0f) {
+                if (heights[idx] > WATER_LEVEL - 0.35f) {
+                    heights[idx] = lerpf(heights[idx], WATER_LEVEL - 0.85f, t * 0.45f);
+                    baseHeights[idx] = heights[idx];
+                }
+                poolDepth[idx] = 0.0f;
+                basePoolDepth[idx] = 0.0f;
+                waterDepth[idx] = clampf(waterDepth[idx] + deltaDepth * t, 0.0f, 4.5f);
+                baseWaterDepth[idx] = waterDepth[idx];
+            } else {
+                waterDepth[idx] = std::max(0.0f, waterDepth[idx] + deltaDepth * t);
+                baseWaterDepth[idx] = waterDepth[idx];
+            }
+            float s = heights[idx] + std::max(waterDepth[idx], poolDepth[idx]);
+            if (s > maxSurfaceHeight) maxSurfaceHeight = s;
+            else if (prevS >= maxSurfaceHeight - 1e-4f && s < prevS) needRecomputeMax = true;
+        }
+    };
+    if (fullGrid) {
+        for (int iz = 0; iz < GRID; ++iz) {
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int ix = 0; ix < GRID; ++ix) {
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    } else {
+        for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+            int iz = wrapIdx(baseZ + dzIdx);
+            float wz = (static_cast<float>(iz) + 0.5f) * cs;
+            float dz = wrapDelta(wcz, wz, worldSize);
+            if (std::abs(dz) >= r) continue;
+            for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                int ix = wrapIdx(baseX + dxIdx);
+                float wx = (static_cast<float>(ix) + 0.5f) * cs;
+                applyCell(ix, iz, wrapDelta(wcx, wx, worldSize), dz);
+            }
+        }
+    }
+    if (needRecomputeMax) recomputeMaxSurfaceHeight();
+    waterDirty = true;
+    waterFlowTimer = 4.5f;
+    ++terrainVersion;
+    markFlowTilesRadius(wcx, wcz, r + 3.0f);
+}
+
+void Terrain::editorSettleWater(int subSteps) {
+    int steps = clampi(subSteps, 8, 128);
+    markAllFlowTilesActive();
+    stepWaterFlow(0.045f, steps);
+    baseWaterDepth = waterDepth;
+    basePoolDepth = poolDepth;
+    waterFlowTimer = 0.0f;
+}
+
+bool Terrain::editorStepWater(float dt) {
+    if (waterFlowTimer <= 0.0f) return false;
+    waterFlowTimer = std::max(0.0f, waterFlowTimer - dt);
+    bool moved = stepWaterFlow(dt, 4);
+    if (moved) {
+        baseWaterDepth = waterDepth;
+        basePoolDepth = poolDepth;
+    }
+    if (waterFlowTimer <= 0.0f) {
+        baseWaterDepth = waterDepth;
+        basePoolDepth = poolDepth;
+        return true;
+    }
+    return moved;
+}
+
+void Terrain::editorAddVent(float cx, float cz, float radius, bool geothermal) {
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    float vr = clampf(radius, 1.8f, 6.0f);
+    bool updated = false;
+    for (auto& v : vents) {
+        if (wrapDist2D(v.pos, {wcx, wcz}, worldSize) < 3.5f) {
+            v.pos = {wcx, wcz};
+            v.radius = vr;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated && vents.size() < 48) {
+        vents.push_back({{wcx, wcz}, vr, 1.0f});
+    }
+    float cs = cellSize();
+    float outerR = vr * 1.45f;
+    float outerR2 = outerR * outerR;
+    float basinR = vr * 1.10f;
+    float flatR = vr * 0.65f;
+    float rimH = std::max(WATER_LEVEL + 0.72f, heightAt(wcx, wcz));
+    float floorH = rimH - 0.75f;
+    float surfH = rimH - 0.16f;
+    int cellR = static_cast<int>(std::ceil((outerR + 1.0f) / cs));
+    int baseX = static_cast<int>(wcx / cs);
+    int baseZ = static_cast<int>(wcz / cs);
+    for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+        int iz = wrapIdx(baseZ + dzIdx);
+        float wz = (static_cast<float>(iz) + 0.5f) * cs;
+        float dz = wrapDelta(wcz, wz, worldSize);
+        if (std::abs(dz) > outerR) continue;
+        int row = iz * GRID;
+        for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+            int ix = wrapIdx(baseX + dxIdx);
+            float wx = (static_cast<float>(ix) + 0.5f) * cs;
+            float dx = wrapDelta(wcx, wx, worldSize);
+            float d2 = dx * dx + dz * dz;
+            if (d2 > outerR2) continue;
+            float d = std::sqrt(d2);
+            int idx = row + ix;
+            float tOut = smoothstep(outerR, basinR, d);
+            if (geothermal) {
+                float moundH = rimH + 0.55f * smoothstep(outerR, 0.0f, d);
+                heights[idx] = lerpf(heights[idx], moundH, tOut * 0.85f);
+                baseHeights[idx] = heights[idx];
+                waterDepth[idx] = 0.0f;
+                baseWaterDepth[idx] = 0.0f;
+                poolDepth[idx] = 0.0f;
+                basePoolDepth[idx] = 0.0f;
+            } else {
+                float tgtH = (d < flatR) ? floorH : ((d < basinR) ? lerpf(floorH, rimH, smoothstep(flatR, basinR, d)) : rimH);
+                heights[idx] = lerpf(heights[idx], tgtH, tOut);
+                baseHeights[idx] = heights[idx];
+                if (d < basinR + 0.4f) {
+                    waterDepth[idx] = 0.0f;
+                    baseWaterDepth[idx] = 0.0f;
+                    poolDepth[idx] = std::max(0.0f, surfH - heights[idx]);
+                    basePoolDepth[idx] = poolDepth[idx];
+                }
+            }
+        }
+    }
+    waterDirty = true;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
+    markFlowTilesRadius(wcx, wcz, outerR + 2.0f);
+}
+
+void Terrain::editorRemoveVent(float cx, float cz, float radius) {
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    float r = clampf(radius, 2.0f, 24.0f);
+    float r2 = r * r;
+    float cs = cellSize();
+    bool removedAny = false;
+    size_t writeIdx = 0;
+    for (size_t i = 0; i < vents.size(); ++i) {
+        const auto& v = vents[i];
+        if (wrapDistSq2D(v.pos, {wcx, wcz}, worldSize) <= r2) {
+            removedAny = true;
+            float clearR = v.radius * 1.55f;
+            int cellR = static_cast<int>(std::ceil(clearR / cs));
+            int bx = static_cast<int>(v.pos.x / cs);
+            int bz = static_cast<int>(v.pos.y / cs);
+            for (int dzIdx = -cellR; dzIdx <= cellR; ++dzIdx) {
+                int iz = wrapIdx(bz + dzIdx);
+                int row = iz * GRID;
+                for (int dxIdx = -cellR; dxIdx <= cellR; ++dxIdx) {
+                    int ix = wrapIdx(bx + dxIdx);
+                    int idx = row + ix;
+                    poolDepth[idx] = 0.0f;
+                    basePoolDepth[idx] = 0.0f;
+                }
+            }
+        } else {
+            if (writeIdx != i) vents[writeIdx] = v;
+            ++writeIdx;
+        }
+    }
+    if (removedAny) {
+        vents.resize(writeIdx);
+        waterDirty = true;
+        ++terrainVersion;
+        markFlowTilesRadius(wcx, wcz, r + 4.0f);
+    }
+}
+
+void Terrain::editorSetSpawn(int slotIdx, float cx, float cz) {
+    int slot = clampi(slotIdx, 0, 7);
+    if (spawnPoints.size() < 8) {
+        spawnPoints.resize(8, {worldSize * 0.5f, worldSize * 0.5f});
+    }
+    float wcx = wrapCoord(cx, worldSize);
+    float wcz = wrapCoord(cz, worldSize);
+    spawnPoints[static_cast<size_t>(slot)] = {wcx, wcz};
+    float padH = std::max(WATER_LEVEL + 0.85f, heightAt(wcx, wcz));
+    editorFlatten(wcx, wcz, 4.2f, padH, 0.85f);
+    editorPaintWater(wcx, wcz, 4.4f, -4.5f);
+}
+
+void Terrain::editorAutoSpaceSpawns(int count) {
+    int n = clampi(count, 2, 8);
+    spawnPoints.resize(8, {worldSize * 0.5f, worldSize * 0.5f});
+    float sr = worldSize * 0.30f;
+    for (int i = 0; i < 8; ++i) {
+        int slotAngIdx = (i < n) ? i : (i % n);
+        float baseAng = (TAU / static_cast<float>(n)) * static_cast<float>(slotAngIdx);
+        float rad = (i < n) ? sr : (sr * 0.62f);
+        float ang = (i < n) ? baseAng : (baseAng + TAU / static_cast<float>(n * 2));
+        float sx = wrapCoord(worldSize * 0.5f + std::cos(ang) * rad, worldSize);
+        float sz = wrapCoord(worldSize * 0.5f + std::sin(ang) * rad, worldSize);
+        editorSetSpawn(i, sx, sz);
+    }
+}
+
+void Terrain::editorResetFlat(int biome, float sizeWorld, const std::string& name) {
+    biomeId = clampi(biome, 0, 14);
+    worldSize = clampf(sizeWorld, 64.0f, 320.0f);
+    mapName = name.empty() ? "CUSTOM SECTOR" : name;
+    mapType = 0;
+    heights.fill(0.45f);
+    baseHeights.fill(0.45f);
+    scorch.fill(0.0f);
+    waterDepth.fill(0.0f);
+    baseWaterDepth.fill(0.0f);
+    poolDepth.fill(0.0f);
+    basePoolDepth.fill(0.0f);
+    vents.clear();
+    spawnPoints.clear();
+    for (int i = 0; i < 8; ++i) {
+        float ang = (TAU / 8.0f) * static_cast<float>(i);
+        float sr = worldSize * 0.30f;
+        spawnPoints.push_back({
+            wrapCoord(worldSize * 0.5f + std::cos(ang) * sr, worldSize),
+            wrapCoord(worldSize * 0.5f + std::sin(ang) * sr, worldSize)
+        });
+    }
+    waterDirty = true;
+    waterFlowTimer = 0.0f;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
+    markAllFlowTilesActive();
+}
+
 int Terrain::nearestVent(Vec2 p, float maxDist) const {
     int best = -1;
     float bestNorm = 1e9f;
@@ -1170,44 +1634,82 @@ int Terrain::nearestVent(Vec2 p, float maxDist) const {
 }
 
 bool Terrain::saveMap(const std::string& path) const {
-    JsonVal root = JsonVal::makeObj();
-    root.obj["name"] = JsonVal::makeStr(mapName);
-    root.obj["seed"] = JsonVal::makeNum(static_cast<double>(seed));
-    root.obj["biome"] = JsonVal::makeNum(biomeId);
-    root.obj["mapType"] = JsonVal::makeNum(mapType);
-    root.obj["worldSize"] = JsonVal::makeNum(worldSize);
-    JsonVal hArr = JsonVal::makeArr();
-    hArr.arr.reserve(GRID * GRID);
-    for (float h : baseHeights) hArr.arr.push_back(JsonVal::makeNum(h));
-    root.obj["heights"] = std::move(hArr);
-    JsonVal vArr = JsonVal::makeArr();
-    for (const auto& v : vents) {
-        JsonVal vo = JsonVal::makeObj();
-        vo.obj["x"] = JsonVal::makeNum(v.pos.x);
-        vo.obj["z"] = JsonVal::makeNum(v.pos.y);
-        vo.obj["r"] = JsonVal::makeNum(v.radius);
-        vArr.arr.push_back(std::move(vo));
+    auto appendNum = [](std::string& out, double num) {
+        if (!std::isfinite(num)) num = 0.0;
+        if (std::abs(num) < 1e-12) num = 0.0;
+        char buf[64];
+        if (std::abs(num) < 9e15 && std::abs(num - static_cast<double>(static_cast<long long>(num))) < 1e-7) {
+            std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(num));
+        } else {
+            std::snprintf(buf, sizeof(buf), "%.6g", num);
+        }
+        out += buf;
+    };
+    auto appendFloatArr = [&](std::string& out, const std::array<float, GRID * GRID>& arr) {
+        out.push_back('[');
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i > 0) out.push_back(',');
+            appendNum(out, static_cast<double>(arr[i]));
+        }
+        out.push_back(']');
+    };
+
+    std::string out;
+    out.reserve(512 * 1024);
+    out += "{\"name\":";
+    out += JsonVal::escape(mapName);
+    out += ",\"seed\":";
+    appendNum(out, static_cast<double>(seed));
+    out += ",\"biome\":";
+    appendNum(out, static_cast<double>(biomeId));
+    out += ",\"mapType\":";
+    appendNum(out, static_cast<double>(mapType));
+    out += ",\"worldSize\":";
+    appendNum(out, static_cast<double>(worldSize));
+    out += ",\"heights\":";
+    appendFloatArr(out, baseHeights);
+    out += ",\"waterDepth\":";
+    appendFloatArr(out, baseWaterDepth);
+    out += ",\"poolDepth\":";
+    appendFloatArr(out, basePoolDepth);
+    out += ",\"vents\":[";
+    for (size_t i = 0; i < vents.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        out += "{\"x\":";
+        appendNum(out, static_cast<double>(vents[i].pos.x));
+        out += ",\"z\":";
+        appendNum(out, static_cast<double>(vents[i].pos.y));
+        out += ",\"r\":";
+        appendNum(out, static_cast<double>(vents[i].radius));
+        out.push_back('}');
     }
-    root.obj["vents"] = std::move(vArr);
-    JsonVal sArr = JsonVal::makeArr();
-    for (const auto& sp : spawnPoints) {
-        JsonVal so = JsonVal::makeObj();
-        so.obj["x"] = JsonVal::makeNum(sp.x);
-        so.obj["z"] = JsonVal::makeNum(sp.y);
-        sArr.arr.push_back(std::move(so));
+    out += "],\"spawns\":[";
+    for (size_t i = 0; i < spawnPoints.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        out += "{\"x\":";
+        appendNum(out, static_cast<double>(spawnPoints[i].x));
+        out += ",\"z\":";
+        appendNum(out, static_cast<double>(spawnPoints[i].y));
+        out.push_back('}');
     }
-    root.obj["spawns"] = std::move(sArr);
-    return JsonParser::saveFile(path, root);
+    out += "]}\n";
+
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs) return false;
+    ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+    return ofs.good();
 }
 
 bool Terrain::loadMap(const std::string& path) {
     JsonVal root;
     if (!JsonParser::loadFile(path, root)) return false;
+    const double loadedWs = root.getNum("worldSize", 96.0);
+    if (!std::isfinite(loadedWs) || loadedWs <= 0.0) return false;
     mapName = root.getStr("name", "CUSTOM SECTOR");
     seed = static_cast<uint32_t>(root.getNum("seed", 1));
     biomeId = clampi(root.getInt("biome", 0), 0, 14);
     mapType = clampi(root.getInt("mapType", 0), 0, 4);
-    worldSize = static_cast<float>(root.getNum("worldSize", 96.0));
+    worldSize = static_cast<float>(loadedWs);
     const auto* hArr = root.get("heights");
     if (hArr && hArr->type == JsonVal::Array && hArr->arr.size() == static_cast<size_t>(GRID * GRID)) {
         for (size_t i = 0; i < heights.size(); ++i) {
@@ -1229,36 +1731,49 @@ bool Terrain::loadMap(const std::string& path) {
             spawnPoints.push_back({static_cast<float>(so.getNum("x", 0.0)), static_cast<float>(so.getNum("z", 0.0))});
         }
     }
-    // Re-initialize finite water & pool volumes cleanly for loaded custom maps
-    waterDepth.fill(0.0f);
-    poolDepth.fill(0.0f);
-    std::array<uint8_t, GRID * GRID> inPool{};
-    for (const auto& v : vents) {
-        float fillR = std::max(1.8f, v.radius * 1.25f);
-        float rimH = std::max(WATER_LEVEL + 0.55f, heightAt(v.pos.x + fillR, v.pos.y));
-        float poolSurfH = rimH - 0.18f;
-        for (int iz = 0; iz < GRID; ++iz) {
-            float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
-            float dz = wrapDelta(v.pos.y, wz, worldSize);
-            if (std::abs(dz) > fillR + 0.25f) continue;
-            for (int ix = 0; ix < GRID; ++ix) {
-                float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
-                float dx = wrapDelta(v.pos.x, wx, worldSize);
-                if (dx * dx + dz * dz < fillR * fillR) {
-                    int idx = iz * GRID + ix;
-                    inPool[idx] = 1;
-                    poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
+    // Restore exact painted water & energy pool volumes when present; otherwise reconstruct from heights/vents
+    const auto* wArr = root.get("waterDepth");
+    const auto* pArr = root.get("poolDepth");
+    bool hasExactLiquids = (wArr && wArr->type == JsonVal::Array && wArr->arr.size() == static_cast<size_t>(GRID * GRID) &&
+                            pArr && pArr->type == JsonVal::Array && pArr->arr.size() == static_cast<size_t>(GRID * GRID));
+    if (hasExactLiquids) {
+        for (size_t i = 0; i < waterDepth.size(); ++i) {
+            baseWaterDepth[i] = std::max(0.0f, static_cast<float>(wArr->arr[i].num));
+            basePoolDepth[i] = std::max(0.0f, static_cast<float>(pArr->arr[i].num));
+        }
+        waterDepth = baseWaterDepth;
+        poolDepth = basePoolDepth;
+    } else {
+        waterDepth.fill(0.0f);
+        poolDepth.fill(0.0f);
+        std::array<uint8_t, GRID * GRID> inPool{};
+        for (const auto& v : vents) {
+            float fillR = std::max(1.8f, v.radius * 1.25f);
+            float rimH = std::max(WATER_LEVEL + 0.55f, heightAt(v.pos.x + fillR, v.pos.y));
+            float poolSurfH = rimH - 0.18f;
+            for (int iz = 0; iz < GRID; ++iz) {
+                float wz = (static_cast<float>(iz) + 0.5f) * cellSize();
+                float dz = wrapDelta(v.pos.y, wz, worldSize);
+                if (std::abs(dz) > fillR + 0.25f) continue;
+                for (int ix = 0; ix < GRID; ++ix) {
+                    float wx = (static_cast<float>(ix) + 0.5f) * cellSize();
+                    float dx = wrapDelta(v.pos.x, wx, worldSize);
+                    if (dx * dx + dz * dz < fillR * fillR) {
+                        int idx = iz * GRID + ix;
+                        inPool[idx] = 1;
+                        poolDepth[idx] = std::max(0.0f, poolSurfH - heights[idx]);
+                    }
                 }
             }
         }
-    }
-    for (int i = 0; i < GRID * GRID; ++i) {
-        if (!inPool[i] && heights[i] < WATER_LEVEL) {
-            waterDepth[i] = WATER_LEVEL - heights[i];
+        for (int i = 0; i < GRID * GRID; ++i) {
+            if (!inPool[i] && heights[i] < WATER_LEVEL) {
+                waterDepth[i] = WATER_LEVEL - heights[i];
+            }
         }
+        baseWaterDepth = waterDepth;
+        basePoolDepth = poolDepth;
     }
-    baseWaterDepth = waterDepth;
-    basePoolDepth = poolDepth;
     waterDirty = true;
     waterFlowTimer = 0.0f;
     ++terrainVersion;

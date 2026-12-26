@@ -85,6 +85,19 @@ public:
     void deformCrater(float cx, float cz, float radius, float depth);
     void raisePlateau(float cx, float cz, float radius, float deltaH);
 
+    // Interactive Map Editor / Terraformer sculpting API
+    void editorSculpt(float cx, float cz, float radius, float deltaH, int profile = 0);
+    void editorFlatten(float cx, float cz, float radius, float targetH, float strength);
+    void editorSmooth(float cx, float cz, float radius, float strength);
+    void editorPaintWater(float cx, float cz, float radius, float deltaDepth);
+    void editorSettleWater(int subSteps = 28);
+    bool editorStepWater(float dt);
+    void editorAddVent(float cx, float cz, float radius, bool geothermal);
+    void editorRemoveVent(float cx, float cz, float radius);
+    void editorSetSpawn(int slotIdx, float cx, float cz);
+    void editorAutoSpaceSpawns(int count);
+    void editorResetFlat(int biome, float sizeWorld, const std::string& name);
+
     // Nearest helium vent within range (returns -1 if none)
     int nearestVent(Vec2 p, float maxDist) const;
 

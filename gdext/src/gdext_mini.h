@@ -41,6 +41,7 @@ struct Api {
     GDExtensionInterfaceDictionaryOperatorIndex dictionary_operator_index = nullptr;
     GDExtensionInterfaceArrayOperatorIndex array_operator_index = nullptr;
     GDExtensionInterfacePackedByteArrayOperatorIndex pba_operator_index = nullptr;
+    GDExtensionInterfacePackedByteArrayOperatorIndexConst pba_operator_index_const = nullptr;
 
     GDExtensionInterfaceClassdbConstructObject2 classdb_construct_object2 = nullptr;
     GDExtensionInterfaceClassdbGetMethodBind classdb_get_method_bind = nullptr;
@@ -71,6 +72,7 @@ struct Api {
     GDExtensionTypeFromVariantConstructorFunc to_color = nullptr;
     GDExtensionTypeFromVariantConstructorFunc to_dict = nullptr;
     GDExtensionTypeFromVariantConstructorFunc to_array = nullptr;
+    GDExtensionTypeFromVariantConstructorFunc to_pba = nullptr;
 
     GDExtensionPtrConstructor dict_ctor = nullptr;
     GDExtensionPtrConstructor array_ctor = nullptr;
@@ -87,6 +89,7 @@ struct Api {
     GDExtensionPtrBuiltInMethod array_push_back = nullptr;
     GDExtensionPtrBuiltInMethod array_size = nullptr;
     GDExtensionPtrBuiltInMethod pba_resize = nullptr;
+    GDExtensionPtrBuiltInMethod pba_size = nullptr;
 
     GDExtensionMethodBindPtr mb_image_create_from_data = nullptr;
 
@@ -111,6 +114,7 @@ struct Api {
         if (!load(dictionary_operator_index, "dictionary_operator_index")) return false;
         if (!load(array_operator_index, "array_operator_index")) return false;
         if (!load(pba_operator_index, "packed_byte_array_operator_index")) return false;
+        load(pba_operator_index_const, "packed_byte_array_operator_index_const");
         if (!load(classdb_construct_object2, "classdb_construct_object2")) return false;
         if (!load(classdb_get_method_bind, "classdb_get_method_bind")) return false;
         if (!load(classdb_register_extension_class4, "classdb_register_extension_class4")) return false;
@@ -139,6 +143,7 @@ struct Api {
         to_color = get_variant_to_type_constructor(GDEXTENSION_VARIANT_TYPE_COLOR);
         to_dict = get_variant_to_type_constructor(GDEXTENSION_VARIANT_TYPE_DICTIONARY);
         to_array = get_variant_to_type_constructor(GDEXTENSION_VARIANT_TYPE_ARRAY);
+        to_pba = get_variant_to_type_constructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
 
         dict_ctor = variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_DICTIONARY, 0);
         array_ctor = variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_ARRAY, 0);
@@ -166,6 +171,7 @@ struct Api {
         array_push_back = variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_ARRAY, &sn_push_back, 3316032543);
         array_size = variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_ARRAY, &sn_size, 3173160232);
         pba_resize = variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, &sn_resize, 848867239);
+        pba_size = variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, &sn_size, 3173160232);
 
         string_name_dtor(&sn_has);
         string_name_dtor(&sn_size);
@@ -349,6 +355,14 @@ public:
         api().string_dtor(&gs.raw);
         api().to_string(&gs.raw, const_cast<GDExtensionVariantPtr>(p));
         return gs.to_std();
+    }
+    static bool read_vec2(GDExtensionConstVariantPtr p, float& x, float& y) {
+        if (!p || api().variant_get_type(p) != GDEXTENSION_VARIANT_TYPE_VECTOR2) return false;
+        Vec2 vv{};
+        api().to_vec2(&vv, const_cast<GDExtensionVariantPtr>(p));
+        x = vv.x;
+        y = vv.y;
+        return true;
     }
 
     void write_to(GDExtensionVariantPtr r_ret) const {
@@ -686,10 +700,31 @@ public:
         return api().pba_operator_index(&raw, 0);
     }
 
+    const uint8_t* ptr() const {
+        if (api().pba_operator_index_const) {
+            return api().pba_operator_index_const(&raw, 0);
+        }
+        return api().pba_operator_index(const_cast<OpaquePackedByteArray*>(&raw), 0);
+    }
+
+    int64_t size() const {
+        if (!api().pba_size) return 0;
+        int64_t n = 0;
+        api().pba_size(const_cast<OpaquePackedByteArray*>(&raw), nullptr, &n, 0);
+        return n;
+    }
+
     Variant to_variant() const {
         Variant v(Variant::UninitTag{});
         api().from_pba(&v.raw, const_cast<OpaquePackedByteArray*>(&raw));
         return v;
+    }
+
+    static bool from_variant(GDExtensionConstVariantPtr p, PackedByteArray& out) {
+        if (!p || api().variant_get_type(p) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) return false;
+        api().pba_dtor(&out.raw);
+        api().to_pba(&out.raw, const_cast<GDExtensionVariantPtr>(p));
+        return true;
     }
 };
 

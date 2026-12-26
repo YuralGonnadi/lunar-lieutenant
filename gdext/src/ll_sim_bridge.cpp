@@ -1061,6 +1061,304 @@ float LLSimBridge::get_world_size() const {
     return gs_.terrain.worldSize;
 }
 
+void LLSimBridge::editor_reset_flat(int biomeId, float worldSize, const std::string& mapName) {
+    gs_.terrain.editorResetFlat(biomeId, worldSize, mapName);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+    invalidate_snapshot_caches();
+}
+
+void LLSimBridge::editor_sculpt(float x, float z, float radius, float deltaH) {
+    gs_.terrain.editorSculpt(x, z, radius, deltaH, 0);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_sculpt_profile(float x, float z, float radius, float deltaH, int profile) {
+    gs_.terrain.editorSculpt(x, z, radius, deltaH, profile);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_flatten(float x, float z, float radius, float targetH, float strength) {
+    gs_.terrain.editorFlatten(x, z, radius, targetH, strength);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_smooth(float x, float z, float radius, float strength) {
+    gs_.terrain.editorSmooth(x, z, radius, strength);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_paint_water(float x, float z, float radius, float deltaDepth) {
+    gs_.terrain.editorPaintWater(x, z, radius, deltaDepth);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_settle_water(int subSteps) {
+    gs_.terrain.editorSettleWater(subSteps);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+bool LLSimBridge::editor_step_water(float dt) {
+    bool moved = gs_.terrain.editorStepWater(dt);
+    if (moved) {
+        terrainDirty_ = true;
+        liquidDirty_ = true;
+        lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+        cachedTerrainHashVer_ = 0;
+    }
+    return moved;
+}
+
+void LLSimBridge::editor_add_vent(float x, float z, float radius, bool geothermal) {
+    gs_.terrain.editorAddVent(x, z, radius, geothermal);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_remove_vent(float x, float z, float radius) {
+    gs_.terrain.editorRemoveVent(x, z, radius);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_set_spawn(int slotIdx, float x, float z) {
+    gs_.terrain.editorSetSpawn(slotIdx, x, z);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+void LLSimBridge::editor_auto_space_spawns(int count) {
+    gs_.terrain.editorAutoSpaceSpawns(count);
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+}
+
+gdmini::Array LLSimBridge::editor_get_spawns() const {
+    const auto& pts = gs_.terrain.spawnPoints;
+    gdmini::Array out;
+    for (const auto& pt : pts) {
+        out.push_back(gdmini::Variant::from_vec2(pt.x, pt.y));
+    }
+    return out;
+}
+
+void LLSimBridge::editor_set_meta(const std::string& mapName, int biomeId) {
+    if (!mapName.empty()) gs_.terrain.mapName = mapName;
+    gs_.terrain.biomeId = ll::clampi(biomeId, 0, 14);
+    invalidate_snapshot_caches();
+}
+
+bool LLSimBridge::editor_save_map(const std::string& absPath) const {
+    return gs_.terrain.saveMap(absPath);
+}
+
+bool LLSimBridge::editor_load_map(const std::string& absPath) {
+    bool ok = gs_.terrain.loadMap(absPath);
+    if (ok) {
+        terrainDirty_ = true;
+        liquidDirty_ = true;
+        lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+        cachedTerrainHashVer_ = 0;
+        invalidate_snapshot_caches();
+    }
+    return ok;
+}
+
+gdmini::Dictionary LLSimBridge::editor_capture_snapshot() const {
+    constexpr size_t N = static_cast<size_t>(ll::Terrain::GRID * ll::Terrain::GRID);
+    gdmini::PackedByteArray bytes;
+    bytes.resize(static_cast<int64_t>(N * 3 * sizeof(float)));
+    float* dst = reinterpret_cast<float*>(bytes.ptrw());
+    std::memcpy(dst, gs_.terrain.baseHeights.data(), N * sizeof(float));
+    std::memcpy(dst + N, gs_.terrain.baseWaterDepth.data(), N * sizeof(float));
+    std::memcpy(dst + 2 * N, gs_.terrain.basePoolDepth.data(), N * sizeof(float));
+
+    gdmini::Dictionary d;
+    d.set("grid_bytes", bytes.to_variant());
+    d.set("biome_id", gs_.terrain.biomeId);
+    d.set("world_size", gs_.terrain.worldSize);
+    d.set("map_name", gs_.terrain.mapName);
+    gdmini::Array vArr;
+    for (const auto& v : gs_.terrain.vents) {
+        gdmini::Dictionary vd;
+        vd.set("x", v.pos.x);
+        vd.set("z", v.pos.y);
+        vd.set("r", v.radius);
+        vArr.push_back(vd.to_variant());
+    }
+    d.set("vents", vArr);
+    d.set("spawns", editor_get_spawns());
+    return d;
+}
+
+bool LLSimBridge::editor_restore_snapshot(gdmini::Dictionary& snap) {
+    constexpr size_t N = static_cast<size_t>(ll::Terrain::GRID * ll::Terrain::GRID);
+    auto* pBytes = snap.get_ptr("grid_bytes");
+    if (!pBytes) return false;
+    gdmini::PackedByteArray bytes;
+    if (!gdmini::PackedByteArray::from_variant(pBytes, bytes)) return false;
+    if (bytes.size() != static_cast<int64_t>(N * 3 * sizeof(float))) return false;
+    const float* src = reinterpret_cast<const float*>(bytes.ptr());
+    std::memcpy(gs_.terrain.baseHeights.data(), src, N * sizeof(float));
+    std::memcpy(gs_.terrain.baseWaterDepth.data(), src + N, N * sizeof(float));
+    std::memcpy(gs_.terrain.basePoolDepth.data(), src + 2 * N, N * sizeof(float));
+    gs_.terrain.heights = gs_.terrain.baseHeights;
+    gs_.terrain.waterDepth = gs_.terrain.baseWaterDepth;
+    gs_.terrain.poolDepth = gs_.terrain.basePoolDepth;
+    gs_.terrain.scorch.fill(0.0f);
+    gs_.terrain.biomeId = ll::clampi(static_cast<int>(snap.get_int("biome_id", gs_.terrain.biomeId)), 0, 14);
+    gs_.terrain.worldSize = static_cast<float>(snap.get_float("world_size", gs_.terrain.worldSize));
+    gs_.terrain.mapName = snap.get_string("map_name", gs_.terrain.mapName);
+    if (auto* pV = snap.get_ptr("vents")) {
+        gdmini::Array vArr;
+        if (gdmini::Array::from_variant(pV, vArr)) {
+            gs_.terrain.vents.clear();
+            for (int64_t i = 0; i < vArr.size(); ++i) {
+                gdmini::Dictionary vd;
+                if (gdmini::Dictionary::from_variant(vArr.at(i), vd)) {
+                    gs_.terrain.vents.push_back({
+                        {static_cast<float>(vd.get_float("x", 0.0)), static_cast<float>(vd.get_float("z", 0.0))},
+                        static_cast<float>(vd.get_float("r", 3.0)), 1.0f
+                    });
+                }
+            }
+        }
+    }
+    if (auto* pS = snap.get_ptr("spawns")) {
+        gdmini::Array sArr;
+        if (gdmini::Array::from_variant(pS, sArr)) {
+            gs_.terrain.spawnPoints.clear();
+            for (int64_t i = 0; i < sArr.size(); ++i) {
+                float sx = 0.0f, sz = 0.0f;
+                gdmini::Variant::read_vec2(sArr.at(i), sx, sz);
+                gs_.terrain.spawnPoints.push_back({sx, sz});
+            }
+        }
+    }
+    gs_.terrain.waterDirty = true;
+    ++gs_.terrain.terrainVersion;
+    gs_.terrain.recomputeMaxSurfaceHeight();
+    gs_.terrain.markAllFlowTilesActive();
+    terrainDirty_ = true;
+    liquidDirty_ = true;
+    lastLiquidTerrainVer_ = gs_.terrain.terrainVersion;
+    cachedTerrainHashVer_ = 0;
+    invalidate_snapshot_caches();
+    return true;
+}
+
+gdmini::Dictionary LLSimBridge::editor_raycast(float ox, float oy, float oz, float dx, float dy, float dz) const {
+    gdmini::Dictionary d;
+    if (dy >= -0.02f) {
+        d.set("hit", false);
+        return d;
+    }
+    const float ws = gs_.terrain.worldSize;
+    const float topY = std::max(12.5f, gs_.terrain.maxSurfaceHeight + 1.5f);
+    float tStart = std::max(0.5f, (topY - oy) / dy);
+    float tEnd = std::min(360.0f, (-6.5f - oy) / dy);
+    if (tEnd <= tStart) {
+        d.set("hit", false);
+        return d;
+    }
+    const float stepT = 1.15f;
+    float prevT = tStart;
+    float t = tStart;
+    bool found = false;
+    while (t <= tEnd) {
+        float px = ox + dx * t;
+        float py = oy + dy * t;
+        float pz = oz + dz * t;
+        if (py <= gs_.terrain.liquidSurfaceAt(px, pz)) {
+            found = true;
+            break;
+        }
+        prevT = t;
+        t += stepT;
+    }
+    float hitT = t;
+    if (!found) {
+        float tPlane = (0.0f - oy) / dy;
+        if (tPlane <= 0.5f || tPlane >= 360.0f) {
+            d.set("hit", false);
+            return d;
+        }
+        hitT = tPlane;
+    } else {
+        float lo = prevT;
+        float hi = t;
+        for (int k = 0; k < 6; ++k) {
+            float mid = (lo + hi) * 0.5f;
+            float mx = ox + dx * mid;
+            float my = oy + dy * mid;
+            float mz = oz + dz * mid;
+            if (my <= gs_.terrain.liquidSurfaceAt(mx, mz)) hi = mid;
+            else lo = mid;
+        }
+        hitT = hi;
+    }
+    float wx = ll::wrapCoord(ox + dx * hitT, ws);
+    float wz = ll::wrapCoord(oz + dz * hitT, ws);
+    float h = gs_.terrain.heightAt(wx, wz);
+    float wd = gs_.terrain.waterDepthAt(wx, wz);
+    float pd = gs_.terrain.poolDepthAt(wx, wz);
+    float sy = h + std::max(wd, pd);
+    bool buildable = (wd <= 0.16f) && (pd <= 0.12f) && gs_.terrain.isFlatEnough(wx, wz);
+    d.set("hit", true);
+    d.set_vec2("xz", wx, wz);
+    d.set("y", sy);
+    d.set("height", h);
+    d.set("water_depth", wd);
+    d.set("pool_depth", pd);
+    d.set("buildable", buildable);
+    return d;
+}
+
+gdmini::Array LLSimBridge::editor_sample_ring(float cx, float cz, float radius, int segs) const {
+    int n = ll::clampi(segs, 8, 96);
+    gdmini::Array out;
+    for (int s = 0; s <= n; ++s) {
+        float a = (ll::TAU * static_cast<float>(s)) / static_cast<float>(n);
+        float vx = cx + std::cos(a) * radius;
+        float vz = cz + std::sin(a) * radius;
+        float vy = gs_.terrain.liquidSurfaceAt(vx, vz);
+        out.push_back(gdmini::Variant::from_float(static_cast<double>(vy)));
+    }
+    return out;
+}
+
+bool LLSimBridge::is_buildable_at(float x, float z) const {
+    return !gs_.terrain.isUnderwater(x, z) && !gs_.terrain.isInEnergyPool(x, z) && gs_.terrain.isFlatEnough(x, z);
+}
+
 // --- GDExtension Class & Method Registration ---
 
 namespace {
@@ -1297,6 +1595,153 @@ LL_METHOD(get_world_size)
     gdmini::Variant::write_float(r_ret, self->get_world_size());
 LL_END
 
+LL_METHOD(editor_reset_flat)
+    int bid = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
+    float ws = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 144.0)) : 144.0f;
+    std::string nm = (p_argc > 2) ? gdmini::Variant::read_string(p_args[2], "CUSTOM SECTOR") : "CUSTOM SECTOR";
+    self->editor_reset_flat(bid, ws, nm);
+LL_END
+
+LL_METHOD(editor_sculpt)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    float dh = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
+    self->editor_sculpt(x, z, r, dh);
+LL_END
+
+LL_METHOD(editor_sculpt_profile)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    float dh = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
+    int prof = (p_argc > 4) ? static_cast<int>(gdmini::Variant::read_int(p_args[4], 0)) : 0;
+    self->editor_sculpt_profile(x, z, r, dh, prof);
+LL_END
+
+LL_METHOD(editor_flatten)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    float th = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
+    float st = (p_argc > 4) ? static_cast<float>(gdmini::Variant::read_float(p_args[4], 0.5)) : 0.5f;
+    self->editor_flatten(x, z, r, th, st);
+LL_END
+
+LL_METHOD(editor_smooth)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    float st = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.4)) : 0.4f;
+    self->editor_smooth(x, z, r, st);
+LL_END
+
+LL_METHOD(editor_paint_water)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    float dd = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.5)) : 0.5f;
+    self->editor_paint_water(x, z, r, dd);
+LL_END
+
+LL_METHOD(editor_settle_water)
+    int steps = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 28)) : 28;
+    self->editor_settle_water(steps);
+LL_END
+
+LL_METHOD(editor_step_water)
+    float dt = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.016)) : 0.016f;
+    gdmini::Variant::write_bool(r_ret, self->editor_step_water(dt));
+LL_END
+
+LL_METHOD(editor_add_vent)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 3.0)) : 3.0f;
+    bool geo = (p_argc > 3) ? gdmini::Variant::read_bool(p_args[3], false) : false;
+    self->editor_add_vent(x, z, r, geo);
+LL_END
+
+LL_METHOD(editor_remove_vent)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 4.0)) : 4.0f;
+    self->editor_remove_vent(x, z, r);
+LL_END
+
+LL_METHOD(editor_set_spawn)
+    int slot = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 0)) : 0;
+    float x = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float z = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 0.0)) : 0.0f;
+    self->editor_set_spawn(slot, x, z);
+LL_END
+
+LL_METHOD(editor_auto_space_spawns)
+    int cnt = (p_argc > 0) ? static_cast<int>(gdmini::Variant::read_int(p_args[0], 4)) : 4;
+    self->editor_auto_space_spawns(cnt);
+LL_END
+
+LL_METHOD(editor_get_spawns)
+    self->editor_get_spawns().write_to(r_ret);
+LL_END
+
+LL_METHOD(editor_set_meta)
+    std::string nm = (p_argc > 0) ? gdmini::Variant::read_string(p_args[0], "") : "";
+    int bid = (p_argc > 1) ? static_cast<int>(gdmini::Variant::read_int(p_args[1], 0)) : 0;
+    self->editor_set_meta(nm, bid);
+LL_END
+
+LL_METHOD(editor_save_map)
+    std::string p = (p_argc > 0) ? gdmini::Variant::read_string(p_args[0], "") : "";
+    gdmini::Variant::write_bool(r_ret, self->editor_save_map(p));
+LL_END
+
+LL_METHOD(editor_load_map)
+    std::string p = (p_argc > 0) ? gdmini::Variant::read_string(p_args[0], "") : "";
+    gdmini::Variant::write_bool(r_ret, self->editor_load_map(p));
+LL_END
+
+LL_METHOD(editor_capture_snapshot)
+    self->editor_capture_snapshot().write_to(r_ret);
+LL_END
+
+LL_METHOD(editor_restore_snapshot)
+    if (p_argc < 1) {
+        gdmini::Variant::write_bool(r_ret, false);
+        return;
+    }
+    gdmini::Dictionary snap;
+    if (!gdmini::Dictionary::from_variant(p_args[0], snap)) {
+        gdmini::Variant::write_bool(r_ret, false);
+        return;
+    }
+    gdmini::Variant::write_bool(r_ret, self->editor_restore_snapshot(snap));
+LL_END
+
+LL_METHOD(editor_raycast)
+    float ox = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float oy = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 20.0)) : 20.0f;
+    float oz = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 0.0)) : 0.0f;
+    float dx = (p_argc > 3) ? static_cast<float>(gdmini::Variant::read_float(p_args[3], 0.0)) : 0.0f;
+    float dy = (p_argc > 4) ? static_cast<float>(gdmini::Variant::read_float(p_args[4], -1.0)) : -1.0f;
+    float dz = (p_argc > 5) ? static_cast<float>(gdmini::Variant::read_float(p_args[5], 0.0)) : 0.0f;
+    self->editor_raycast(ox, oy, oz, dx, dy, dz).write_to(r_ret);
+LL_END
+
+LL_METHOD(editor_sample_ring)
+    float cx = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float cz = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    float r = (p_argc > 2) ? static_cast<float>(gdmini::Variant::read_float(p_args[2], 6.0)) : 6.0f;
+    int segs = (p_argc > 3) ? static_cast<int>(gdmini::Variant::read_int(p_args[3], 40)) : 40;
+    self->editor_sample_ring(cx, cz, r, segs).write_to(r_ret);
+LL_END
+
+LL_METHOD(is_buildable_at)
+    float x = (p_argc > 0) ? static_cast<float>(gdmini::Variant::read_float(p_args[0], 0.0)) : 0.0f;
+    float z = (p_argc > 1) ? static_cast<float>(gdmini::Variant::read_float(p_args[1], 0.0)) : 0.0f;
+    gdmini::Variant::write_bool(r_ret, self->is_buildable_at(x, z));
+LL_END
+
 } // namespace
 
 void LLSimBridge::register_class() {
@@ -1377,4 +1822,38 @@ void LLSimBridge::register_class() {
     bind_method("LLSimBridge", "get_visibility_at", cb_get_visibility_at, FLT, "",
         {{"viewer_player_id", INT}, {"x", FLT}, {"z", FLT}});
     bind_method("LLSimBridge", "get_world_size", cb_get_world_size, FLT, "", {});
+
+    bind_method("LLSimBridge", "editor_reset_flat", cb_editor_reset_flat, NIL, "",
+        {{"biome_id", INT}, {"world_size", FLT}, {"map_name", STR}});
+    bind_method("LLSimBridge", "editor_sculpt", cb_editor_sculpt, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"delta_h", FLT}});
+    bind_method("LLSimBridge", "editor_sculpt_profile", cb_editor_sculpt_profile, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"delta_h", FLT}, {"profile", INT}});
+    bind_method("LLSimBridge", "editor_flatten", cb_editor_flatten, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"target_h", FLT}, {"strength", FLT}});
+    bind_method("LLSimBridge", "editor_smooth", cb_editor_smooth, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"strength", FLT}});
+    bind_method("LLSimBridge", "editor_paint_water", cb_editor_paint_water, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"delta_depth", FLT}});
+    bind_method("LLSimBridge", "editor_settle_water", cb_editor_settle_water, NIL, "", {{"sub_steps", INT}});
+    bind_method("LLSimBridge", "editor_step_water", cb_editor_step_water, BOOL, "", {{"dt", FLT}});
+    bind_method("LLSimBridge", "editor_add_vent", cb_editor_add_vent, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}, {"geothermal", BOOL}});
+    bind_method("LLSimBridge", "editor_remove_vent", cb_editor_remove_vent, NIL, "",
+        {{"x", FLT}, {"z", FLT}, {"radius", FLT}});
+    bind_method("LLSimBridge", "editor_set_spawn", cb_editor_set_spawn, NIL, "",
+        {{"slot_idx", INT}, {"x", FLT}, {"z", FLT}});
+    bind_method("LLSimBridge", "editor_auto_space_spawns", cb_editor_auto_space_spawns, NIL, "", {{"count", INT}});
+    bind_method("LLSimBridge", "editor_get_spawns", cb_editor_get_spawns, ARR, "", {});
+    bind_method("LLSimBridge", "editor_set_meta", cb_editor_set_meta, NIL, "",
+        {{"map_name", STR}, {"biome_id", INT}});
+    bind_method("LLSimBridge", "editor_save_map", cb_editor_save_map, BOOL, "", {{"abs_path", STR}});
+    bind_method("LLSimBridge", "editor_load_map", cb_editor_load_map, BOOL, "", {{"abs_path", STR}});
+    bind_method("LLSimBridge", "editor_capture_snapshot", cb_editor_capture_snapshot, DICT, "", {});
+    bind_method("LLSimBridge", "editor_restore_snapshot", cb_editor_restore_snapshot, BOOL, "", {{"snap", DICT}});
+    bind_method("LLSimBridge", "editor_raycast", cb_editor_raycast, DICT, "",
+        {{"ox", FLT}, {"oy", FLT}, {"oz", FLT}, {"dx", FLT}, {"dy", FLT}, {"dz", FLT}});
+    bind_method("LLSimBridge", "editor_sample_ring", cb_editor_sample_ring, ARR, "",
+        {{"cx", FLT}, {"cz", FLT}, {"radius", FLT}, {"segs", INT}});
+    bind_method("LLSimBridge", "is_buildable_at", cb_is_buildable_at, BOOL, "", {{"x", FLT}, {"z", FLT}});
 }

@@ -85,9 +85,9 @@ func _ready() -> void:
 	_online_btn.pressed.connect(func(): _activate_menu_button(_online_btn, "res://assets/audio/voice/multiplayer.mp3", _on_online_lobby_pressed, true))
 	_hotseat_btn.pressed.connect(func(): _activate_menu_button(_hotseat_btn, "res://assets/audio/voice/multiplayer.mp3", _on_hotseat_pressed, true))
 	_skirmish_btn.pressed.connect(func(): _activate_menu_button(_skirmish_btn, "res://assets/audio/voice/single_player.mp3", _on_skirmish_pressed, true))
-	_map_editor_btn.pressed.connect(func(): _activate_menu_button(_map_editor_btn, "res://assets/audio/voice/map_editor.mp3", func(): _open_feature_overlay("MAP EDITOR", "Sector Terraformer & Custom Basin Forge — Coming in a future update."), false))
+	_map_editor_btn.pressed.connect(func(): _activate_menu_button(_map_editor_btn, "res://assets/audio/voice/map_editor.mp3", _on_map_editor_pressed, true))
 	_settings_btn.pressed.connect(func(): _activate_menu_button(_settings_btn, "res://assets/audio/voice/options.mp3", func(): _open_overlay(_settings_overlay), false))
-	_replay_btn.pressed.connect(func(): _activate_menu_button(_replay_btn, "res://assets/audio/voice/replay_theatre.mp3", func(): _open_feature_overlay("REPLAY THEATRE", "Match Telemetry & Turn Replay Archive — Coming in a future update."), false))
+	_replay_btn.pressed.connect(func(): _activate_menu_button(_replay_btn, "res://assets/audio/voice/replay_theatre.mp3", _on_replay_theatre_pressed, true))
 	_quit_btn.pressed.connect(func(): get_tree().quit())
 	_hull_cycle_btn.pressed.connect(_on_hull_cycle_pressed)
 	_gfx_toggle_btn.pressed.connect(_on_graphics_toggled)
@@ -360,19 +360,35 @@ func _close_overlay(overlay: PanelContainer) -> void:
 
 
 func _on_skirmish_pressed() -> void:
+	GameSession.clear_replay_mode()
+	GameSession.clear_custom_map_path()
 	get_tree().root.set_meta("setup_preset_hotseat", false)
 	get_tree().root.set_meta("featured_faction", _featured_faction)
 	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MatchSetup.tscn", 0.28, 0.26)
 
 
 func _on_online_lobby_pressed() -> void:
+	GameSession.clear_replay_mode()
+	GameSession.clear_custom_map_path()
 	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/OnlineLobby.tscn", 0.28, 0.26)
 
 
 func _on_hotseat_pressed() -> void:
+	GameSession.clear_replay_mode()
+	GameSession.clear_custom_map_path()
 	get_tree().root.set_meta("setup_preset_hotseat", true)
 	get_tree().root.set_meta("featured_faction", _featured_faction)
 	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MatchSetup.tscn", 0.28, 0.26)
+
+
+func _on_map_editor_pressed() -> void:
+	GameSession.clear_replay_mode()
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MapEditor.tscn", 0.26, 0.26)
+
+
+func _on_replay_theatre_pressed() -> void:
+	GameSession.clear_replay_mode()
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/ReplayTheatre.tscn", 0.26, 0.26)
 
 
 func _on_graphics_toggled() -> void:

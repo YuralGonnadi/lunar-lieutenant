@@ -46,6 +46,8 @@ var _opt_fog: Control = null
 var _opt_size: Control = null
 var _opt_treaty: Control = null
 var _opt_map_type: Control = null
+var _custom_map_opt: OptionButton = null
+var _custom_maps_cache: Array[Dictionary] = []
 
 @onready var _slots_vbox: VBoxContainer = %SlotsVBox
 @onready var _setup_badge_btn: Button = %SetupBadgeBtn
@@ -147,6 +149,7 @@ func _ready() -> void:
 
 	_setup_badge_btn.text = "HOTSEAT SETUP" if _is_hotseat else "GAME SETUP"
 	UIThemeFX.apply_candy_pill_button(_setup_badge_btn, Color(0.20, 0.72, 0.42), Color(1.0, 1.0, 1.0), false)
+	_setup_custom_map_dropdown()
 	UIThemeFX.apply_candy_pill_button(_graphics_toggle_btn, Color(0.32, 0.42, 0.60))
 	UIThemeFX.apply_textured_action_button(_back_btn, Color(0.78, 0.20, 0.22), Color(1.0, 1.0, 1.0))
 	UIThemeFX.apply_textured_action_button(_launch_btn, Color(0.20, 0.70, 0.46), Color(1.0, 1.0, 1.0))
@@ -156,6 +159,7 @@ func _ready() -> void:
 	_map_title_plate.tooltip_text = "Click to cycle Map Terrain Archetype"
 	_map_title_plate.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_clear_custom_map_selection()
 			var cur_mt: int = int(_config.get("map_type", 0))
 			_config["map_type"] = -1 if cur_mt == MAP_TYPE_NAMES.size() - 1 else (0 if cur_mt < 0 else cur_mt + 1)
 			_refresh_sector_controls()
@@ -236,11 +240,16 @@ func _init_default_config() -> void:
 			"bot_skill": b_tier,
 		})
 
+	var init_custom: String = ""
+	if not GameSession.custom_map_path.is_empty() and FileAccess.file_exists(GameSession.custom_map_path):
+		init_custom = GameSession.custom_map_path
+
 	_config = {
 		"seed": init_seed,
 		"biome_id": 0,
 		"map_type": int(GameConstants.PLANETS[0]["map_type"]),
 		"world_size": 144.0,
+		"custom_map_path": init_custom,
 		"wind_mode": 1,
 		"turn_time_sec": 60,
 		"fog_enabled": true,
@@ -419,6 +428,7 @@ func _build_citadel_selectors() -> void:
 
 
 func _select_planet(bid: int) -> void:
+	_clear_custom_map_selection()
 	var count: int = GameConstants.PLANETS.size()
 	var safe_bid: int = clampi(bid, 0, count - 1)
 	_config["biome_id"] = safe_bid
@@ -427,6 +437,82 @@ func _select_planet(bid: int) -> void:
 	elif safe_bid >= _carousel_offset + VISIBLE_PLANET_CARDS:
 		_carousel_offset = safe_bid - VISIBLE_PLANET_CARDS + 1
 	_carousel_offset = clampi(_carousel_offset, 0, maxi(0, count - VISIBLE_PLANET_CARDS))
+	_refresh_sector_controls()
+
+
+func _setup_custom_map_dropdown() -> void:
+	if _config_btn == null:
+		return
+	var header := _config_btn.get_parent()
+	if header == null:
+		return
+	_custom_map_opt = OptionButton.new()
+	_custom_map_opt.name = "CustomMapOption"
+	_custom_map_opt.custom_minimum_size = Vector2(188, 36)
+	_custom_map_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_custom_map_opt.focus_mode = Control.FOCUS_NONE
+	_custom_map_opt.add_theme_font_size_override("font_size", 12)
+	if _font_bold != null:
+		_custom_map_opt.add_theme_font_override("font", _font_bold)
+	UIThemeFX.apply_candy_pill_button(_custom_map_opt, Color(0.28, 0.44, 0.74), Color(1.0, 1.0, 1.0))
+	var pop := _custom_map_opt.get_popup()
+	if pop != null:
+		var pop_sb := StyleBoxFlat.new()
+		pop_sb.bg_color = Color(0.06, 0.09, 0.17, 0.98)
+		pop_sb.border_color = Color(0.54, 0.72, 0.96, 0.95)
+		pop_sb.set_border_width_all(2)
+		pop_sb.set_corner_radius_all(6)
+		pop.add_theme_stylebox_override("panel", pop_sb)
+		pop.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+		if _font_bold != null:
+			pop.add_theme_font_override("font", _font_bold)
+		pop.add_theme_font_size_override("font_size", 12)
+	_custom_map_opt.item_selected.connect(_on_custom_map_selected)
+	header.add_child(_custom_map_opt)
+	header.move_child(_custom_map_opt, _config_btn.get_index())
+	_populate_custom_map_dropdown()
+
+
+func _populate_custom_map_dropdown() -> void:
+	if _custom_map_opt == null:
+		return
+	_custom_map_opt.clear()
+	_custom_maps_cache = GameSession.list_custom_maps()
+	_custom_map_opt.add_item("MAP: PROCEDURAL", 0)
+	var cur_path: String = str(_config.get("custom_map_path", ""))
+	var sel_idx: int = 0
+	for i in range(_custom_maps_cache.size()):
+		var entry: Dictionary = _custom_maps_cache[i]
+		var nm: String = String(entry["name"]).substr(0, 18)
+		var ws_i: int = int(round(float(entry.get("world_size", 144.0))))
+		_custom_map_opt.add_item("CUSTOM: %s (%du)" % [nm, ws_i], i + 1)
+		if String(entry["path"]) == cur_path:
+			sel_idx = i + 1
+	_custom_map_opt.select(sel_idx)
+	_custom_map_opt.tooltip_text = "Choose a procedural sector or a custom map forged in Map Editor"
+
+
+func _clear_custom_map_selection() -> void:
+	if not str(_config.get("custom_map_path", "")).is_empty() or not GameSession.custom_map_path.is_empty():
+		_config["custom_map_path"] = ""
+		GameSession.clear_custom_map_path()
+		if _custom_map_opt != null and _custom_map_opt.item_count > 0:
+			_custom_map_opt.select(0)
+		_preview_sig = ""
+
+
+func _on_custom_map_selected(idx: int) -> void:
+	if idx <= 0 or (idx - 1) >= _custom_maps_cache.size():
+		_config["custom_map_path"] = ""
+		GameSession.clear_custom_map_path()
+	else:
+		var entry: Dictionary = _custom_maps_cache[idx - 1]
+		var map_path: String = String(entry["path"])
+		_config["custom_map_path"] = map_path
+		_config["biome_id"] = int(entry.get("biome_id", 0))
+		_config["world_size"] = float(entry.get("world_size", 144.0))
+		GameSession.set_custom_map_path(map_path)
+	_preview_sig = ""
 	_refresh_sector_controls()
 
 
@@ -571,6 +657,7 @@ func _build_segmented_options() -> void:
 		{"text": "240u", "value": 240.0},
 	], 2, _font_display, _font_bold)
 	_opt_size.option_selected.connect(func(_i: int, val: Variant):
+		_clear_custom_map_selection()
 		_config["world_size"] = float(val)
 		_refresh_sector_controls()
 	)
@@ -623,6 +710,7 @@ func _build_segmented_options() -> void:
 		{"text": "RANDOM", "value": -1},
 	], 0, _font_display, _font_bold)
 	_opt_map_type.option_selected.connect(func(_i: int, val: Variant):
+		_clear_custom_map_selection()
 		_config["map_type"] = int(val)
 		_refresh_sector_controls()
 	)
@@ -873,9 +961,25 @@ func _refresh_sector_controls() -> void:
 	var mtype: int = -1 if raw_mt < 0 else clampi(raw_mt, 0, MAP_TYPE_NAMES.size() - 1)
 	_config["map_type"] = mtype
 	var mtype_label: String = "RANDOM" if mtype < 0 else MAP_TYPE_NAMES[mtype]
-	_biome_title.text = "%s // %s" % [String(biome["name"]), mtype_label]
 	var ws: float = float(_config["world_size"])
-	_biome_subtitle.text = "%du SECTOR" % int(round(ws))
+	var custom_path: String = str(_config.get("custom_map_path", ""))
+	if not custom_path.is_empty() and FileAccess.file_exists(custom_path):
+		var cname: String = custom_path.get_file().get_basename().replace("_", " ").to_upper()
+		for entry in _custom_maps_cache:
+			if String(entry["path"]) == custom_path:
+				cname = String(entry["name"])
+				bid = clampi(int(entry.get("biome_id", bid)), 0, count - 1)
+				ws = float(entry.get("world_size", ws))
+				_config["biome_id"] = bid
+				_config["world_size"] = ws
+				break
+		_biome_title.text = "CUSTOM // %s" % cname
+		_biome_subtitle.text = "%du CUSTOM MAP" % int(round(ws))
+	else:
+		_biome_title.text = "%s // %s" % [String(biome["name"]), mtype_label]
+		_biome_subtitle.text = "%du SECTOR" % int(round(ws))
+	if _custom_map_opt != null:
+		UIThemeFX.apply_candy_pill_button(_custom_map_opt, Color(0.18, 0.68, 0.46) if not custom_path.is_empty() else Color(0.28, 0.44, 0.74), Color(1.0, 1.0, 1.0))
 
 	var win_end: int = mini(count, _carousel_offset + VISIBLE_PLANET_CARDS)
 	_carousel_count_label.text = "WORLDS %d-%d / %d" % [_carousel_offset + 1, win_end, count]
@@ -927,10 +1031,11 @@ func _refresh_sector_controls() -> void:
 func _refresh_live_terrain_preview() -> void:
 	if _preview_sim == null or _terrain_preview == null:
 		return
+	var custom_path: String = str(_config.get("custom_map_path", ""))
 	var bid: int = clampi(int(_config["biome_id"]), 0, GameConstants.PLANETS.size() - 1)
 	var raw_mt: int = int(_config.get("map_type", int(GameConstants.PLANETS[bid]["map_type"])))
 	var ws: float = float(_config.get("world_size", 144.0))
-	var sig: String = "theme_%d_mt_%d_ws_%d_geo_%d" % [bid, raw_mt, int(round(ws)), 1 if GameSession.geothermal_vents else 0]
+	var sig: String = "theme_%d_mt_%d_ws_%d_geo_%d_cmp_%s" % [bid, raw_mt, int(round(ws)), 1 if GameSession.geothermal_vents else 0, custom_path]
 	if sig == _preview_sig:
 		return
 	_preview_sig = sig
@@ -943,13 +1048,16 @@ func _refresh_live_terrain_preview() -> void:
 		"fog_enabled": false,
 		"geothermal_vents": GameSession.geothermal_vents,
 	}
+	if not custom_path.is_empty() and FileAccess.file_exists(custom_path):
+		pcfg["custom_map_path"] = ProjectSettings.globalize_path(custom_path)
 	_preview_sim.start_match(pcfg)
+	var ms_p: Dictionary = _preview_sim.get_match_state()
 	_terrain_preview.set_static_preview_images(
 		_preview_sim.get_height_fog_image(),
 		_preview_sim.get_liquid_image(),
 		_preview_sim.get_vents(),
-		ws,
-		bid
+		float(ms_p.get("world_size", ws)),
+		int(ms_p.get("biome_id", bid))
 	)
 
 

@@ -64,6 +64,8 @@ const VOICE_MODE_NAMES: Array[String] = [
 ]
 
 const SETTINGS_PATH: String = "user://ll_settings.cfg"
+const CUSTOM_MAPS_DIR: String = "user://custom_maps"
+const REPLAYS_DIR: String = "user://replays"
 
 class _SettingsBus extends RefCounted:
 	signal settings_changed()
@@ -72,6 +74,9 @@ static var _settings_bus: _SettingsBus = _SettingsBus.new()
 static var _settings_loaded: bool = false
 
 static var match_config: Dictionary = {}
+static var custom_map_path: String = ""
+static var replay_mode: bool = false
+static var replay_data: Dictionary = {}
 static var ultra_sdfgi: bool = false
 static var master_volume: float = 0.85
 static var sfx_volume: float = 0.85
@@ -541,7 +546,208 @@ static func ensure_config() -> Dictionary:
 			match_config["shield_panel_destruction"] = shield_panel_destruction
 		if not match_config.has("destructible_shield_pylons"):
 			match_config["destructible_shield_pylons"] = destructible_shield_pylons
+		if not match_config.has("custom_map_path"):
+			match_config["custom_map_path"] = custom_map_path
 	return match_config
+
+
+static func set_custom_map_path(path: String) -> void:
+	custom_map_path = path.strip_edges()
+	if not match_config.is_empty():
+		match_config["custom_map_path"] = custom_map_path
+
+
+static func clear_custom_map_path() -> void:
+	set_custom_map_path("")
+
+
+static func ensure_custom_maps_dir() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CUSTOM_MAPS_DIR))
+
+
+static func list_custom_maps() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var da := DirAccess.open(CUSTOM_MAPS_DIR)
+	if da == null:
+		return out
+	da.list_dir_begin()
+	var fname: String = da.get_next()
+	while not fname.is_empty():
+		if not da.current_is_dir() and fname.to_lower().ends_with(".llmap"):
+			var vpath: String = "%s/%s" % [CUSTOM_MAPS_DIR, fname]
+			var fa := FileAccess.open(vpath, FileAccess.READ)
+			if fa != null:
+				var raw: String = fa.get_as_text()
+				fa.close()
+				var mname: String = fname.get_basename().replace("_", " ").to_upper()
+				var bid: int = 0
+				var ws: float = 144.0
+				var mtype: int = 0
+				var parsed: Variant = JSON.parse_string(raw)
+				if parsed is Dictionary:
+					var d := parsed as Dictionary
+					var n_str: String = str(d.get("name", "")).strip_edges()
+					if not n_str.is_empty():
+						mname = n_str
+					bid = clampi(int(d.get("biome", 0)), 0, GameConstants.PLANETS.size() - 1)
+					ws = float(d.get("worldSize", 144.0))
+					mtype = int(d.get("mapType", 0))
+				out.append({
+					"path": vpath,
+					"file": fname,
+					"name": mname,
+					"biome_id": bid,
+					"world_size": ws,
+					"map_type": mtype,
+				})
+		fname = da.get_next()
+	da.list_dir_end()
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a["name"]).naturalnocasecmp_to(String(b["name"])) < 0
+	)
+	return out
+
+
+static func set_replay_mode(data: Dictionary) -> void:
+	replay_mode = not data.is_empty()
+	replay_data = data.duplicate(true) if replay_mode else {}
+
+
+static func clear_replay_mode() -> void:
+	replay_mode = false
+	replay_data = {}
+
+
+static func ensure_replays_dir() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(REPLAYS_DIR))
+
+
+static func save_replay_archive(
+	match_cfg: Dictionary,
+	commands: Array,
+	match_state: Dictionary,
+	players: Array,
+	final_hash: int,
+	label_override: String = ""
+) -> String:
+	ensure_replays_dir()
+	var biome_id: int = clampi(int(match_state.get("biome_id", match_cfg.get("biome_id", 0))), 0, GameConstants.PLANETS.size() - 1)
+	var world_size: float = float(match_state.get("world_size", match_cfg.get("world_size", 144.0)))
+	var map_name: String = str(match_state.get("map_name", "")).strip_edges()
+	if map_name.is_empty():
+		map_name = String(GameConstants.PLANETS[biome_id]["name"])
+	var rounds: int = maxi(1, int(match_state.get("round_number", 1)))
+	var winner_team: int = int(match_state.get("winner_team", -1))
+	var winner_id: int = int(match_state.get("winner_id", -1))
+	var winner_name: String = "IN PROGRESS"
+	var p_summary: Array = []
+	for i in range(players.size()):
+		var p: Dictionary = players[i] as Dictionary
+		var pname: String = str(p.get("name", "P%d" % (i + 1)))
+		var pteam: int = int(p.get("team", i))
+		var palive: bool = bool(p.get("alive", false))
+		p_summary.append({
+			"name": pname,
+			"faction_id": int(p.get("faction_id", 0)),
+			"color_id": int(p.get("color_id", i)),
+			"team": pteam,
+			"kind": int(p.get("kind", 0)),
+			"alive": palive,
+		})
+		if (winner_team >= 0 and pteam == winner_team) or (winner_team < 0 and i == winner_id):
+			winner_name = pname
+
+	var dt_str: String = Time.get_datetime_string_from_system(false, true)
+	var slug_dt: String = dt_str.replace("-", "").replace(":", "").replace(" ", "_")
+	var title: String = label_override.strip_edges()
+	if title.is_empty():
+		title = "%s (%du)" % [map_name.to_upper(), int(round(world_size))]
+
+	var cfg_copy: Dictionary = match_cfg.duplicate(true)
+	if not cfg_copy.has("unit_overrides"):
+		cfg_copy["unit_overrides"] = unit_overrides.duplicate(true)
+	var embedded_map: String = ""
+	var cmp: String = str(cfg_copy.get("custom_map_path", "")).strip_edges()
+	if not cmp.is_empty() and FileAccess.file_exists(cmp):
+		embedded_map = FileAccess.get_file_as_string(cmp)
+
+	var payload := {
+		"version": 1,
+		"timestamp": dt_str,
+		"title": title,
+		"map_name": map_name,
+		"biome_id": biome_id,
+		"world_size": world_size,
+		"rounds": rounds,
+		"command_count": commands.size(),
+		"winner_team": winner_team,
+		"winner_name": winner_name,
+		"final_hash": str(final_hash),
+		"players_summary": p_summary,
+		"config": cfg_copy,
+		"embedded_custom_map": embedded_map,
+		"commands": commands,
+	}
+	var vpath: String = "%s/rep_%s_%d.llrep" % [REPLAYS_DIR, slug_dt, abs(final_hash) % 10000]
+	var fa := FileAccess.open(vpath, FileAccess.WRITE)
+	if fa == null:
+		return ""
+	fa.store_string(JSON.stringify(payload))
+	fa.close()
+	return vpath
+
+
+static func list_replays() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var da := DirAccess.open(REPLAYS_DIR)
+	if da == null:
+		return out
+	da.list_dir_begin()
+	var fname: String = da.get_next()
+	while not fname.is_empty():
+		if not da.current_is_dir() and fname.to_lower().ends_with(".llrep"):
+			var vpath: String = "%s/%s" % [REPLAYS_DIR, fname]
+			var fa := FileAccess.open(vpath, FileAccess.READ)
+			if fa != null:
+				var raw: String = fa.get_as_text()
+				fa.close()
+				var parsed: Variant = JSON.parse_string(raw)
+				if parsed is Dictionary:
+					var d := parsed as Dictionary
+					out.append({
+						"path": vpath,
+						"file": fname,
+						"title": str(d.get("title", fname.get_basename())),
+						"timestamp": str(d.get("timestamp", "")),
+						"map_name": str(d.get("map_name", "LUNA")),
+						"biome_id": clampi(int(d.get("biome_id", 0)), 0, GameConstants.PLANETS.size() - 1),
+						"world_size": float(d.get("world_size", 144.0)),
+						"rounds": int(d.get("rounds", 1)),
+						"command_count": int(d.get("command_count", (d.get("commands", []) as Array).size())),
+						"winner_name": str(d.get("winner_name", "UNKNOWN")),
+						"players_summary": d.get("players_summary", []),
+					})
+		fname = da.get_next()
+	da.list_dir_end()
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a["timestamp"]) > String(b["timestamp"])
+	)
+	return out
+
+
+static func load_replay_archive(vpath: String) -> Dictionary:
+	if vpath.is_empty() or not FileAccess.file_exists(vpath):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(vpath))
+	if parsed is Dictionary:
+		return parsed as Dictionary
+	return {}
+
+
+static func delete_replay_archive(vpath: String) -> bool:
+	if vpath.is_empty():
+		return false
+	return DirAccess.remove_absolute(ProjectSettings.globalize_path(vpath)) == OK
 
 
 static func get_default_config() -> Dictionary:
@@ -551,6 +757,7 @@ static func get_default_config() -> Dictionary:
 		"biome_id": 0,
 		"map_type": 0,
 		"world_size": 144.0,
+		"custom_map_path": custom_map_path,
 		"wind_mode": 1,
 		"turn_time_sec": 60,
 		"fog_enabled": true,

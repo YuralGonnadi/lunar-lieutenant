@@ -279,6 +279,9 @@ inline uint8_t effectiveShieldPanelHp(const Entity& sh, int pid, bool panelDestr
 void GameState::startMatch(const MatchConfig& cfg) {
     config = cfg;
     if (!cfg.customMapPath.empty() && terrain.loadMap(cfg.customMapPath)) {
+        config.biomeId = terrain.biomeId;
+        config.worldSize = terrain.worldSize;
+        config.mapType = terrain.mapType;
         terrain.resetDamage();
     } else {
         terrain.generate(cfg.seed, cfg.biomeId, cfg.worldSize, "", cfg.mapType, cfg.geothermalVents);

@@ -131,6 +131,7 @@ var _hud_last_preview_key: String = ""
 var _hud_last_tele_key: String = ""
 var _hud_last_energy: int = -1
 var _hud_last_energy_cid: int = -1
+var _replay_spectator_mode: bool = false
 var _hud_last_income: int = -1
 var _hud_last_launch_mode: int = -1
 var _hud_last_cap_vis: int = -1
@@ -653,6 +654,19 @@ func _load_fallback_unit_defs() -> void:
 	set_unit_defs(arr)
 
 
+func set_replay_spectator_mode(enabled: bool) -> void:
+	_replay_spectator_mode = enabled
+	_hud_last_launch_mode = -1
+	if _select_mode_box != null:
+		_select_mode_box.visible = not enabled
+	if _launch_mode_box != null:
+		_launch_mode_box.visible = false
+	if _end_turn_btn != null:
+		_end_turn_btn.visible = not enabled
+	if _summary_rematch_btn != null:
+		_summary_rematch_btn.visible = not enabled
+
+
 func set_unit_defs(defs: Array) -> void:
 	_unit_defs_by_type.clear()
 	for idx in range(defs.size()):
@@ -971,7 +985,10 @@ func update_hud_state(state: Dictionary) -> void:
 
 	# 5. Select Mode vs Launch Mode + Capacitor Redeem & Online Rematch Gating
 	var lm_i: int = 1 if launch_mode else 0
-	if lm_i != _hud_last_launch_mode:
+	if _replay_spectator_mode:
+		_select_mode_box.visible = false
+		_launch_mode_box.visible = false
+	elif lm_i != _hud_last_launch_mode:
 		_hud_last_launch_mode = lm_i
 		_select_mode_box.visible = not launch_mode
 		_launch_mode_box.visible = launch_mode
