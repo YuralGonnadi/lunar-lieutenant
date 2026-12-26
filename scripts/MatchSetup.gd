@@ -27,6 +27,9 @@ var _biome_buttons: Array[Button] = []
 var _carousel_offset: int = 0
 var _selected_slot_idx: int = 0
 var _is_hotseat: bool = false
+var _is_online: bool = false
+var _is_online_host: bool = false
+var _online_launching: bool = false
 var _bot_modal: BotRosterModal = null
 var _bot_modal_slot: int = 1
 var _config_modal: CanvasLayer = null
@@ -46,6 +49,8 @@ var _opt_fog: Control = null
 var _opt_size: Control = null
 var _opt_treaty: Control = null
 var _opt_map_type: Control = null
+var _invite_friends_btn: Button = null
+var _max_players_opt: OptionButton = null
 var _custom_map_opt: OptionButton = null
 var _custom_maps_cache: Array[Dictionary] = []
 
@@ -150,6 +155,9 @@ func _ready() -> void:
 	_setup_badge_btn.text = "HOTSEAT SETUP" if _is_hotseat else "GAME SETUP"
 	UIThemeFX.apply_candy_pill_button(_setup_badge_btn, Color(0.20, 0.72, 0.42), Color(1.0, 1.0, 1.0), false)
 	_setup_custom_map_dropdown()
+	_setup_max_players_dropdown()
+	_setup_invite_friends_button()
+	AudioController.play_menu_music(get_tree())
 	UIThemeFX.apply_candy_pill_button(_graphics_toggle_btn, Color(0.32, 0.42, 0.60))
 	UIThemeFX.apply_textured_action_button(_back_btn, Color(0.78, 0.20, 0.22), Color(1.0, 1.0, 1.0))
 	UIThemeFX.apply_textured_action_button(_launch_btn, Color(0.20, 0.70, 0.46), Color(1.0, 1.0, 1.0))
@@ -158,13 +166,19 @@ func _ready() -> void:
 	_map_title_plate.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_map_title_plate.tooltip_text = "Click to cycle Map Terrain Archetype"
 	_map_title_plate.gui_input.connect(func(ev: InputEvent):
+		if not _can_edit_match_options():
+			return
 		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			_clear_custom_map_selection()
 			var cur_mt: int = int(_config.get("map_type", 0))
-			_config["map_type"] = -1 if cur_mt == MAP_TYPE_NAMES.size() - 1 else (0 if cur_mt < 0 else cur_mt + 1)
+			var next_mt: int = -1 if cur_mt == MAP_TYPE_NAMES.size() - 1 else (0 if cur_mt < 0 else cur_mt + 1)
+			_config["map_type"] = next_mt
+			_push_online_host_settings({"map_type": next_mt})
 			_refresh_sector_controls()
 	)
 	_map_title_plate.mouse_entered.connect(func():
+		if not _can_edit_match_options():
+			return
 		_map_title_plate.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.10, 0.15, 0.26, 0.96), Color(0.74, 0.88, 1.0, 1.0), 4, 8.0, 4.0))
 	)
 	_map_title_plate.mouse_exited.connect(func():
@@ -177,17 +191,312 @@ func _ready() -> void:
 	_geothermal_toggle_btn.pressed.connect(_on_geothermal_toggle)
 	_config_btn.pressed.connect(_on_configuration_pressed)
 	_prev_biome_btn.pressed.connect(func():
+		if not _can_edit_match_options():
+			return
 		var count: int = GameConstants.PLANETS.size()
 		_select_planet(posmod(int(_config["biome_id"]) - 1, count))
 	)
 	_next_biome_btn.pressed.connect(func():
+		if not _can_edit_match_options():
+			return
 		var count: int = GameConstants.PLANETS.size()
 		_select_planet(posmod(int(_config["biome_id"]) + 1, count))
 	)
 	_back_btn.pressed.connect(_on_back_pressed)
 	_launch_btn.pressed.connect(_on_launch_pressed)
 
+	if _is_online:
+		var sn := _sn()
+		if sn != null:
+			if not sn.lobby_state_updated.is_connected(_on_online_lobby_state_updated):
+				sn.lobby_state_updated.connect(_on_online_lobby_state_updated)
+			if not sn.match_starting.is_connected(_on_online_match_starting):
+				sn.match_starting.connect(_on_online_match_starting)
+			if not sn.lobby_error.is_connected(_on_online_lobby_error):
+				sn.lobby_error.connect(_on_online_lobby_error)
+		_sync_from_online_lobby()
+
 	_refresh_all()
+
+
+func _exit_tree() -> void:
+	var sn := _sn()
+	if sn == null:
+		return
+	if sn.lobby_state_updated.is_connected(_on_online_lobby_state_updated):
+		sn.lobby_state_updated.disconnect(_on_online_lobby_state_updated)
+	if sn.match_starting.is_connected(_on_online_match_starting):
+		sn.match_starting.disconnect(_on_online_match_starting)
+	if sn.lobby_error.is_connected(_on_online_lobby_error):
+		sn.lobby_error.disconnect(_on_online_lobby_error)
+
+
+func _sn() -> Node:
+	return get_node_or_null("/root/SteamNet")
+
+
+func _setup_invite_friends_button() -> void:
+	if _max_players_opt == null:
+		return
+	var header := _max_players_opt.get_parent()
+	if header == null:
+		return
+	_invite_friends_btn = Button.new()
+	_invite_friends_btn.name = "InviteFriendsBtn"
+	_invite_friends_btn.text = "INVITE FRIENDS"
+	_invite_friends_btn.custom_minimum_size = Vector2(158, 36)
+	_invite_friends_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_invite_friends_btn.focus_mode = Control.FOCUS_NONE
+	_invite_friends_btn.add_theme_font_size_override("font_size", 12)
+	if _font_bold != null:
+		_invite_friends_btn.add_theme_font_override("font", _font_bold)
+	UIThemeFX.apply_candy_pill_button(_invite_friends_btn, Color(0.18, 0.62, 0.86), Color(1.0, 1.0, 1.0))
+	var sn := _sn()
+	_invite_friends_btn.visible = _is_online and sn != null and not sn.lan_mode and sn.steam_available
+	_invite_friends_btn.tooltip_text = "Open Steam Overlay to invite friends directly into this lobby"
+	_invite_friends_btn.pressed.connect(func() -> void:
+		var sn_i := _sn()
+		if sn_i != null and sn_i.has_method("open_steam_invite_dialog"):
+			sn_i.open_steam_invite_dialog()
+	)
+	header.add_child(_invite_friends_btn)
+	header.move_child(_invite_friends_btn, _max_players_opt.get_index())
+
+
+func _setup_max_players_dropdown() -> void:
+	if _config_btn == null:
+		return
+	var header := _config_btn.get_parent()
+	if header == null:
+		return
+	_max_players_opt = OptionButton.new()
+	_max_players_opt.name = "MaxPlayersOption"
+	_max_players_opt.custom_minimum_size = Vector2(168, 36)
+	_max_players_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_max_players_opt.focus_mode = Control.FOCUS_NONE
+	_max_players_opt.add_theme_font_size_override("font_size", 12)
+	if _font_bold != null:
+		_max_players_opt.add_theme_font_override("font", _font_bold)
+	for count in range(2, GameConstants.MAX_PLAYERS + 1):
+		_max_players_opt.add_item("MAX PLAYERS: %d" % count, count)
+	_max_players_opt.visible = _is_online
+	UIThemeFX.apply_candy_pill_button(_max_players_opt, Color(0.24, 0.46, 0.78), Color(1.0, 1.0, 1.0))
+	var popup := _max_players_opt.get_popup()
+	if popup != null:
+		var pop_sb := StyleBoxFlat.new()
+		pop_sb.bg_color = Color(0.06, 0.09, 0.17, 0.98)
+		pop_sb.border_color = Color(0.54, 0.72, 0.96, 0.95)
+		pop_sb.set_border_width_all(2)
+		pop_sb.set_corner_radius_all(6)
+		pop_sb.content_margin_left = 8
+		pop_sb.content_margin_right = 8
+		pop_sb.content_margin_top = 6
+		pop_sb.content_margin_bottom = 6
+		popup.add_theme_stylebox_override("panel", pop_sb)
+		popup.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+		popup.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+		if _font_bold != null:
+			popup.add_theme_font_override("font", _font_bold)
+		popup.add_theme_font_size_override("font_size", 13)
+	_max_players_opt.item_selected.connect(_on_max_players_selected)
+	header.add_child(_max_players_opt)
+	header.move_child(_max_players_opt, _config_btn.get_index())
+
+
+func _on_max_players_selected(index: int) -> void:
+	if not _is_online or not _is_online_host:
+		return
+	var sn := _sn()
+	if sn == null or _max_players_opt == null:
+		return
+	var chosen: int = _max_players_opt.get_item_id(index)
+	sn.set_max_players(chosen)
+
+
+func _can_edit_match_options() -> bool:
+	return (not _is_online) or _is_online_host
+
+
+func _can_manage_bots() -> bool:
+	return (not _is_online) or _is_online_host
+
+
+func _is_human_peer_slot(slot_idx: int) -> bool:
+	if not _is_online:
+		return false
+	var players: Array = _config.get("players", [])
+	if slot_idx < 0 or slot_idx >= players.size():
+		return false
+	return int(players[slot_idx].get("steam_id", 0)) != 0
+
+
+func _is_local_online_slot(slot_idx: int) -> bool:
+	if not _is_online:
+		return false
+	var sn := _sn()
+	if sn == null:
+		return false
+	var players: Array = _config.get("players", [])
+	if slot_idx < 0 or slot_idx >= players.size():
+		return false
+	var sid: int = int(players[slot_idx].get("steam_id", 0))
+	return sid != 0 and sid == int(sn.local_steam_id)
+
+
+func _can_edit_slot_identity(slot_idx: int) -> bool:
+	var players: Array = _config.get("players", [])
+	if slot_idx < 0 or slot_idx >= players.size():
+		return false
+	if int(players[slot_idx].get("kind", 2)) == 2:
+		return false
+	if not _is_online:
+		return true
+	if _is_local_online_slot(slot_idx):
+		return true
+	if _is_online_host and not _is_human_peer_slot(slot_idx):
+		return true
+	return false
+
+
+func _push_online_host_settings(patch: Dictionary) -> void:
+	if not _is_online or not _is_online_host:
+		return
+	var sn := _sn()
+	if sn != null:
+		sn.update_host_settings(patch)
+
+
+func _push_online_slot_identity(slot_idx: int) -> void:
+	if not _is_online:
+		return
+	var sn := _sn()
+	if sn == null:
+		return
+	var players: Array = _config.get("players", [])
+	if slot_idx < 0 or slot_idx >= players.size():
+		return
+	var p: Dictionary = players[slot_idx]
+	sn.set_slot_config(
+		slot_idx,
+		int(p.get("faction_id", 0)),
+		int(p.get("color_id", 0)),
+		int(p.get("team", 0)),
+		true
+	)
+
+
+func _sync_from_online_lobby() -> void:
+	if not _is_online:
+		return
+	var sn := _sn()
+	if sn == null or sn.current_lobby_id == 0:
+		return
+	_is_online_host = bool(sn.is_host)
+	var s: Dictionary = sn.lobby_settings
+	if not s.is_empty():
+		_config["biome_id"] = clampi(int(s.get("biome_id", _config.get("biome_id", 0))), 0, GameConstants.PLANETS.size() - 1)
+		_config["map_type"] = int(s.get("map_type", _config.get("map_type", 0)))
+		_config["world_size"] = float(s.get("world_size", _config.get("world_size", 144.0)))
+		_config["wind_mode"] = int(s.get("wind_mode", _config.get("wind_mode", 1)))
+		_config["turn_time_sec"] = int(s.get("turn_time_sec", _config.get("turn_time_sec", 60)))
+		_config["fog_enabled"] = bool(s.get("fog_enabled", _config.get("fog_enabled", true)))
+		_config["treaty_rounds"] = int(s.get("treaty_rounds", _config.get("treaty_rounds", 0)))
+		_config["enable_5e_units"] = bool(s.get("enable_5e_units", false))
+		_config["geothermal_vents"] = bool(s.get("geothermal_vents", false))
+		_config["shield_panel_destruction"] = bool(s.get("shield_panel_destruction", false))
+		_config["destructible_shield_pylons"] = bool(s.get("destructible_shield_pylons", false))
+		_config["enable_redundancy_hub"] = bool(s.get("enable_redundancy_hub", false))
+		_config["see_enemy_health"] = bool(s.get("see_enemy_health", false))
+		var ov_raw: Variant = s.get("unit_overrides", {})
+		_config["unit_overrides"] = (ov_raw as Dictionary).duplicate(true) if ov_raw is Dictionary else {}
+		var bid: int = int(_config["biome_id"])
+		var count: int = GameConstants.PLANETS.size()
+		if bid < _carousel_offset:
+			_carousel_offset = bid
+		elif bid >= _carousel_offset + VISIBLE_PLANET_CARDS:
+			_carousel_offset = bid - VISIBLE_PLANET_CARDS + 1
+		_carousel_offset = clampi(_carousel_offset, 0, maxi(0, count - VISIBLE_PLANET_CARDS))
+
+	var rlist: Array = sn.lobby_roster
+	if not rlist.is_empty():
+		var plist: Array = []
+		for i in range(GameConstants.MAX_PLAYERS):
+			if i < rlist.size():
+				var r: Dictionary = rlist[i]
+				var sid: int = int(r.get("steam_id", 0))
+				var k: int = 0 if sid != 0 else int(r.get("kind", 2))
+				plist.append({
+					"name": str(r.get("name", "OPEN SLOT %d" % (i + 1))),
+					"kind": k,
+					"steam_id": sid,
+					"faction_id": int(r.get("faction_id", i % 4)),
+					"color_id": int(r.get("color_id", i % LIVERIES.size())),
+					"team": int(r.get("team", i % GameConstants.TEAM_SHAPES.size())),
+					"bot_skill": int(r.get("bot_skill", 1)),
+				})
+			else:
+				plist.append({
+					"name": "OPEN SLOT %d" % (i + 1),
+					"kind": 2,
+					"steam_id": 0,
+					"faction_id": i % 4,
+					"color_id": i % LIVERIES.size(),
+					"team": i % GameConstants.TEAM_SHAPES.size(),
+					"bot_skill": 1,
+				})
+		_config["players"] = plist
+
+	var my_slot: int = sn.get_local_roster_slot()
+	if not _is_online_host:
+		if my_slot >= 0:
+			_selected_slot_idx = my_slot
+	else:
+		if not _can_edit_slot_identity(_selected_slot_idx):
+			_selected_slot_idx = my_slot if my_slot >= 0 else 0
+
+
+func _on_online_lobby_state_updated(_settings: Dictionary, _roster: Array) -> void:
+	if not _is_online:
+		return
+	_sync_from_online_lobby()
+	_refresh_all()
+
+
+func _on_online_lobby_error(msg: String) -> void:
+	if not _is_online:
+		return
+	push_warning("[MatchSetup] Online lobby error: %s" % msg)
+	var sn := _sn()
+	if sn == null or sn.current_lobby_id == 0:
+		GameSession.transition_to_scene(get_tree(), "res://scenes/ui/OnlineLobby.tscn", 0.24, 0.24)
+
+
+func _on_online_match_starting(match_config: Dictionary) -> void:
+	if _online_launching or GameSession.is_transitioning(get_tree()):
+		return
+	_online_launching = true
+	_launch_btn.disabled = true
+	var voice_path := "res://assets/audio/voice/launching_game.wav"
+	if not ResourceLoader.exists(voice_path) and ResourceLoader.exists("res://assets/audio/voice/launching_game.mp3"):
+		voice_path = "res://assets/audio/voice/launching_game.mp3"
+	AudioController.play_global_voice_cue(get_tree(), voice_path, "launch_confirm", 0.92)
+	GameSession.set_match_config(match_config)
+	get_tree().root.set_meta("match_config", match_config.duplicate(true))
+	GameSession.ultra_sdfgi = bool(_config.get("ultra_sdfgi", GameSession.ultra_sdfgi))
+	GameSession.transition_to_scene(get_tree(), "res://scenes/MainScene.tscn", 0.28, 0.28)
+
+
+func _set_option_row_locked(row: Control, locked: bool) -> void:
+	if row == null:
+		return
+	var seg_btns_var: Variant = row.get("_seg_buttons")
+	if seg_btns_var is Array:
+		for b_var in (seg_btns_var as Array):
+			if b_var is Button:
+				var btn := b_var as Button
+				btn.disabled = locked
+				btn.mouse_default_cursor_shape = Control.CURSOR_ARROW if locked else Control.CURSOR_POINTING_HAND
+	row.modulate = Color(0.76, 0.80, 0.88, 0.86) if locked else Color(1.0, 1.0, 1.0, 1.0)
 
 
 func _load_prototype_fonts() -> void:
@@ -219,7 +528,10 @@ func _apply_fonts_recursive(node: Node) -> void:
 
 func _init_default_config() -> void:
 	var ultra: bool = GameSession.ultra_sdfgi
-	var hotseat: bool = bool(get_tree().root.get_meta("setup_preset_hotseat", false))
+	var sn := _sn()
+	_is_online = (sn != null and sn.current_lobby_id != 0)
+	_is_online_host = (_is_online and bool(sn.is_host))
+	var hotseat: bool = false if _is_online else bool(get_tree().root.get_meta("setup_preset_hotseat", false))
 	_is_hotseat = hotseat
 	var feat_fac: int = int(get_tree().root.get_meta("featured_faction", 0)) % 4
 	var rng := RandomNumberGenerator.new()
@@ -234,6 +546,7 @@ func _init_default_config() -> void:
 		plist.append({
 			"name": pname,
 			"kind": k,
+			"steam_id": 0,
 			"faction_id": (feat_fac + i) % 4,
 			"color_id": i % LIVERIES.size(),
 			"team": i % GameConstants.TEAM_SHAPES.size(),
@@ -241,7 +554,7 @@ func _init_default_config() -> void:
 		})
 
 	var init_custom: String = ""
-	if not GameSession.custom_map_path.is_empty() and FileAccess.file_exists(GameSession.custom_map_path):
+	if not _is_online and not GameSession.custom_map_path.is_empty() and FileAccess.file_exists(GameSession.custom_map_path):
 		init_custom = GameSession.custom_map_path
 
 	_config = {
@@ -258,9 +571,14 @@ func _init_default_config() -> void:
 		"geothermal_vents": GameSession.geothermal_vents,
 		"shield_panel_destruction": GameSession.shield_panel_destruction,
 		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
+		"enable_redundancy_hub": GameSession.enable_redundancy_hub,
+		"see_enemy_health": GameSession.see_enemy_health,
+		"unit_overrides": GameSession.unit_overrides.duplicate(true),
 		"ultra_sdfgi": ultra,
 		"players": plist,
 	}
+	if _is_online:
+		_sync_from_online_lobby()
 
 
 func _build_player_slot_rows() -> void:
@@ -369,32 +687,43 @@ func _build_player_slot_rows() -> void:
 
 		var idx := i
 		fac_btn.pressed.connect(func():
-			if int(_config["players"][idx]["kind"]) != 2:
+			if _can_edit_slot_identity(idx):
 				_selected_slot_idx = idx
 				_cycle_player_faction(idx)
 		)
 		name_btn.pressed.connect(func():
 			var k: int = int(_config["players"][idx]["kind"])
 			if k == 2:
+				if not _can_manage_bots():
+					return
 				_selected_slot_idx = idx
 				_cycle_player_kind(idx)
-			else:
+			elif _can_edit_slot_identity(idx):
 				_selected_slot_idx = idx
 				_refresh_slots()
 		)
 		bot_cfg_btn.pressed.connect(func():
+			if not _can_manage_bots() or _is_human_peer_slot(idx):
+				return
 			_selected_slot_idx = idx
 			_open_bot_roster_for_slot(idx)
 		)
 		remove_btn.pressed.connect(func():
-			if idx > 0 and _active_player_count() > 2:
-				_config["players"][idx]["kind"] = 2
-				if _selected_slot_idx == idx:
-					_selected_slot_idx = 0
-				_refresh_slots()
+			if not _can_manage_bots() or _is_human_peer_slot(idx):
+				return
+			if idx > 0 and (_is_online or _active_player_count() > 2):
+				if _is_online:
+					var sn_r := _sn()
+					if sn_r != null:
+						sn_r.set_slot_open(idx)
+				else:
+					_config["players"][idx]["kind"] = 2
+					if _selected_slot_idx == idx:
+						_selected_slot_idx = 0
+					_refresh_slots()
 		)
 		team_btn.pressed.connect(func():
-			if int(_config["players"][idx]["kind"]) != 2:
+			if _can_edit_slot_identity(idx):
 				_selected_slot_idx = idx
 				_cycle_player_team(idx)
 		)
@@ -410,6 +739,7 @@ func _build_player_slot_rows() -> void:
 			"bot_cfg_btn": bot_cfg_btn,
 			"remove_btn": remove_btn,
 			"team_socket": team_socket,
+			"team_btn": team_btn,
 			"team_icon": team_icon,
 		})
 
@@ -417,17 +747,29 @@ func _build_player_slot_rows() -> void:
 func _build_citadel_selectors() -> void:
 	if _citadel_wheel != null:
 		_citadel_wheel.color_picked.connect(func(c_idx: int):
+			if not _can_edit_slot_identity(_selected_slot_idx):
+				return
 			if not _is_color_taken(c_idx, _selected_slot_idx):
 				_config["players"][_selected_slot_idx]["color_id"] = c_idx
-				_refresh_slots()
+				if _is_online:
+					_push_online_slot_identity(_selected_slot_idx)
+				else:
+					_refresh_slots()
 		)
 		_citadel_wheel.faction_picked.connect(func(f_idx: int):
+			if not _can_edit_slot_identity(_selected_slot_idx):
+				return
 			_config["players"][_selected_slot_idx]["faction_id"] = f_idx
-			_refresh_slots()
+			if _is_online:
+				_push_online_slot_identity(_selected_slot_idx)
+			else:
+				_refresh_slots()
 		)
 
 
 func _select_planet(bid: int) -> void:
+	if not _can_edit_match_options():
+		return
 	_clear_custom_map_selection()
 	var count: int = GameConstants.PLANETS.size()
 	var safe_bid: int = clampi(bid, 0, count - 1)
@@ -437,6 +779,7 @@ func _select_planet(bid: int) -> void:
 	elif safe_bid >= _carousel_offset + VISIBLE_PLANET_CARDS:
 		_carousel_offset = safe_bid - VISIBLE_PLANET_CARDS + 1
 	_carousel_offset = clampi(_carousel_offset, 0, maxi(0, count - VISIBLE_PLANET_CARDS))
+	_push_online_host_settings({"biome_id": safe_bid})
 	_refresh_sector_controls()
 
 
@@ -489,6 +832,7 @@ func _populate_custom_map_dropdown() -> void:
 		if String(entry["path"]) == cur_path:
 			sel_idx = i + 1
 	_custom_map_opt.select(sel_idx)
+	_custom_map_opt.visible = not _is_online
 	_custom_map_opt.tooltip_text = "Choose a procedural sector or a custom map forged in Map Editor"
 
 
@@ -502,6 +846,8 @@ func _clear_custom_map_selection() -> void:
 
 
 func _on_custom_map_selected(idx: int) -> void:
+	if not _can_edit_match_options():
+		return
 	if idx <= 0 or (idx - 1) >= _custom_maps_cache.size():
 		_config["custom_map_path"] = ""
 		GameSession.clear_custom_map_path()
@@ -643,7 +989,10 @@ func _build_segmented_options() -> void:
 		{"text": "60s", "value": 60},
 	], 2, _font_display, _font_bold)
 	_opt_clock.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_config["turn_time_sec"] = int(val)
+		_push_online_host_settings({"turn_time_sec": int(val)})
 	)
 	_options_columns.add_child(_opt_clock)
 
@@ -657,8 +1006,11 @@ func _build_segmented_options() -> void:
 		{"text": "240u", "value": 240.0},
 	], 2, _font_display, _font_bold)
 	_opt_size.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_clear_custom_map_selection()
 		_config["world_size"] = float(val)
+		_push_online_host_settings({"world_size": float(val)})
 		_refresh_sector_controls()
 	)
 	_options_columns.add_child(_opt_size)
@@ -671,7 +1023,10 @@ func _build_segmented_options() -> void:
 		{"text": "GALE", "value": 2},
 	], 1, _font_display, _font_bold)
 	_opt_wind.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_config["wind_mode"] = int(val)
+		_push_online_host_settings({"wind_mode": int(val)})
 	)
 	_options_columns.add_child(_opt_wind)
 
@@ -684,7 +1039,10 @@ func _build_segmented_options() -> void:
 		{"text": "10G", "value": 10},
 	], 0, _font_display, _font_bold)
 	_opt_treaty.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_config["treaty_rounds"] = int(val)
+		_push_online_host_settings({"treaty_rounds": int(val)})
 	)
 	_options_columns.add_child(_opt_treaty)
 
@@ -695,7 +1053,10 @@ func _build_segmented_options() -> void:
 		{"text": "FOG OF WAR", "value": true},
 	], 1, _font_display, _font_bold)
 	_opt_fog.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_config["fog_enabled"] = bool(val)
+		_push_online_host_settings({"fog_enabled": bool(val)})
 	)
 	_options_columns.add_child(_opt_fog)
 
@@ -710,8 +1071,11 @@ func _build_segmented_options() -> void:
 		{"text": "RANDOM", "value": -1},
 	], 0, _font_display, _font_bold)
 	_opt_map_type.option_selected.connect(func(_i: int, val: Variant):
+		if not _can_edit_match_options():
+			return
 		_clear_custom_map_selection()
 		_config["map_type"] = int(val)
+		_push_online_host_settings({"map_type": int(val)})
 		_refresh_sector_controls()
 	)
 	_options_columns.add_child(_opt_map_type)
@@ -743,9 +1107,14 @@ func _first_free_color(exclude_slot: int) -> int:
 
 
 func _cycle_player_kind(idx: int) -> void:
+	if not _can_manage_bots():
+		return
 	var p: Dictionary = _config["players"][idx]
 	var cur: int = int(p["kind"])
 	if cur == 2:
+		if _is_online:
+			_open_bot_roster_for_slot(idx)
+			return
 		if _is_hotseat:
 			p["kind"] = 0
 			p["name"] = "COMMANDER %d" % (idx + 1)
@@ -761,6 +1130,8 @@ func _cycle_player_kind(idx: int) -> void:
 			_refresh_slots()
 			_open_bot_roster_for_slot(idx)
 		return
+	if _is_online:
+		return
 	var nxt: int = 2
 	if _active_player_count() <= 2:
 		nxt = 1 if cur == 0 else 0
@@ -774,12 +1145,22 @@ func _cycle_player_kind(idx: int) -> void:
 
 
 func _open_bot_roster_for_slot(idx: int) -> void:
+	if not _can_manage_bots():
+		return
 	_bot_modal_slot = idx
 	if _bot_modal != null:
 		_bot_modal.open_for_slot(idx)
 
 
 func _on_bot_roster_selected(tier: int, bot_name: String) -> void:
+	if not _can_manage_bots():
+		return
+	if _is_online:
+		var sn := _sn()
+		if sn != null and _bot_modal_slot > 0:
+			sn.set_slot_bot(_bot_modal_slot, tier, bot_name)
+			_selected_slot_idx = _bot_modal_slot
+		return
 	if _bot_modal_slot >= 0 and _bot_modal_slot < _config["players"].size():
 		_config["players"][_bot_modal_slot]["kind"] = 1
 		_config["players"][_bot_modal_slot]["bot_skill"] = tier
@@ -791,13 +1172,23 @@ func _on_bot_roster_selected(tier: int, bot_name: String) -> void:
 
 
 func _cycle_player_faction(idx: int) -> void:
+	if not _can_edit_slot_identity(idx):
+		return
 	_config["players"][idx]["faction_id"] = (int(_config["players"][idx]["faction_id"]) + 1) % FACTIONS.size()
-	_refresh_slots()
+	if _is_online:
+		_push_online_slot_identity(idx)
+	else:
+		_refresh_slots()
 
 
 func _cycle_player_team(idx: int) -> void:
+	if not _can_edit_slot_identity(idx):
+		return
 	_config["players"][idx]["team"] = (int(_config["players"][idx]["team"]) + 1) % GameConstants.TEAM_SHAPES.size()
-	_refresh_slots()
+	if _is_online:
+		_push_online_slot_identity(idx)
+	else:
+		_refresh_slots()
 
 
 func _on_graphics_toggle() -> void:
@@ -810,13 +1201,16 @@ func _on_graphics_toggle() -> void:
 
 
 func _on_geothermal_toggle() -> void:
+	if not _can_edit_match_options():
+		return
 	var geo: bool = GameSession.toggle_geothermal_vents()
 	_config["geothermal_vents"] = geo
+	_push_online_host_settings({"geothermal_vents": geo})
 	_refresh_sector_controls()
 
 
 func _on_configuration_pressed() -> void:
-	if _config_modal == null:
+	if not _can_edit_match_options() or _config_modal == null:
 		return
 	var players: Array = _config.get("players", [])
 	var fid: int = 0
@@ -826,10 +1220,24 @@ func _on_configuration_pressed() -> void:
 
 
 func _on_config_modal_updated() -> void:
+	if not _can_edit_match_options():
+		return
 	_config["geothermal_vents"] = GameSession.geothermal_vents
 	_config["enable_5e_units"] = GameSession.enable_5e_units
 	_config["shield_panel_destruction"] = GameSession.shield_panel_destruction
 	_config["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
+	_config["enable_redundancy_hub"] = GameSession.enable_redundancy_hub
+	_config["see_enemy_health"] = GameSession.see_enemy_health
+	_config["unit_overrides"] = GameSession.unit_overrides.duplicate(true)
+	_push_online_host_settings({
+		"geothermal_vents": GameSession.geothermal_vents,
+		"enable_5e_units": GameSession.enable_5e_units,
+		"shield_panel_destruction": GameSession.shield_panel_destruction,
+		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
+		"enable_redundancy_hub": GameSession.enable_redundancy_hub,
+		"see_enemy_health": GameSession.see_enemy_health,
+		"unit_overrides": GameSession.unit_overrides.duplicate(true),
+	})
 	_refresh_sector_controls()
 
 
@@ -856,6 +1264,9 @@ func _refresh_slots() -> void:
 	var players: Array = _config["players"]
 	var shown_add_pill: bool = false
 	var active_total: int = _active_player_count()
+	var sn := _sn()
+	var can_bots: bool = _can_manage_bots()
+	var max_online_p: int = int(sn.lobby_settings.get("max_players", GameConstants.MAX_PLAYERS)) if (_is_online and sn != null) else GameConstants.MAX_PLAYERS
 
 	for i in range(GameConstants.MAX_PLAYERS):
 		var p: Dictionary = players[i]
@@ -866,8 +1277,13 @@ func _refresh_slots() -> void:
 		var t_id: int = posmod(int(p["team"]), GameConstants.TEAM_SHAPES.size())
 		var is_sel: bool = (i == _selected_slot_idx)
 		var wire_col: Color = liv["emissive"] if kind != 2 else Color(0.50, 0.62, 0.80, 0.92)
+		var can_edit_row: bool = _can_edit_slot_identity(i)
+		var is_human_peer: bool = _is_human_peer_slot(i)
+		var is_local_me: bool = _is_local_online_slot(i)
 
-		ui["fac_btn"].set_meta("wire_color", wire_col)
+		var fac_btn: Button = ui["fac_btn"]
+		fac_btn.set_meta("wire_color", wire_col)
+		fac_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit_row else Control.CURSOR_ARROW
 		ui["wire1"].queue_redraw()
 		ui["wire2"].queue_redraw()
 
@@ -880,26 +1296,40 @@ func _refresh_slots() -> void:
 		var bot_cfg_btn: Button = ui["bot_cfg_btn"]
 		var remove_btn: Button = ui["remove_btn"]
 		var team_socket: PanelContainer = ui["team_socket"]
+		var team_btn: Button = ui["team_btn"]
 		var team_icon: TeamShapeIcon = ui["team_icon"]
+		team_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit_row else Control.CURSOR_ARROW
 
 		if kind != 2:
 			var bar_col: Color = liv["emissive"] * 0.82
-			name_btn.text = String(p["name"]) if kind == 0 else ("BOT: %s" % String(p["name"]))
+			if _is_online:
+				var base_name: String = String(p["name"])
+				if is_human_peer:
+					if is_local_me and not base_name.contains("(YOU)") and not base_name.contains("(HOST)"):
+						name_btn.text = "%s (YOU)" % base_name
+					else:
+						name_btn.text = base_name
+				else:
+					name_btn.text = "BOT: %s" % base_name
+			else:
+				name_btn.text = String(p["name"]) if kind == 0 else ("BOT: %s" % String(p["name"]))
+			name_btn.disabled = false
+			name_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit_row else Control.CURSOR_ARROW
 			name_btn.add_theme_stylebox_override("normal", _make_commander_bar_style(bar_col, is_sel, false))
-			name_btn.add_theme_stylebox_override("hover", _make_commander_bar_style(bar_col, is_sel, true))
-			name_btn.add_theme_stylebox_override("pressed", _make_commander_bar_style(bar_col, true, false))
+			name_btn.add_theme_stylebox_override("hover", _make_commander_bar_style(bar_col, is_sel, can_edit_row))
+			name_btn.add_theme_stylebox_override("pressed", _make_commander_bar_style(bar_col, is_sel or can_edit_row, false))
 			name_btn.add_theme_color_override("font_color", Color(1, 1, 1))
 			name_btn.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.18, 0.96))
 			name_btn.add_theme_constant_override("outline_size", 4)
 
-			bot_cfg_btn.visible = (kind == 1)
+			bot_cfg_btn.visible = (kind == 1 and can_bots and not is_human_peer)
 			if bot_cfg_btn.visible:
 				var b_tier: int = clampi(int(p["bot_skill"]), 0, GameConstants.BOT_ROSTER.size() - 1)
 				var tier_col: Color = GameConstants.BOT_ROSTER[b_tier]["color"]
 				UIThemeFX.apply_candy_pill_button(bot_cfg_btn, tier_col * 0.85)
 				bot_cfg_btn.text = "T%d" % (b_tier + 1)
 
-			remove_btn.visible = (i > 0 and active_total > 2)
+			remove_btn.visible = (can_bots and i > 0 and not is_human_peer and (_is_online or active_total > 2))
 			if remove_btn.visible:
 				UIThemeFX.apply_candy_pill_button(remove_btn, Color(0.84, 0.16, 0.22))
 
@@ -912,18 +1342,37 @@ func _refresh_slots() -> void:
 			remove_btn.visible = false
 			team_socket.add_theme_stylebox_override("panel", UIThemeFX.make_recessed_well(Color(0.06, 0.08, 0.15, 0.94), Color(0.50, 0.62, 0.80, 0.94), 4, 2.0, 2.0))
 			team_icon.visible = false
-			if not shown_add_pill:
+			var empty_sb := UIThemeFX.make_recessed_well(Color(0.06, 0.08, 0.15, 0.92), Color(0.42, 0.54, 0.72, 0.88), 14, 8.0, 2.0)
+			if can_bots and not shown_add_pill and (not _is_online or i < max_online_p):
 				shown_add_pill = true
+				name_btn.disabled = false
+				name_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 				name_btn.text = "ADD COMMANDER" if _is_hotseat else "ADD BOT"
 				UIThemeFX.apply_candy_pill_button(name_btn, Color(0.32, 0.58, 0.88), Color(1.0, 1.0, 1.0))
-			else:
-				name_btn.text = ""
-				var empty_sb := UIThemeFX.make_recessed_well(Color(0.06, 0.08, 0.15, 0.92), Color(0.42, 0.54, 0.72, 0.88), 14, 8.0, 2.0)
+			elif _is_online and i < max_online_p:
+				name_btn.disabled = not can_bots
+				name_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_bots else Control.CURSOR_ARROW
+				name_btn.text = "OPEN FOR PLAYER..."
 				name_btn.add_theme_stylebox_override("normal", empty_sb)
-				name_btn.add_theme_stylebox_override("hover", UIThemeFX.make_candy_pill_style(Color(0.32, 0.52, 0.80), true))
-				name_btn.add_theme_stylebox_override("pressed", UIThemeFX.make_candy_pill_style(Color(0.24, 0.42, 0.68), false, true))
+				name_btn.add_theme_stylebox_override("disabled", empty_sb)
+				name_btn.add_theme_stylebox_override("hover", UIThemeFX.make_candy_pill_style(Color(0.32, 0.52, 0.80), true) if can_bots else empty_sb)
+				name_btn.add_theme_stylebox_override("pressed", UIThemeFX.make_candy_pill_style(Color(0.24, 0.42, 0.68), false, true) if can_bots else empty_sb)
+				name_btn.add_theme_color_override("font_color", Color(0.58, 0.70, 0.86, 0.82))
+				name_btn.add_theme_color_override("font_disabled_color", Color(0.52, 0.64, 0.80, 0.72))
+			else:
+				name_btn.disabled = not can_bots
+				name_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_bots else Control.CURSOR_ARROW
+				name_btn.text = ""
+				name_btn.add_theme_stylebox_override("normal", empty_sb)
+				name_btn.add_theme_stylebox_override("disabled", empty_sb)
+				name_btn.add_theme_stylebox_override("hover", UIThemeFX.make_candy_pill_style(Color(0.32, 0.52, 0.80), true) if can_bots else empty_sb)
+				name_btn.add_theme_stylebox_override("pressed", UIThemeFX.make_candy_pill_style(Color(0.24, 0.42, 0.68), false, true) if can_bots else empty_sb)
 
-	if int(players[_selected_slot_idx]["kind"]) == 2:
+	if _is_online and sn != null and not _is_online_host:
+		var my_slot: int = sn.get_local_roster_slot()
+		if my_slot >= 0 and my_slot < players.size():
+			_selected_slot_idx = my_slot
+	elif int(players[_selected_slot_idx]["kind"]) == 2:
 		_selected_slot_idx = 0
 	var p_sel: Dictionary = players[_selected_slot_idx]
 	var f0_id: int = int(p_sel["faction_id"]) % FACTIONS.size()
@@ -943,17 +1392,62 @@ func _refresh_slots() -> void:
 	if _citadel_preview_3d != null:
 		_citadel_preview_3d.set_preview_unit(0, f0_id, l0["primary"])
 
-	# Dynamically theme Setup header badge & Launch button to Player 1's chosen livery color
-	var p0_cid: int = posmod(int(players[0]["color_id"]), LIVERIES.size())
+	# Dynamically theme Setup header badge & Launch button to active commander's chosen livery color
+	var theme_slot: int = _selected_slot_idx if (_is_online and not _is_online_host) else 0
+	var p0_cid: int = posmod(int(players[theme_slot]["color_id"]), LIVERIES.size())
 	if p0_cid != _last_p0_color_id:
 		_last_p0_color_id = p0_cid
 		var p0_liv: Dictionary = LIVERIES[p0_cid]
 		var p0_btn_col: Color = (p0_liv["primary"] as Color).lerp(p0_liv["emissive"] as Color, 0.72)
 		UIThemeFX.apply_candy_pill_button(_setup_badge_btn, p0_btn_col, Color(1.0, 1.0, 1.0), false)
-		UIThemeFX.apply_textured_action_button(_launch_btn, p0_btn_col, Color(1.0, 1.0, 1.0))
+		if _can_edit_match_options():
+			UIThemeFX.apply_textured_action_button(_launch_btn, p0_btn_col, Color(1.0, 1.0, 1.0))
+		else:
+			UIThemeFX.apply_textured_action_button(_launch_btn, Color(0.28, 0.36, 0.48), Color(0.84, 0.90, 0.98))
+
+	# Online lobby header badge & Start/Leave labels
+	if _is_online and sn != null:
+		var lname: String = str(sn.lobby_settings.get("lobby_name", "SECTOR LOBBY")).strip_edges()
+		if lname.length() > 16:
+			lname = lname.substr(0, 15) + "…"
+		var mode_tag: String = "LAN" if sn.lan_mode else "STEAM"
+		if _is_online_host:
+			_setup_badge_btn.text = "HOSTING // %s" % lname.to_upper()
+			_setup_badge_btn.tooltip_text = "HOSTING %s LOBBY #%d | MOD HASH: %s | Players can join — only Host can change options" % [mode_tag, sn.current_lobby_id, sn.local_mod_hash]
+			_launch_btn.text = "START"
+			_launch_btn.disabled = _online_launching
+			_launch_btn.tooltip_text = "Launch online match for all connected players"
+		else:
+			_setup_badge_btn.text = "ONLINE // %s" % lname.to_upper()
+			_setup_badge_btn.tooltip_text = "JOINED %s LOBBY #%d | MOD HASH: %s | Only Host can change match options" % [mode_tag, sn.current_lobby_id, sn.local_mod_hash]
+			_launch_btn.text = "WAIT HOST"
+			_launch_btn.disabled = true
+			_launch_btn.tooltip_text = "Waiting for Host to launch match"
+		_back_btn.text = "LEAVE"
+		_back_btn.tooltip_text = "Leave online lobby and return to lobby browser"
+	else:
+		_setup_badge_btn.text = "HOTSEAT SETUP" if _is_hotseat else "GAME SETUP"
+		_setup_badge_btn.tooltip_text = ""
+		_launch_btn.text = "START"
+		_launch_btn.disabled = false
+		_launch_btn.tooltip_text = ""
+		_back_btn.text = "CANCEL"
+		_back_btn.tooltip_text = ""
 
 
 func _refresh_sector_controls() -> void:
+	var can_edit: bool = _can_edit_match_options()
+	if _max_players_opt != null:
+		_max_players_opt.visible = _is_online
+		if _is_online:
+			var sn_mp := _sn()
+			var mp_val: int = clampi(int(sn_mp.lobby_settings.get("max_players", 8)) if sn_mp != null else 8, 2, GameConstants.MAX_PLAYERS)
+			var mp_idx: int = _max_players_opt.get_item_index(mp_val)
+			if mp_idx >= 0 and _max_players_opt.selected != mp_idx:
+				_max_players_opt.select(mp_idx)
+			_max_players_opt.disabled = not can_edit
+			_max_players_opt.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit else Control.CURSOR_ARROW
+			_max_players_opt.tooltip_text = "Set maximum players allowed in this lobby (2–8)" if can_edit else "Maximum players (Host Only)"
 	var count: int = GameConstants.PLANETS.size()
 	var bid: int = clampi(int(_config["biome_id"]), 0, count - 1)
 	var biome: Dictionary = GameConstants.PLANETS[bid]
@@ -979,46 +1473,94 @@ func _refresh_sector_controls() -> void:
 		_biome_title.text = "%s // %s" % [String(biome["name"]), mtype_label]
 		_biome_subtitle.text = "%du SECTOR" % int(round(ws))
 	if _custom_map_opt != null:
+		_custom_map_opt.visible = not _is_online
 		UIThemeFX.apply_candy_pill_button(_custom_map_opt, Color(0.18, 0.68, 0.46) if not custom_path.is_empty() else Color(0.28, 0.44, 0.74), Color(1.0, 1.0, 1.0))
+
+	_map_title_plate.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit else Control.CURSOR_ARROW
+	_map_title_plate.tooltip_text = "Click to cycle Map Terrain Archetype" if can_edit else "Map Terrain Archetype (Host Only)"
+	_prev_biome_btn.disabled = not can_edit
+	_next_biome_btn.disabled = not can_edit
 
 	var win_end: int = mini(count, _carousel_offset + VISIBLE_PLANET_CARDS)
 	_carousel_count_label.text = "WORLDS %d-%d / %d" % [_carousel_offset + 1, win_end, count]
 	for i in range(_biome_buttons.size()):
 		var btn: Button = _biome_buttons[i]
 		btn.visible = (i >= _carousel_offset and i < win_end)
+		btn.disabled = not can_edit
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_edit else Control.CURSOR_ARROW
 		var is_sel: bool = (i == bid)
 		var vent_c: Color = GameConstants.PLANETS[i]["vent"]
-		btn.add_theme_stylebox_override("normal", UIThemeFX.make_tile_frame(vent_c, is_sel, false))
-		btn.add_theme_stylebox_override("hover", UIThemeFX.make_tile_frame(vent_c, is_sel, true))
-		btn.add_theme_stylebox_override("pressed", UIThemeFX.make_tile_frame(vent_c, true, true))
+		var norm_tile := UIThemeFX.make_tile_frame(vent_c, is_sel, false)
+		btn.add_theme_stylebox_override("normal", norm_tile)
+		btn.add_theme_stylebox_override("disabled", norm_tile)
+		btn.add_theme_stylebox_override("hover", UIThemeFX.make_tile_frame(vent_c, is_sel, true) if can_edit else norm_tile)
+		btn.add_theme_stylebox_override("pressed", UIThemeFX.make_tile_frame(vent_c, true, true) if can_edit else norm_tile)
 
 	if _opt_clock != null:
 		_opt_clock.set_selected_value(int(_config["turn_time_sec"]))
+		_set_option_row_locked(_opt_clock, not can_edit)
 	if _opt_wind != null:
 		_opt_wind.set_selected_value(int(_config["wind_mode"]))
+		_set_option_row_locked(_opt_wind, not can_edit)
 	if _opt_fog != null:
 		_opt_fog.set_selected_value(bool(_config["fog_enabled"]))
+		_set_option_row_locked(_opt_fog, not can_edit)
 	if _opt_size != null:
 		_opt_size.set_selected_value(ws)
+		_set_option_row_locked(_opt_size, not can_edit)
 	if _opt_treaty != null:
 		_opt_treaty.set_selected_value(int(_config["treaty_rounds"]))
+		_set_option_row_locked(_opt_treaty, not can_edit)
 	if _opt_map_type != null:
 		_opt_map_type.set_selected_value(mtype)
+		_set_option_row_locked(_opt_map_type, not can_edit)
 
 	var geo: bool = bool(_config.get("geothermal_vents", GameSession.geothermal_vents))
+	_geothermal_toggle_btn.disabled = not can_edit
 	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % ("GEOTHERMAL" if geo else "POOLS")
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if geo else Color(0.50, 0.28, 0.78))
 
-	var ov_count: int = GameSession.get_unit_override_count()
-	if GameSession.shield_panel_destruction:
-		ov_count += 1
-	if GameSession.destructible_shield_pylons:
-		ov_count += 1
-	if GameSession.geothermal_vents:
-		ov_count += 1
-	if GameSession.enable_5e_units:
-		ov_count += 1
-	_config_btn.text = "CONFIGURATION (%d)" % ov_count if ov_count > 0 else "CONFIGURATION"
+	var ov_count: int = 0
+	if _is_online and not _is_online_host:
+		var ov_d: Variant = _config.get("unit_overrides", {})
+		if ov_d is Dictionary:
+			for u_id in (ov_d as Dictionary).keys():
+				var fields: Variant = (ov_d as Dictionary)[u_id]
+				if fields is Dictionary:
+					ov_count += (fields as Dictionary).size()
+		if bool(_config.get("shield_panel_destruction", false)):
+			ov_count += 1
+		if bool(_config.get("destructible_shield_pylons", false)):
+			ov_count += 1
+		if bool(_config.get("geothermal_vents", false)):
+			ov_count += 1
+		if bool(_config.get("enable_5e_units", false)):
+			ov_count += 1
+		if bool(_config.get("enable_redundancy_hub", false)):
+			ov_count += 1
+		if bool(_config.get("see_enemy_health", false)):
+			ov_count += 1
+	else:
+		ov_count = GameSession.get_unit_override_count()
+		if GameSession.shield_panel_destruction:
+			ov_count += 1
+		if GameSession.destructible_shield_pylons:
+			ov_count += 1
+		if GameSession.geothermal_vents:
+			ov_count += 1
+		if GameSession.enable_5e_units:
+			ov_count += 1
+		if GameSession.enable_redundancy_hub:
+			ov_count += 1
+		if GameSession.see_enemy_health:
+			ov_count += 1
+	_config_btn.disabled = not can_edit
+	if can_edit:
+		_config_btn.text = "CONFIGURATION (%d)" % ov_count if ov_count > 0 else "CONFIGURATION"
+		_config_btn.tooltip_text = "Configure unit stats, rules, and match options"
+	else:
+		_config_btn.text = "CONFIG (%d) [HOST]" % ov_count if ov_count > 0 else "CONFIG [HOST ONLY]"
+		_config_btn.tooltip_text = "Only the Host can modify match configuration"
 	UIThemeFX.apply_candy_pill_button(_config_btn, Color(0.86, 0.54, 0.14) if ov_count > 0 else Color(0.22, 0.54, 0.84))
 
 	var ultra: bool = bool(_config["ultra_sdfgi"])
@@ -1035,7 +1577,8 @@ func _refresh_live_terrain_preview() -> void:
 	var bid: int = clampi(int(_config["biome_id"]), 0, GameConstants.PLANETS.size() - 1)
 	var raw_mt: int = int(_config.get("map_type", int(GameConstants.PLANETS[bid]["map_type"])))
 	var ws: float = float(_config.get("world_size", 144.0))
-	var sig: String = "theme_%d_mt_%d_ws_%d_geo_%d_cmp_%s" % [bid, raw_mt, int(round(ws)), 1 if GameSession.geothermal_vents else 0, custom_path]
+	var geo_val: bool = bool(_config.get("geothermal_vents", GameSession.geothermal_vents))
+	var sig: String = "theme_%d_mt_%d_ws_%d_geo_%d_cmp_%s" % [bid, raw_mt, int(round(ws)), 1 if geo_val else 0, custom_path]
 	if sig == _preview_sig:
 		return
 	_preview_sig = sig
@@ -1046,7 +1589,7 @@ func _refresh_live_terrain_preview() -> void:
 		"map_type": preview_mt,
 		"world_size": ws,
 		"fog_enabled": false,
-		"geothermal_vents": GameSession.geothermal_vents,
+		"geothermal_vents": geo_val,
 	}
 	if not custom_path.is_empty() and FileAccess.file_exists(custom_path):
 		pcfg["custom_map_path"] = ProjectSettings.globalize_path(custom_path)
@@ -1064,30 +1607,57 @@ func _refresh_live_terrain_preview() -> void:
 func _on_back_pressed() -> void:
 	if GameSession.is_transitioning(get_tree()):
 		return
+	if _is_online:
+		var sn := _sn()
+		if sn != null:
+			sn.leave_lobby()
+		get_tree().root.set_meta("setup_preset_online", false)
+		GameSession.transition_to_scene(get_tree(), "res://scenes/ui/OnlineLobby.tscn", 0.24, 0.24)
+		return
 	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MainMenu.tscn", 0.24, 0.24)
 
 
 func _on_launch_pressed() -> void:
 	if GameSession.is_transitioning(get_tree()):
 		return
+	if _is_online:
+		if not _is_online_host or _online_launching:
+			return
+		var sn := _sn()
+		if sn == null:
+			return
+		sn.update_host_settings({
+			"biome_id": int(_config.get("biome_id", 0)),
+			"map_type": int(_config.get("map_type", 0)),
+			"world_size": float(_config.get("world_size", 144.0)),
+			"wind_mode": int(_config.get("wind_mode", 1)),
+			"turn_time_sec": int(_config.get("turn_time_sec", 60)),
+			"fog_enabled": bool(_config.get("fog_enabled", true)),
+			"treaty_rounds": int(_config.get("treaty_rounds", 0)),
+			"enable_5e_units": GameSession.enable_5e_units,
+			"geothermal_vents": GameSession.geothermal_vents,
+			"shield_panel_destruction": GameSession.shield_panel_destruction,
+			"destructible_shield_pylons": GameSession.destructible_shield_pylons,
+			"enable_redundancy_hub": GameSession.enable_redundancy_hub,
+			"see_enemy_health": GameSession.see_enemy_health,
+			"unit_overrides": GameSession.unit_overrides.duplicate(true),
+		})
+		sn.launch_online_match()
+		return
 	_launch_btn.disabled = true
-	var voice_path := "res://assets/audio/voice/launching_game.mp3"
-	if not ResourceLoader.exists(voice_path) and ResourceLoader.exists("res://assets/audio/voice/launching_game.wav"):
-		voice_path = "res://assets/audio/voice/launching_game.wav"
+	var voice_path := "res://assets/audio/voice/launching_game.wav"
+	if not ResourceLoader.exists(voice_path) and ResourceLoader.exists("res://assets/audio/voice/launching_game.mp3"):
+		voice_path = "res://assets/audio/voice/launching_game.mp3"
 	AudioController.play_global_voice_cue(get_tree(), voice_path, "launch_confirm", 0.92)
 	_config["enable_5e_units"] = GameSession.enable_5e_units
 	_config["geothermal_vents"] = GameSession.geothermal_vents
 	_config["shield_panel_destruction"] = GameSession.shield_panel_destruction
 	_config["destructible_shield_pylons"] = GameSession.destructible_shield_pylons
+	_config["enable_redundancy_hub"] = GameSession.enable_redundancy_hub
+	_config["see_enemy_health"] = GameSession.see_enemy_health
 	var launch_cfg: Dictionary = _config.duplicate(true)
 	if int(launch_cfg.get("map_type", 0)) < 0:
 		launch_cfg["map_type"] = randi() % MAP_TYPE_NAMES.size()
 	GameSession.match_config = launch_cfg
 	GameSession.ultra_sdfgi = bool(_config.get("ultra_sdfgi", false))
-	if GameSession.voice_mode == GameSession.VOICE_MODE_COMMS and DisplayServer.get_name() != "headless" and ResourceLoader.exists(voice_path):
-		var st := load(voice_path) as AudioStream
-		if st != null:
-			var wait_s: float = clampf(st.get_length() - 0.30, 0.0, 1.85)
-			if wait_s > 0.04:
-				await get_tree().create_timer(wait_s).timeout
 	GameSession.transition_to_scene(get_tree(), "res://scenes/MainScene.tscn", 0.30, 0.30)

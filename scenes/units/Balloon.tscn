@@ -1,23 +1,24 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_0pwbv"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/scout.tres" id="2_un4cs"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/scout_spinner.tres" id="3_iqmnu"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/scout.res" id="2_un4cs"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/scout_spinner.res" id="3_iqmnu"]
 
 [node name="Balloon" type="Node3D"]
 script = ExtResource("1_0pwbv")
 unit_role = "balloon"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_un4cs")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.52, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0.04)
 mesh = ExtResource("3_iqmnu")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.52, 0)
-light_energy = 1.25
-light_volumetric_fog_energy = 0.5
-omni_range = 4.8
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+light_energy = 1.15
+light_volumetric_fog_energy = 0.55
+omni_range = 4.2
 omni_attenuation = 1.45

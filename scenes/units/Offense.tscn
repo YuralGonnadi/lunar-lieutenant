@@ -1,8 +1,8 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_03w8b"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon.tres" id="2_pdmpb"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon_turret.tres" id="3_pro7b"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon.res" id="2_pdmpb"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cannon_turret.res" id="3_pro7b"]
 
 [node name="Offense" type="Node3D"]
 script = ExtResource("1_03w8b")

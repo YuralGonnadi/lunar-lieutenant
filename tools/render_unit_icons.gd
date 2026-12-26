@@ -55,6 +55,8 @@ const UNIT_PATHS := {
 	"25_ironworks": "res://scenes/units/LeechIronworks.tscn",
 	"26_ironworks": "res://scenes/units/MortarIronworks.tscn",
 	"collector_geo_ironworks": "res://scenes/units/CollectorGeothermalIronworks.tscn",
+	"redundancy_hub_biosphere": "res://scenes/units/RedundancyHubBiosphere.tscn",
+	"redundancy_hub_ironworks": "res://scenes/units/RedundancyHubIronworks.tscn",
 }
 
 var _vp: SubViewport
@@ -138,6 +140,8 @@ func _process(_delta: float) -> bool:
 		_pivot.add_child(inst)
 		_strip_lights(inst)
 		var sc: float = 1.35 if scale_ut in [1, 2, 4, 5, 6, 7, 10, 13, 14, 19, 20, 24, 25] else 0.95
+		if str(key).begins_with("redundancy_hub"):
+			sc = 0.72
 		inst.scale = Vector3.ONE * sc
 		if inst.has_method("apply_team_color"):
 			inst.apply_team_color(Color(0.20, 0.72, 0.48, 1.0))

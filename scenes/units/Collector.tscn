@@ -1,28 +1,29 @@
 [gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_k5b1w"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector.tres" id="2_n7wgx"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_spinner.tres" id="3_plyb8"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_piston.tres" id="4_ax81e"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector.res" id="2_n7wgx"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_spinner.res" id="3_plyb8"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_piston.res" id="4_ax81e"]
 
 [node name="Collector" type="Node3D"]
 script = ExtResource("1_k5b1w")
 unit_role = "collector"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_n7wgx")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.24, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.02, 0)
 mesh = ExtResource("3_plyb8")
 
 [node name="AnimPiston" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.46, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
 mesh = ExtResource("4_ax81e")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
-light_energy = 1.5
-light_volumetric_fog_energy = 0.5
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+light_energy = 1.45
+light_volumetric_fog_energy = 0.55
 omni_range = 4.8
 omni_attenuation = 1.45

@@ -348,8 +348,8 @@ func _init_default_sim_textures() -> void:
 	hf_img.fill(Color(0.0, 0.0, 1.0, 1.0)) # height=0, scorch=0, fog=1.0 (visible)
 	_height_fog_tex = ImageTexture.create_from_image(hf_img)
 
-	var liq_img := Image.create(128, 128, false, Image.FORMAT_RGF)
-	liq_img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var liq_img := Image.create(128, 128, false, Image.FORMAT_RGBAF)
+	liq_img.fill(Color(0.0, 0.0, -999.0, 0.0))
 	_liquid_tex = ImageTexture.create_from_image(liq_img)
 
 

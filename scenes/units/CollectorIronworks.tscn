@@ -1,28 +1,29 @@
 [gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_5a4w4"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks.tres" id="2_qddmr"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks_spinner.tres" id="3_uaqxo"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks_piston.tres" id="4_gvslq"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks.res" id="2_qddmr"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks_spinner.res" id="3_uaqxo"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/collector_ironworks_piston.res" id="4_gvslq"]
 
 [node name="CollectorIronworks" type="Node3D"]
 script = ExtResource("1_5a4w4")
 unit_role = "collector"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_qddmr")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.24, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, 0)
 mesh = ExtResource("3_uaqxo")
 
 [node name="AnimPiston" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.46, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0)
 mesh = ExtResource("4_gvslq")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
-light_energy = 1.5
-light_volumetric_fog_energy = 0.5
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, 0)
+light_energy = 1.45
+light_volumetric_fog_energy = 0.55
 omni_range = 4.8
 omni_attenuation = 1.45

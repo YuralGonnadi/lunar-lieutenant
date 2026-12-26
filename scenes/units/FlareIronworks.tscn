@@ -1,8 +1,8 @@
 [gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_seq2s"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks.tres" id="2_du5l6"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks_core.tres" id="3_inwi4"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks.res" id="2_du5l6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_ironworks_core.res" id="3_inwi4"]
 [ext_resource type="Shader" path="res://shaders/thruster_plume.gdshader" id="4_fm4uy"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_kcvgs"]

@@ -6,7 +6,7 @@ class_name UnitVisual
 ## and per-frame dynamic state (Tower searchlight rotation, Pylon electric flicker,
 ## Shield dome visibility, HP/EMP/Virus/disabled visual feedback).
 
-@export var unit_role: String = "generic" # core, hub, tower, pylon, shield, collector, capacitor, drone_bay, offense, mortar, antiair, bridge, projectile
+@export var unit_role: String = "generic" # core, hub, redundancy_hub, tower, pylon, shield, collector, capacitor, drone_bay, offense, mortar, antiair, bridge, projectile
 @export var searchlight_speed: float = 1.15
 @export var flicker_speed: float = 19.0
 @export var armor_style: String = "" # optional override: ironworks, biosphere, aetherium, rustbelt
@@ -58,6 +58,24 @@ var _coil_dead_emissive_mat: StandardMaterial3D = null
 var _coil_emp_emissive_mat: StandardMaterial3D = null
 var _coil_accent_mat: StandardMaterial3D = null
 static var _pylon_smoke_tex: Texture2D = null
+static var _dmg_smoke_tex: Texture2D = null
+static var _dmg_ember_tex: Texture2D = null
+static var _static_dmg_smoke_quad: QuadMesh = null
+static var _static_dmg_ember_quad: QuadMesh = null
+static var _static_dmg_smoke_pms: Dictionary = {} # tier (1..3) -> ParticleProcessMaterial
+static var _static_dmg_ember_pm: ParticleProcessMaterial = null
+static var _skirt_mat_cache: StandardMaterial3D = null
+static var _static_foundation_cyl: CylinderMesh = null
+static var _static_drill_orb_mesh: SphereMesh = null
+static var _static_drill_dust_quad: QuadMesh = null
+static var _static_drill_dust_pms: Dictionary = {}
+static var _static_virus_holo_mat: StandardMaterial3D = null
+static var _static_virus_spark_mat: StandardMaterial3D = null
+static var _static_virus_frame_mesh: ArrayMesh = null
+static var _static_virus_left_mesh: ArrayMesh = null
+static var _static_virus_right_mesh: ArrayMesh = null
+static var _static_virus_spark_mesh: ArrayMesh = null
+static var cached_camera_pos: Vector3 = Vector3.ZERO
 var _shield_deploy_t: float = 1.60
 var _shield_was_building: bool = false
 var _shield_coils_configured: bool = false
@@ -140,6 +158,38 @@ var _c_has_light_pulse: bool = false
 var _c_has_part_anim: bool = false
 var needs_anim_tick: bool = true
 
+# Vision-gated damage-scaled smoke & critical embers
+var _c_hp: int = 1
+var _c_max_hp: int = 1
+var _c_unit_type: int = 0
+var _in_vision: bool = true
+var _last_dmg_tier: int = -1
+var _dmg_smoke: GPUParticles3D = null
+var _dmg_embers: GPUParticles3D = null
+
+# Anti-clipping foundation skirt & 3-stage "Fabricate & Anchor" drill animation
+var _foundation_skirt: MeshInstance3D = null
+var _foundation_r_cached: float = -1.0
+var _foundation_depth_cached: float = -1.0
+var _drill_root: Node3D = null
+var _drill_orbs: Array[MeshInstance3D] = []
+var _drill_orb_mat: StandardMaterial3D = null
+var _drill_dust: GPUParticles3D = null
+var _drill_active: bool = false
+var _drill_cleanup_pending: bool = false
+var _drill_played: bool = false
+var _drill_t: float = 0.0
+var _drill_radius: float = 1.4
+var _drill_dust_fired: bool = false
+
+# Lazy 3D red holographic "unplugged" disconnected symbol shown in front of Virus-infected buildings
+var _virus_holo_root: Node3D = null
+var _virus_holo_left: Node3D = null
+var _virus_holo_right: Node3D = null
+var _virus_holo_spark: Node3D = null
+var _virus_holo_mat: StandardMaterial3D = null
+var _virus_holo_spark_mat: StandardMaterial3D = null
+
 
 func _ready() -> void:
 	_ensure_initialized()
@@ -186,11 +236,11 @@ func _ensure_initialized() -> void:
 	_lights.clear()
 	_base_light_energies.clear()
 	_light_is_hub_bounce.clear()
-	_is_hub_or_core = (unit_role == "core" or unit_role == "hub")
+	_is_hub_or_core = (unit_role == "core" or unit_role == "hub" or unit_role == "redundancy_hub")
 	_is_breathing_role = (unit_role == "collector" or unit_role == "capacitor" or unit_role == "drone_bay")
 	_base_emissive_e = _base_emissive_energy()
-	if unit_role == "core" or unit_role == "hub":
-		var is_core: bool = (unit_role == "core")
+	if unit_role == "core" or unit_role == "hub" or unit_role == "redundancy_hub":
+		var is_core: bool = (unit_role == "core" or unit_role == "redundancy_hub")
 		if get_node_or_null("HubCoreLight") == null:
 			var core_l := OmniLight3D.new()
 			core_l.name = "HubCoreLight"
@@ -257,7 +307,7 @@ func _collect_lights(node: Node) -> void:
 			l.distance_fade_begin = 54.0
 			l.distance_fade_length = 20.0
 			l.distance_fade_shadow = 24.0
-			if l is SpotLight3D and (unit_role == "core" or unit_role == "hub"):
+			if l is SpotLight3D and (unit_role == "core" or unit_role == "hub" or unit_role == "redundancy_hub"):
 				# Hidden tactical bases do not fire internal chassis floodlamps (prevents white fin clipping slivers)
 				l.visible = false
 				l.light_energy = 0.0
@@ -268,7 +318,7 @@ func _collect_lights(node: Node) -> void:
 				var omni := l as OmniLight3D
 				# Per-unit OmniLights never cast shadows so 4K stays >= 120FPS
 				omni.shadow_enabled = false
-				if omni.name != "HubCoreLight" and omni.name != "HubGroundBounce" and omni.name != "TowerCoreLight" and omni.name != "DomeInteriorLight" and omni.name != "ReactorWellLight" and omni.name != "AntiAirOpticLight" and omni.name != "CalibratedGlow":
+				if omni.name != "HubCoreLight" and omni.name != "HubGroundBounce" and omni.name != "TowerCoreLight" and omni.name != "DomeInteriorLight" and omni.name != "ReactorWellLight" and omni.name != "AntiAirOpticLight" and omni.name != "CalibratedGlow" and omni.name != "FlareBurnLight":
 					if unit_role == "pylon":
 						omni.light_energy = maxf(omni.light_energy * 1.75, 4.0)
 						omni.omni_range = maxf(omni.omni_range * 1.55, 10.2)
@@ -558,7 +608,7 @@ func _apply_pbr_style_textures(style_name: String) -> void:
 ## Core Hubs always keep their own architecture-matched style when detected from mesh path.
 func apply_faction_style(faction_id: int) -> void:
 	_ensure_initialized()
-	if unit_role == "core":
+	if unit_role == "core" or unit_role == "redundancy_hub":
 		return
 	var target_style := FACTION_STYLES[posmod(faction_id, FACTION_STYLES.size())]
 	if target_style != _resolved_style:
@@ -671,7 +721,7 @@ func apply_team_color(color: Color) -> void:
 
 
 func _base_emissive_energy() -> float:
-	if unit_role == "core":
+	if unit_role == "core" or unit_role == "redundancy_hub":
 		return 1.42
 	if unit_role == "hub":
 		return 1.35
@@ -719,6 +769,9 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 		_c_is_powered = bool(entity.get("powered", true))
 		var hp: float = float(entity.get("hp", 1.0))
 		var max_hp: float = maxf(1.0, float(entity.get("max_hp", hp)))
+		_c_hp = int(round(hp))
+		_c_max_hp = int(round(max_hp))
+		_c_unit_type = int(entity.get("type", 0))
 		_c_hp_ratio = clampf(hp / max_hp, 0.0, 1.0)
 		_c_hit_flash = clampf(float(entity.get("hit_flash", 0.0)), 0.0, 1.0)
 		_c_dome_hit_flash = clampf(float(entity.get("dome_hit_flash", 0.0)), 0.0, 1.0)
@@ -766,7 +819,7 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			or _fx_core_ring != null or _fx_siphon != null or _fx_geo_steam != null
 			or _fx_shield_halo != null or _fx_pylon_arcs != null
 		)) or (unit_role == "projectile" and (_c_proj_ut == 1 or _c_proj_ut == 7))
-		needs_anim_tick = _c_has_light_pulse or _c_has_part_anim or (_shield_dome != null and _c_shield_on and (_c_hit_flash > 0.001 or _c_dome_hit_flash > 0.001 or (has_perimeter_coils and _shield_deploy_t < 1.55)))
+		needs_anim_tick = _c_has_light_pulse or _c_has_part_anim or _drill_active or _drill_cleanup_pending or (_c_is_virus and not is_proj) or (_shield_dome != null and _c_shield_on and (_c_hit_flash > 0.001 or _c_dome_hit_flash > 0.001 or (has_perimeter_coils and _shield_deploy_t < 1.55)))
 
 	var active: bool = _c_active
 	var is_emped: bool = _c_is_emped
@@ -849,8 +902,9 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			var spark := 0.10 + 0.14 * maxf(0.0, sin(_time * 27.0 + _phase_seed) * cos(_time * 13.0))
 			energy_mult = spark
 		elif is_virus:
+			# Active Virus infection: cut building glow/color completely to dead/unpowered neutral (no green tint!)
 			status_mode = 2
-			energy_mult = 0.35 + 0.25 * sin(_time * 6.5 + _phase_seed)
+			energy_mult = 0.0
 		elif unit_role == "antiair" and cooldown > 0:
 			energy_mult = 0.35
 		elif unit_role == "pylon":
@@ -879,7 +933,8 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			var light_tint := _light_color
 			var bounce_tint := _light_color.lerp(_emissive_color, 0.12 + 0.18 * surge)
 			if status_mode == 2:
-				light_tint = Color(0.58, 0.98, 0.22, 1.0)
+				# Dead/unpowered neutral when infected by Virus (no green tint)
+				light_tint = Color(0.10, 0.11, 0.13, 1.0)
 				bounce_tint = light_tint
 			elif status_mode == 1:
 				light_tint = Color(0.32, 0.62, 0.98, 1.0)
@@ -887,6 +942,8 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 
 			for i in range(_lights.size()):
 				var l := _lights[i]
+				if l.name == "FlareBurnLight":
+					continue
 				l.light_energy = _base_light_energies[i] * energy_mult
 				if mode_changed or (_light_is_hub_bounce[i] and _is_hub_or_core):
 					l.light_color = bounce_tint if _light_is_hub_bounce[i] else light_tint
@@ -895,9 +952,9 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			if _emissive_mat != null:
 				if status_mode == 2:
 					if mode_changed:
-						_emissive_mat.albedo_color = Color(0.58, 1.0, 0.24, 1.0)
-						_emissive_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
-					_emissive_mat.emission_energy_multiplier = 1.6 * energy_mult
+						_emissive_mat.albedo_color = Color(0.08, 0.09, 0.11, 1.0)
+						_emissive_mat.emission = Color(0.0, 0.0, 0.0, 1.0)
+					_emissive_mat.emission_energy_multiplier = 0.0
 				elif status_mode == 1:
 					if mode_changed:
 						_emissive_mat.albedo_color = Color(0.26, 0.38, 0.52, 1.0)
@@ -913,9 +970,9 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 
 			if _coil_emissive_mat != null:
 				if status_mode == 2:
-					_coil_emissive_mat.albedo_color = Color(0.58, 1.0, 0.24, 1.0)
-					_coil_emissive_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
-					_coil_emissive_mat.emission_energy_multiplier = 1.6 * energy_mult
+					_coil_emissive_mat.albedo_color = Color(0.08, 0.09, 0.11, 1.0)
+					_coil_emissive_mat.emission = Color(0.0, 0.0, 0.0, 1.0)
+					_coil_emissive_mat.emission_energy_multiplier = 0.0
 				elif status_mode == 1:
 					_coil_emissive_mat.albedo_color = Color(0.26, 0.38, 0.52, 1.0)
 					_coil_emissive_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
@@ -928,8 +985,9 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 			if _incision_mat != null:
 				if status_mode == 2:
 					if mode_changed:
-						_incision_mat.emission = Color(0.58, 1.0, 0.24, 1.0)
-					_incision_mat.emission_energy_multiplier = 1.4 * energy_mult
+						_incision_mat.albedo_color = Color(0.08, 0.09, 0.11, 1.0)
+						_incision_mat.emission = Color(0.0, 0.0, 0.0, 1.0)
+					_incision_mat.emission_energy_multiplier = 0.0
 				elif status_mode == 1:
 					if mode_changed:
 						_incision_mat.emission = Color(0.34, 0.68, 1.0, 1.0)
@@ -946,6 +1004,22 @@ func update_visual(entity: Dictionary, dt: float, state_changed: bool = true) ->
 					_dome_glass_shader_mat.set_shader_parameter("u_status_mode", status_mode)
 				_dome_glass_shader_mat.set_shader_parameter("u_energy_mult", energy_mult)
 				_dome_glass_shader_mat.set_shader_parameter("u_surge", surge)
+
+	# 4. Floating Red Holographic "UNPLUGGED" Symbol in front of actively Virus-infected buildings
+	if is_virus and not is_proj:
+		_update_virus_hologram(true)
+	elif _virus_holo_root != null and _virus_holo_root.visible:
+		_update_virus_hologram(false)
+
+	# 5. Vision-gated damage-scaled building smoke & critical embers
+	if parse_state:
+		_update_damage_smoke(is_proj)
+
+	# 6. Strictly visual 3-stage "Fabricate & Anchor" landing drill animation
+	if _drill_active or _drill_cleanup_pending:
+		_tick_anchor_drill_anim(dt)
+		if _drill_active or _drill_cleanup_pending:
+			needs_anim_tick = true
 
 	if parse_state and (_livery_mat != null or _hull_titanium_mat != null or _citadel_armor_mat != null):
 		var hp_key: int = int(round(minf(hp_ratio, 0.5) * 200.0))
@@ -1201,7 +1275,7 @@ func track_air_target(world_pos: Vector3) -> void:
 
 func _animate_functional_parts(dt: float, active: bool) -> void:
 	if _anim_spinner != null and active:
-		if unit_role == "core":
+		if unit_role == "core" or unit_role == "redundancy_hub":
 			if _dome_glass_mat != null or _dome_glass_shader_mat != null:
 				# Geodesic Lunar Base: slow deliberate interior biolab/reactor core rotation
 				_anim_spinner.rotate_y(0.55 * dt)
@@ -1421,3 +1495,623 @@ func set_repair_drone_state(is_flying: bool, horiz_speed: float, dt: float) -> v
 			_mesh_instance.position.y = absf(s) * 0.022
 		if _repair_jets != null:
 			_repair_jets.visible = false
+
+
+# ==============================================================================
+# 3D RED HOLOGRAPHIC "UNPLUGGED" DISCONNECTED SYMBOL (ACTIVE VIRUS INFECTION)
+# ==============================================================================
+static func _build_merged_boxes_mesh(boxes: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for entry in boxes:
+		var pos: Vector3 = entry[0]
+		var sz: Vector3 = entry[1]
+		var rot_z: float = float(entry[2])
+		var bm := BoxMesh.new()
+		bm.size = sz
+		st.append_from(bm, 0, Transform3D(Basis(Vector3.BACK, rot_z), pos))
+	return st.commit()
+
+
+func _ensure_virus_hologram() -> void:
+	if _virus_holo_root != null:
+		return
+	_virus_holo_root = Node3D.new()
+	_virus_holo_root.name = "VirusUnpluggedHolo"
+	_virus_holo_root.visible = false
+	add_child(_virus_holo_root)
+
+	if _static_virus_holo_mat == null:
+		_static_virus_holo_mat = StandardMaterial3D.new()
+		_static_virus_holo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_static_virus_holo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_static_virus_holo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_static_virus_holo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_static_virus_holo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_static_virus_holo_mat.albedo_color = Color(1.0, 0.16, 0.16, 0.88)
+	if _static_virus_spark_mat == null:
+		_static_virus_spark_mat = StandardMaterial3D.new()
+		_static_virus_spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_static_virus_spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_static_virus_spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_static_virus_spark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_static_virus_spark_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_static_virus_spark_mat.albedo_color = Color(1.0, 0.52, 0.42, 0.96)
+	_virus_holo_mat = _static_virus_holo_mat
+	_virus_holo_spark_mat = _static_virus_spark_mat
+
+	if _static_virus_frame_mesh == null:
+		var f_boxes: Array = []
+		for sy in [-0.40, 0.40]:
+			for sx in [-0.62, 0.62]:
+				f_boxes.append([Vector3(sx, sy, 0.0), Vector3(0.18, 0.032, 0.02), 0.0])
+				f_boxes.append([Vector3(sx + (0.075 if sx > 0.0 else -0.075), sy + (-0.06 if sy > 0.0 else 0.06), 0.0), Vector3(0.032, 0.15, 0.02), 0.0])
+		_static_virus_frame_mesh = _build_merged_boxes_mesh(f_boxes)
+		_static_virus_left_mesh = _build_merged_boxes_mesh([
+			[Vector3(-0.34, 0.0, 0.0), Vector3(0.24, 0.065, 0.03), 0.0],
+			[Vector3(-0.14, 0.0, 0.0), Vector3(0.22, 0.28, 0.045), 0.0],
+			[Vector3(-0.02, 0.0, 0.0), Vector3(0.06, 0.34, 0.05), 0.0],
+			[Vector3(0.11, 0.085, 0.0), Vector3(0.20, 0.052, 0.035), 0.0],
+			[Vector3(0.11, -0.085, 0.0), Vector3(0.20, 0.052, 0.035), 0.0],
+		])
+		_static_virus_right_mesh = _build_merged_boxes_mesh([
+			[Vector3(0.34, 0.0, 0.0), Vector3(0.24, 0.065, 0.03), 0.0],
+			[Vector3(0.14, 0.0, 0.0), Vector3(0.22, 0.28, 0.045), 0.0],
+			[Vector3(0.01, 0.135, 0.0), Vector3(0.10, 0.055, 0.05), 0.0],
+			[Vector3(0.01, -0.135, 0.0), Vector3(0.10, 0.055, 0.05), 0.0],
+			[Vector3(0.01, 0.0, 0.0), Vector3(0.08, 0.055, 0.05), 0.0],
+		])
+		_static_virus_spark_mesh = _build_merged_boxes_mesh([
+			[Vector3(0.0, 0.16, 0.02), Vector3(0.045, 0.16, 0.03), 0.42],
+			[Vector3(0.0, -0.16, 0.02), Vector3(0.045, 0.16, 0.03), 0.42],
+			[Vector3(0.0, 0.0, 0.025), Vector3(0.042, 0.24, 0.03), -0.52],
+		])
+
+	var frame_mi := MeshInstance3D.new()
+	frame_mi.mesh = _static_virus_frame_mesh
+	frame_mi.material_override = _static_virus_holo_mat
+	frame_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_virus_holo_root.add_child(frame_mi)
+
+	_virus_holo_left = MeshInstance3D.new()
+	(_virus_holo_left as MeshInstance3D).mesh = _static_virus_left_mesh
+	(_virus_holo_left as MeshInstance3D).material_override = _static_virus_holo_mat
+	(_virus_holo_left as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_virus_holo_root.add_child(_virus_holo_left)
+
+	_virus_holo_right = MeshInstance3D.new()
+	(_virus_holo_right as MeshInstance3D).mesh = _static_virus_right_mesh
+	(_virus_holo_right as MeshInstance3D).material_override = _static_virus_holo_mat
+	(_virus_holo_right as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_virus_holo_root.add_child(_virus_holo_right)
+
+	_virus_holo_spark = MeshInstance3D.new()
+	(_virus_holo_spark as MeshInstance3D).mesh = _static_virus_spark_mesh
+	(_virus_holo_spark as MeshInstance3D).material_override = _static_virus_spark_mat
+	(_virus_holo_spark as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_virus_holo_root.add_child(_virus_holo_spark)
+
+
+func _update_virus_hologram(show_holo: bool) -> void:
+	if not show_holo:
+		if _virus_holo_root != null:
+			_virus_holo_root.visible = false
+		return
+	_ensure_virus_hologram()
+	_virus_holo_root.visible = true
+
+	var front_r: float = 2.05 if (unit_role == "core" or unit_role == "redundancy_hub") else (1.72 if unit_role in ["hub", "collector", "shield", "offense", "mortar"] else 1.25)
+	var holo_y: float = 1.80 if (unit_role == "core" or unit_role == "redundancy_hub") else (1.58 if unit_role in ["hub", "collector", "shield", "offense", "mortar"] else 1.15)
+	var bob_y: float = sin(_time * 3.4 + _phase_seed) * 0.08
+	var cam_pos: Vector3 = cached_camera_pos
+	var has_cam_pos: bool = (cam_pos != Vector3.ZERO)
+	if not has_cam_pos:
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		if cam != null:
+			cam_pos = cam.global_position
+			has_cam_pos = true
+	if has_cam_pos:
+		var to_cam := cam_pos - global_position
+		var horiz := Vector3(to_cam.x, 0.0, to_cam.z)
+		var fwd_dir := horiz.normalized() if horiz.length_squared() > 0.001 else Vector3(0.0, 0.0, 1.0)
+		var world_pos := global_position + fwd_dir * front_r + Vector3(0.0, holo_y + bob_y, 0.0)
+		_virus_holo_root.global_position = world_pos
+		_virus_holo_root.look_at(cam_pos, Vector3.UP)
+	else:
+		_virus_holo_root.position = Vector3(0.0, holo_y + bob_y, front_r)
+
+	var pull: float = 0.16 + 0.11 * (0.5 + 0.5 * sin(_time * 3.8 + _phase_seed))
+	if _virus_holo_left != null:
+		_virus_holo_left.position.x = -pull
+	if _virus_holo_right != null:
+		_virus_holo_right.position.x = pull
+	var glitch: float = 0.72 + 0.28 * sin(_time * 21.0 + _phase_seed) * cos(_time * 13.7)
+	var spark_vis: bool = sin(_time * 18.0 + _phase_seed) > -0.25
+	if _virus_holo_spark != null:
+		_virus_holo_spark.visible = spark_vis
+		_virus_holo_spark.scale = Vector3.ONE * (0.85 + 0.30 * absf(sin(_time * 14.0)))
+	if _virus_holo_mat != null:
+		_virus_holo_mat.albedo_color = Color(1.0, 0.12, 0.14, clampf(0.72 * glitch + 0.20, 0.45, 0.96))
+	if _virus_holo_spark_mat != null:
+		_virus_holo_spark_mat.albedo_color = Color(1.0, 0.58, 0.48, clampf(0.85 * glitch + 0.15, 0.55, 1.0))
+
+
+# ==============================================================================
+# VISION-GATED DAMAGE-SCALED SMOKE & CRITICAL EMBERS
+# ==============================================================================
+static func _get_damage_smoke_texture() -> Texture2D:
+	if _dmg_smoke_tex != null:
+		return _dmg_smoke_tex
+	var sz: int = 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) - half) / half
+			var dy: float = (float(y) - half) / half
+			var r: float = sqrt(dx * dx + dy * dy)
+			var billow: float = 1.0 + 0.12 * sin(atan2(dy, dx) * 3.0 + r * 4.0)
+			var a: float = clampf(1.0 - r * billow, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	_dmg_smoke_tex = ImageTexture.create_from_image(img)
+	return _dmg_smoke_tex
+
+
+static func _get_damage_ember_texture() -> Texture2D:
+	if _dmg_ember_tex != null:
+		return _dmg_ember_tex
+	var sz: int = 16
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) - half) / half
+			var dy: float = (float(y) - half) / half
+			var r: float = sqrt(dx * dx + dy * dy)
+			var a: float = pow(clampf(1.0 - r, 0.0, 1.0), 2.2)
+			img.set_pixel(x, y, Color(1.0, 0.88, 0.45, a))
+	_dmg_ember_tex = ImageTexture.create_from_image(img)
+	return _dmg_ember_tex
+
+
+func _smoke_origin_height() -> float:
+	if _c_unit_type == 0 or _c_unit_type == 27: # Command Core / Redundancy Hub
+		return 1.55
+	if _c_unit_type in [15, 16, 17, 18, 26]: # Hub, Collector, Shield, Offense, Mortar
+		return 1.25
+	if _c_unit_type in [9, 21]: # Tower, Pylon
+		return 1.85
+	if _c_unit_type == 12: # Crawler
+		return 0.45
+	return 0.95
+
+
+static func _get_damage_smoke_pm_for_tier(tier: int) -> ParticleProcessMaterial:
+	if _static_dmg_smoke_pms.has(tier):
+		return _static_dmg_smoke_pms[tier] as ParticleProcessMaterial
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.48
+	pm.direction = Vector3(0.14, 1.0, 0.08)
+	pm.spread = 22.0
+	pm.gravity = Vector3(0.06, 0.42, 0.04)
+	pm.angle_min = -180.0
+	pm.angle_max = 180.0
+	pm.angular_velocity_min = -28.0
+	pm.angular_velocity_max = 28.0
+	var grad := Gradient.new()
+	if tier == 1:
+		pm.initial_velocity_min = 0.65
+		pm.initial_velocity_max = 1.05
+		pm.scale_min = 0.45
+		pm.scale_max = 0.80
+		grad.set_color(0, Color(0.66, 0.68, 0.72, 0.42))
+		grad.add_point(0.45, Color(0.50, 0.52, 0.56, 0.28))
+		grad.set_color(grad.get_point_count() - 1, Color(0.38, 0.40, 0.44, 0.0))
+	elif tier == 2:
+		pm.initial_velocity_min = 1.05
+		pm.initial_velocity_max = 1.65
+		pm.scale_min = 0.78
+		pm.scale_max = 1.32
+		grad.set_color(0, Color(0.40, 0.34, 0.28, 0.72))
+		grad.add_point(0.35, Color(0.24, 0.24, 0.27, 0.64))
+		grad.set_color(grad.get_point_count() - 1, Color(0.14, 0.14, 0.16, 0.0))
+	else:
+		pm.initial_velocity_min = 1.45
+		pm.initial_velocity_max = 2.25
+		pm.scale_min = 1.05
+		pm.scale_max = 1.85
+		grad.set_color(0, Color(0.88, 0.38, 0.10, 0.86))
+		grad.add_point(0.18, Color(0.18, 0.16, 0.17, 0.90))
+		grad.add_point(0.55, Color(0.10, 0.10, 0.12, 0.76))
+		grad.set_color(grad.get_point_count() - 1, Color(0.06, 0.06, 0.08, 0.0))
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	pm.color_ramp = gtex
+	_static_dmg_smoke_pms[tier] = pm
+	return pm
+
+
+func _ensure_damage_smoke_nodes() -> void:
+	if _static_dmg_smoke_quad == null:
+		_static_dmg_smoke_quad = QuadMesh.new()
+		_static_dmg_smoke_quad.size = Vector2(0.95, 0.95)
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.vertex_color_use_as_albedo = true
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm.albedo_texture = _get_damage_smoke_texture()
+		sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_static_dmg_smoke_quad.material = sm
+
+	if _static_dmg_ember_quad == null:
+		_static_dmg_ember_quad = QuadMesh.new()
+		_static_dmg_ember_quad.size = Vector2(0.24, 0.24)
+		var esm := StandardMaterial3D.new()
+		esm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		esm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		esm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		esm.vertex_color_use_as_albedo = true
+		esm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		esm.albedo_texture = _get_damage_ember_texture()
+		esm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_static_dmg_ember_quad.material = esm
+
+	if _static_dmg_ember_pm == null:
+		_static_dmg_ember_pm = ParticleProcessMaterial.new()
+		_static_dmg_ember_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		_static_dmg_ember_pm.emission_sphere_radius = 0.55
+		_static_dmg_ember_pm.direction = Vector3(0.10, 1.0, 0.06)
+		_static_dmg_ember_pm.spread = 34.0
+		_static_dmg_ember_pm.gravity = Vector3(0.0, 0.55, 0.0)
+		_static_dmg_ember_pm.initial_velocity_min = 1.4
+		_static_dmg_ember_pm.initial_velocity_max = 2.8
+		_static_dmg_ember_pm.scale_min = 0.45
+		_static_dmg_ember_pm.scale_max = 1.05
+		var egrad := Gradient.new()
+		egrad.set_color(0, Color(1.0, 0.92, 0.52, 1.0))
+		egrad.add_point(0.45, Color(1.0, 0.42, 0.08, 0.92))
+		egrad.set_color(egrad.get_point_count() - 1, Color(0.65, 0.14, 0.02, 0.0))
+		var egtex := GradientTexture1D.new()
+		egtex.gradient = egrad
+		_static_dmg_ember_pm.color_ramp = egtex
+
+	if _dmg_smoke == null:
+		_dmg_smoke = GPUParticles3D.new()
+		_dmg_smoke.name = "DamageSmoke"
+		_dmg_smoke.position = Vector3(0.0, _smoke_origin_height(), 0.0)
+		_dmg_smoke.amount = 26
+		_dmg_smoke.lifetime = 2.4
+		_dmg_smoke.preprocess = 0.0
+		_dmg_smoke.emitting = false
+		_dmg_smoke.visible = false
+		_dmg_smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_dmg_smoke.process_material = _get_damage_smoke_pm_for_tier(1)
+		_dmg_smoke.draw_pass_1 = _static_dmg_smoke_quad
+		add_child(_dmg_smoke)
+
+	if _dmg_embers == null:
+		_dmg_embers = GPUParticles3D.new()
+		_dmg_embers.name = "DamageEmbers"
+		_dmg_embers.position = Vector3(0.0, _smoke_origin_height() * 0.82, 0.0)
+		_dmg_embers.amount = 20
+		_dmg_embers.lifetime = 1.35
+		_dmg_embers.preprocess = 0.0
+		_dmg_embers.emitting = false
+		_dmg_embers.visible = false
+		_dmg_embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_dmg_embers.process_material = _static_dmg_ember_pm
+		_dmg_embers.draw_pass_1 = _static_dmg_ember_quad
+		add_child(_dmg_embers)
+
+
+func set_in_vision(in_vis: bool) -> void:
+	if _in_vision == in_vis:
+		return
+	_in_vision = in_vis
+	if not _in_vision:
+		# Strict fog-of-war rule: if area is black/shrouded, zero smoke or embers may appear
+		if _dmg_smoke != null and is_instance_valid(_dmg_smoke):
+			_dmg_smoke.emitting = false
+			_dmg_smoke.visible = false
+		if _dmg_embers != null and is_instance_valid(_dmg_embers):
+			_dmg_embers.emitting = false
+			_dmg_embers.visible = false
+		for i in range(_coil_smoke_nodes.size()):
+			var cs: GPUParticles3D = _coil_smoke_nodes[i]
+			if cs != null and is_instance_valid(cs):
+				cs.emitting = false
+				cs.visible = false
+	else:
+		_last_dmg_tier = -1
+		_update_damage_smoke(_in_flight)
+		for i in range(_coil_smoke_nodes.size()):
+			var cs: GPUParticles3D = _coil_smoke_nodes[i]
+			var is_ko: bool = (i < _coil_knocked_out.size() and _coil_knocked_out[i])
+			if cs != null and is_instance_valid(cs):
+				cs.visible = is_ko
+				cs.emitting = is_ko
+
+
+func _update_damage_smoke(is_proj: bool) -> void:
+	var eligible: bool = _in_vision and (not is_proj) and unit_role != "projectile" \
+		and _c_max_hp > 1 and _c_unit_type != 11 and _c_unit_type != 6
+	var tier: int = 0
+	if eligible and _c_hp < _c_max_hp and _c_hp > 0:
+		var dmg_frac: float = clampf(1.0 - float(_c_hp) / float(_c_max_hp), 0.0, 1.0)
+		if dmg_frac >= 0.65 or (_c_hp == 1 and _c_max_hp >= 3):
+			tier = 3 # Critical / Heavy damage: dense charcoal-black smoke + glowing embers
+		elif dmg_frac >= 0.34:
+			tier = 2 # Moderate damage: darker billowing smoke + occasional sparks
+		else:
+			tier = 1 # Light damage: thin wispy pale-grey smoke
+
+	if tier == _last_dmg_tier:
+		return
+	_last_dmg_tier = tier
+
+	if tier == 0:
+		if _dmg_smoke != null and is_instance_valid(_dmg_smoke):
+			_dmg_smoke.emitting = false
+			_dmg_smoke.visible = false
+		if _dmg_embers != null and is_instance_valid(_dmg_embers):
+			_dmg_embers.emitting = false
+			_dmg_embers.visible = false
+		return
+
+	_ensure_damage_smoke_nodes()
+	_dmg_smoke.position.y = _smoke_origin_height()
+	_dmg_embers.position.y = _smoke_origin_height() * 0.80
+	_dmg_smoke.process_material = _get_damage_smoke_pm_for_tier(tier)
+
+	if tier == 1:
+		_dmg_smoke.amount_ratio = 0.28
+		_dmg_smoke.lifetime = 1.9
+	elif tier == 2:
+		_dmg_smoke.amount_ratio = 0.62
+		_dmg_smoke.lifetime = 2.35
+	else:
+		_dmg_smoke.amount_ratio = 1.0
+		_dmg_smoke.lifetime = 2.75
+
+	_dmg_smoke.visible = true
+	_dmg_smoke.emitting = true
+
+	if tier == 3:
+		_dmg_embers.amount_ratio = 1.0
+		_dmg_embers.visible = true
+		_dmg_embers.emitting = true
+	elif tier == 2:
+		_dmg_embers.amount_ratio = 0.22
+		_dmg_embers.visible = true
+		_dmg_embers.emitting = true
+	else:
+		_dmg_embers.emitting = false
+		_dmg_embers.visible = false
+
+
+# ==============================================================================
+# ANTI-CLIPPING FOUNDATION SKIRT & 3-STAGE "FABRICATE & ANCHOR" DRILL ANIMATION
+# ==============================================================================
+static func _get_foundation_skirt_material() -> StandardMaterial3D:
+	if _skirt_mat_cache != null:
+		return _skirt_mat_cache
+	_skirt_mat_cache = StandardMaterial3D.new()
+	_skirt_mat_cache.albedo_color = Color(0.14, 0.16, 0.19, 1.0)
+	_skirt_mat_cache.metallic = 0.72
+	_skirt_mat_cache.roughness = 0.44
+	return _skirt_mat_cache
+
+
+func configure_foundation_anchor(footprint_r: float, skirt_depth: float, play_drill_anim: bool = false) -> void:
+	_ensure_initialized()
+	if _in_flight or unit_role == "projectile":
+		return
+	var r: float = clampf(footprint_r, 0.65, 2.8)
+	var d: float = clampf(skirt_depth, 0.35, 3.2)
+	_drill_radius = r
+
+	if _foundation_skirt == null or absf(r - _foundation_r_cached) > 0.05 or absf(d - _foundation_depth_cached) > 0.08:
+		_foundation_r_cached = r
+		_foundation_depth_cached = d
+		if _static_foundation_cyl == null:
+			_static_foundation_cyl = CylinderMesh.new()
+			_static_foundation_cyl.radial_segments = 8
+			_static_foundation_cyl.rings = 1
+			_static_foundation_cyl.top_radius = 0.90
+			_static_foundation_cyl.bottom_radius = 1.06
+			_static_foundation_cyl.height = 1.0
+		if _foundation_skirt == null:
+			_foundation_skirt = MeshInstance3D.new()
+			_foundation_skirt.name = "FoundationSkirt"
+			_foundation_skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_foundation_skirt.mesh = _static_foundation_cyl
+			_foundation_skirt.material_override = _get_foundation_skirt_material()
+			add_child(_foundation_skirt)
+		_foundation_skirt.scale = Vector3(r, d, r)
+		_foundation_skirt.position = Vector3(0.0, -d * 0.5 + 0.04, 0.0)
+
+	if play_drill_anim and not _drill_played:
+		_drill_played = true
+		_start_anchor_drill_anim()
+	elif not _drill_active:
+		_foundation_skirt.scale = Vector3(r, d, r)
+		_foundation_skirt.position = Vector3(0.0, -d * 0.5 + 0.04, 0.0)
+
+
+static func _get_drill_dust_pm(radius: float) -> ParticleProcessMaterial:
+	var bucket: int = int(round(radius * 20.0))
+	var cached: ParticleProcessMaterial = _static_drill_dust_pms.get(bucket) as ParticleProcessMaterial
+	if cached != null:
+		return cached
+	var r: float = float(bucket) * 0.05
+	var dpm := ParticleProcessMaterial.new()
+	dpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	dpm.emission_ring_axis = Vector3.UP
+	dpm.emission_ring_height = 0.08
+	dpm.emission_ring_radius = r * 0.92
+	dpm.emission_ring_inner_radius = r * 0.65
+	dpm.direction = Vector3(0.0, 1.0, 0.0)
+	dpm.spread = 58.0
+	dpm.gravity = Vector3(0.0, -3.2, 0.0)
+	dpm.initial_velocity_min = 1.4
+	dpm.initial_velocity_max = 2.8
+	dpm.scale_min = 0.35
+	dpm.scale_max = 0.82
+	var dgrad := Gradient.new()
+	dgrad.set_color(0, Color(0.68, 0.66, 0.62, 0.78))
+	dgrad.set_color(1, Color(0.36, 0.35, 0.34, 0.0))
+	var dgtex := GradientTexture1D.new()
+	dgtex.gradient = dgrad
+	dpm.color_ramp = dgtex
+	_static_drill_dust_pms[bucket] = dpm
+	return dpm
+
+
+func _free_drill_root() -> void:
+	_drill_active = false
+	_drill_cleanup_pending = false
+	_drill_orbs.clear()
+	_drill_orb_mat = null
+	_drill_dust = null
+	if _drill_root != null and is_instance_valid(_drill_root):
+		_drill_root.queue_free()
+	_drill_root = null
+
+
+func _start_anchor_drill_anim() -> void:
+	_drill_active = true
+	_drill_cleanup_pending = false
+	_drill_t = 0.0
+	_drill_dust_fired = false
+	needs_anim_tick = true
+
+	if _foundation_skirt != null:
+		_foundation_skirt.scale = Vector3(_foundation_r_cached, _foundation_depth_cached * 0.05, _foundation_r_cached)
+		_foundation_skirt.position = Vector3(0.0, -_foundation_depth_cached * 0.025 + 0.04, 0.0)
+
+	if _drill_root == null:
+		_drill_root = Node3D.new()
+		_drill_root.name = "AnchorDrillFX"
+		add_child(_drill_root)
+
+		_drill_orb_mat = StandardMaterial3D.new()
+		_drill_orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_drill_orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_drill_orb_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_drill_orb_mat.albedo_color = _emissive_color.lightened(0.35)
+
+		if _static_drill_orb_mesh == null:
+			_static_drill_orb_mesh = SphereMesh.new()
+			_static_drill_orb_mesh.radius = 0.20
+			_static_drill_orb_mesh.height = 0.40
+			_static_drill_orb_mesh.radial_segments = 10
+			_static_drill_orb_mesh.rings = 6
+		_drill_orbs.clear()
+		for k in range(2):
+			var orb := MeshInstance3D.new()
+			orb.mesh = _static_drill_orb_mesh
+			orb.material_override = _drill_orb_mat
+			orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_drill_root.add_child(orb)
+			_drill_orbs.append(orb)
+
+		if _static_drill_dust_quad == null:
+			_static_drill_dust_quad = QuadMesh.new()
+			_static_drill_dust_quad.size = Vector2(0.55, 0.55)
+			var dsm := StandardMaterial3D.new()
+			dsm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			dsm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			dsm.vertex_color_use_as_albedo = true
+			dsm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			dsm.albedo_texture = _get_damage_smoke_texture()
+			dsm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			_static_drill_dust_quad.material = dsm
+
+		_drill_dust = GPUParticles3D.new()
+		_drill_dust.name = "DrillDust"
+		_drill_dust.position = Vector3(0.0, 0.08, 0.0)
+		_drill_dust.amount = 18
+		_drill_dust.lifetime = 0.55
+		_drill_dust.one_shot = true
+		_drill_dust.explosiveness = 0.85
+		_drill_dust.emitting = false
+		_drill_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_drill_dust.process_material = _get_drill_dust_pm(_drill_radius)
+		_drill_dust.draw_pass_1 = _static_drill_dust_quad
+		_drill_root.add_child(_drill_dust)
+
+	_drill_root.visible = true
+	if _drill_orb_mat != null:
+		_drill_orb_mat.albedo_color = Color(_emissive_color.r, _emissive_color.g, _emissive_color.b, 0.95).lightened(0.28)
+
+
+func _tick_anchor_drill_anim(dt: float) -> void:
+	_drill_t += dt
+	const TOTAL_DUR: float = 0.85
+	const DUST_DONE_DUR: float = 1.45
+
+	if _drill_cleanup_pending:
+		if _drill_dust == null or not is_instance_valid(_drill_dust) or not _drill_dust.emitting or _drill_t >= DUST_DONE_DUR:
+			_free_drill_root()
+		return
+
+	# Stage 1 (0.00-0.25s): Two opposing orbs orbit & accelerate around footprint
+	# Stage 2 (0.25-0.55s): Orbs tighten radius & spiral downward into terrain, kicking up dust ring
+	# Stage 3 (0.50-0.85s): Foundation skirt scales smoothly downward to anchor into slope, orbs fade out
+	var orbit_ang: float = _drill_t * (9.5 + _drill_t * 18.0)
+	var orb_r: float = _drill_radius * 1.15
+	var orb_y: float = 0.62
+	var orb_alpha: float = 0.96
+
+	if _drill_t < 0.25:
+		var u1: float = _drill_t / 0.25
+		orb_r = lerpf(_drill_radius * 1.25, _drill_radius * 1.05, u1)
+		orb_y = lerpf(0.75, 0.45, u1)
+	elif _drill_t < 0.55:
+		var u2: float = (_drill_t - 0.25) / 0.30
+		orb_r = lerpf(_drill_radius * 1.05, _drill_radius * 0.42, u2 * u2)
+		orb_y = lerpf(0.45, -0.32, u2)
+		if not _drill_dust_fired and _drill_t >= 0.30:
+			_drill_dust_fired = true
+			if _drill_dust != null and is_instance_valid(_drill_dust) and _in_vision:
+				_drill_dust.restart()
+				_drill_dust.emitting = true
+	else:
+		var u3: float = clampf((_drill_t - 0.55) / 0.30, 0.0, 1.0)
+		orb_r = lerpf(_drill_radius * 0.42, _drill_radius * 0.25, u3)
+		orb_y = lerpf(-0.32, -0.50, u3)
+		orb_alpha = 1.0 - u3
+
+	for k in range(_drill_orbs.size()):
+		var orb: MeshInstance3D = _drill_orbs[k]
+		if orb != null and is_instance_valid(orb):
+			var a: float = orbit_ang + float(k) * PI
+			orb.position = Vector3(cos(a) * orb_r, orb_y, sin(a) * orb_r)
+			orb.visible = orb_alpha > 0.02
+	if _drill_orb_mat != null:
+		var c: Color = _emissive_color.lightened(0.28)
+		_drill_orb_mat.albedo_color = Color(c.r, c.g, c.b, orb_alpha)
+
+	if _foundation_skirt != null and _drill_t >= 0.50:
+		var u_sk: float = clampf((_drill_t - 0.50) / 0.35, 0.0, 1.0)
+		var ease_sk: float = 1.0 - pow(1.0 - u_sk, 3.0)
+		var sy: float = lerpf(0.05, 1.0, ease_sk)
+		_foundation_skirt.scale = Vector3(_foundation_r_cached, _foundation_depth_cached * sy, _foundation_r_cached)
+		_foundation_skirt.position = Vector3(0.0, -_foundation_depth_cached * 0.5 * sy + 0.04, 0.0)
+
+	if _drill_t >= TOTAL_DUR:
+		_drill_active = false
+		if _foundation_skirt != null:
+			_foundation_skirt.scale = Vector3(_foundation_r_cached, _foundation_depth_cached, _foundation_r_cached)
+			_foundation_skirt.position = Vector3(0.0, -_foundation_depth_cached * 0.5 + 0.04, 0.0)
+		for orb in _drill_orbs:
+			if orb != null and is_instance_valid(orb):
+				orb.visible = false
+		if _drill_dust != null and is_instance_valid(_drill_dust) and _drill_dust.emitting and _drill_t < DUST_DONE_DUR:
+			_drill_cleanup_pending = true
+		else:
+			_free_drill_root()

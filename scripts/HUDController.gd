@@ -31,21 +31,23 @@ const HUB_FACTION_ICON_PATHS: Array[String] = [
 	"res://assets/icons/units/unit_18.png",
 ]
 
-# Preferred display order across dynamic 1E..9E tiers: Weapons grouped cleanly first, then Utility/Buildings
-# (dynamic cost discovery 1..9 from LLSimBridge.get_unit_defs(); 5E Capacitor gated by enable_5e_units)
+# Preferred display order across dynamic 1E..10E tiers: Weapons grouped cleanly first, then Utility/Buildings
+# (dynamic cost discovery 1..10 from LLSimBridge.get_unit_defs(); 5E gated by enable_5e_units, 10E/Link gated by enable_redundancy_hub)
 const PREFERRED_UNIT_ORDER := [
-	# 1E Tier (9): Weapons (Bomb, Cluster, Flare, Thumper) then Utility/Buildings (Repair, Bridge, Anti-Air, Tower, Tesla)
-	1, 7, 19, 20, 2, 3, 8, 9, 21,
+	# 1E Tier (9 + 1E Connection Line when Redundancy Hub selected): Weapons then Utility/Buildings
+	1, 7, 19, 20, 2, 3, 8, 9, 21, 28,
 	# 3E Tier (7, incl. Mine=6 at 3E): Weapons (Missile, Spike, EMP, Mine) then Utility/Buildings (Reclaim, Balloon, Drone Bay)
 	13, 4, 10, 6, 5, 11, 23,
-	# 5E Tier (Playtest): Capacitor
-	22,
-	# 7E Tier (9): Weapons (Tsar, Virus, Crawler, Leech) then Buildings (Hub, Collector, Offense, Mortar, Shield)
-	24, 14, 12, 25, 18, 15, 17, 26, 16,
+	# 5E Tier (Playtest, gated by enable_5e_units): Leech (weapon), Capacitor (infra)
+	25, 22,
+	# 7E Tier (8): Weapons (Tsar, Virus, Crawler) then Buildings (Hub, Collector, Offense, Mortar, Shield)
+	24, 14, 12, 18, 15, 17, 26, 16,
+	# 10E Tier (gated by enable_redundancy_hub): Redundancy Hub
+	27,
 ]
 
 const MIN_TIER_COST := 1
-const MAX_TIER_COST := 9
+const MAX_TIER_COST := 10
 const PAYLOAD_TILE_SIZE := Vector2(97, 94)
 const PAYLOAD_ICON_SIZE := Vector2(64, 54)
 const PAYLOAD_TILE_SIZE_RAIL := Vector2(97, 102)
@@ -641,6 +643,7 @@ func _load_fallback_unit_defs() -> void:
 		"collector": 15, "shield": 16, "cannon": 17, "hub": 18, "flare": 19,
 		"thumper": 20, "pylon": 21, "capacitor": 22, "drone_bay": 23,
 		"bunker_buster": 24, "leech": 25, "mortar_hub": 26,
+		"redundancy_hub": 27, "connection_line": 28,
 	}
 	var arr: Array = []
 	for u in parsed["units"]:
@@ -1018,8 +1021,10 @@ func update_hud_state(state: Dictionary) -> void:
 		var only_weapons: bool = not can_build
 		var geo_i: int = 1 if GameSession.geothermal_vents else 0
 		var e5_i: int = 1 if _is_5e_enabled() else 0
+		var rh_i: int = 1 if _is_redundancy_hub_enabled() else 0
+		var sel_l_type: int = int(sel_l.get("type", 0))
 		var ow_i: int = 1 if only_weapons else 0
-		if _deck_signature.is_empty() or _hud_last_deck_key.size() != 9 \
+		if _deck_signature.is_empty() or _hud_last_deck_key.size() != 11 \
 			or _hud_last_deck_key[0] != _hud_layout_mode \
 			or _hud_last_deck_key[1] != _active_tier_cost \
 			or _hud_last_deck_key[2] != ow_i \
@@ -1028,10 +1033,12 @@ func update_hud_state(state: Dictionary) -> void:
 			or _hud_last_deck_key[5] != _local_color_id \
 			or _hud_last_deck_key[6] != geo_i \
 			or _hud_last_deck_key[7] != e5_i \
-			or _hud_last_deck_key[8] != _local_faction_id:
-			_hud_last_deck_key = [_hud_layout_mode, _active_tier_cost, ow_i, sel_unit, local_energy, _local_color_id, geo_i, e5_i, _local_faction_id]
+			or _hud_last_deck_key[8] != _local_faction_id \
+			or _hud_last_deck_key[9] != rh_i \
+			or _hud_last_deck_key[10] != sel_l_type:
+			_hud_last_deck_key = [_hud_layout_mode, _active_tier_cost, ow_i, sel_unit, local_energy, _local_color_id, geo_i, e5_i, _local_faction_id, rh_i, sel_l_type]
 			_deck_signature = "valid"
-			_rebuild_payload_grid(only_weapons, sel_unit, local_energy, local_accent)
+			_rebuild_payload_grid(only_weapons, sel_unit, local_energy, local_accent, sel_l_type)
 	else:
 		_refresh_launch_mode(state, sel_unit, is_local_turn)
 
@@ -1193,11 +1200,12 @@ func _apply_hud_layout_mode(mode: int, force: bool = false) -> void:
 	if not _last_state.is_empty():
 		var sel_l: Dictionary = _last_state.get("selected_launcher", {})
 		var can_build: bool = bool(sel_l.get("can_build_structures", sel_l.get("canBuildStructures", true)))
+		var sel_l_type: int = int(sel_l.get("type", 0))
 		var sel_unit: int = int(_last_state.get("selected_unit_type", 1))
 		var local_id: int = int(_last_state.get("local_player_id", 0))
 		var players: Array = _last_state.get("players", [])
 		var local_energy: int = int(players[local_id].get("energy", 11)) if (local_id >= 0 and local_id < players.size() and players[local_id] is Dictionary) else 11
-		_rebuild_payload_grid(not can_build, sel_unit, local_energy, _local_accent)
+		_rebuild_payload_grid(not can_build, sel_unit, local_energy, _local_accent, sel_l_type)
 	if not is_rail:
 		call_deferred("_recenter_dock_panel")
 
@@ -1400,6 +1408,22 @@ func _is_5e_enabled() -> bool:
 	return GameSession.enable_5e_units
 
 
+func _is_redundancy_hub_enabled() -> bool:
+	if _last_state.has("enable_redundancy_hub"):
+		return bool(_last_state["enable_redundancy_hub"])
+	if GameSession.match_config.has("enable_redundancy_hub"):
+		return bool(GameSession.match_config["enable_redundancy_hub"])
+	return GameSession.enable_redundancy_hub
+
+
+func _is_see_enemy_health_enabled() -> bool:
+	if _last_state.has("see_enemy_health"):
+		return bool(_last_state["see_enemy_health"])
+	if GameSession.match_config.has("see_enemy_health"):
+		return bool(GameSession.match_config["see_enemy_health"])
+	return GameSession.see_enemy_health
+
+
 func _is_unit_enabled_for_match(u: Dictionary) -> bool:
 	var utype: int = int(u.get("type", 0))
 	if utype == 0 or not bool(u.get("buildable", true)):
@@ -1409,7 +1433,9 @@ func _is_unit_enabled_for_match(u: Dictionary) -> bool:
 	var cost: int = int(u.get("cost", 1))
 	if cost < MIN_TIER_COST or cost > MAX_TIER_COST:
 		return false
-	if cost == 5 and not _is_5e_enabled():
+	if (cost == 5 or utype == 22 or utype == 25) and not _is_5e_enabled():
+		return false
+	if (utype == 27 or utype == 28) and not _is_redundancy_hub_enabled():
 		return false
 	return true
 
@@ -1434,6 +1460,7 @@ func _compute_available_tiers() -> Array[int]:
 func _rebuild_payload_grid_from_last_state() -> void:
 	var sel_l: Dictionary = _last_state.get("selected_launcher", {})
 	var can_build: bool = bool(sel_l.get("can_build_structures", sel_l.get("canBuildStructures", true)))
+	var sel_l_type: int = int(sel_l.get("type", 0))
 	var sel_unit: int = int(_last_state.get("selected_unit_type", 1))
 	var local_id: int = int(_last_state.get("local_player_id", 0))
 	var players: Array = _last_state.get("players", [])
@@ -1443,7 +1470,7 @@ func _rebuild_payload_grid_from_last_state() -> void:
 		local_energy = int(players[local_id].get("energy", 0))
 		var cid: int = posmod(int(players[local_id].get("color_id", players[local_id].get("colorId", 0))), LIVERY_COLORS.size())
 		local_accent = LIVERY_COLORS[cid]["emissive"]
-	_rebuild_payload_grid(not can_build, sel_unit, local_energy, local_accent)
+	_rebuild_payload_grid(not can_build, sel_unit, local_energy, local_accent, sel_l_type)
 
 
 func _select_tier_cost(cost: int) -> void:
@@ -1540,7 +1567,7 @@ func _rebuild_tier_tabs(team_accent: Color) -> void:
 			_style_tier_tab(btn, c == _active_tier_cost, team_accent, pad_x)
 
 
-func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, local_energy: int = 11, team_accent: Color = Color(0.36, 0.88, 1.0)) -> void:
+func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, local_energy: int = 11, team_accent: Color = Color(0.36, 0.88, 1.0), launcher_type: int = 0) -> void:
 	var is_rail: bool = (_hud_layout_mode == GameSession.HUD_LAYOUT_FULL_RAIL)
 	var tile_sz: Vector2 = PAYLOAD_TILE_SIZE_RAIL if is_rail else PAYLOAD_TILE_SIZE
 	var icon_sz: Vector2 = PAYLOAD_ICON_SIZE_RAIL if is_rail else PAYLOAD_ICON_SIZE
@@ -1560,6 +1587,8 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 		var u: Dictionary = _unit_defs_by_type[utype]
 		if not _is_unit_enabled_for_match(u):
 			continue
+		if int(utype) == 28 and launcher_type != 27:
+			continue
 		if int(u["cost"]) != target_cost:
 			continue
 		if only_weapons and not bool(u["is_weapon"]):
@@ -1572,6 +1601,8 @@ func _rebuild_payload_grid(only_weapons: bool = false, selected_unit: int = 1, l
 			continue
 		var u: Dictionary = _unit_defs_by_type[utype]
 		if not _is_unit_enabled_for_match(u):
+			continue
+		if int(utype) == 28 and launcher_type != 27:
 			continue
 		if int(u["cost"]) != target_cost:
 			continue
@@ -2029,9 +2060,18 @@ func _populate_summary_overlay(state: Dictionary) -> void:
 func _draw_armor_bars() -> void:
 	if not GameSession.show_health_bars:
 		return
+	var see_enemy: bool = _replay_spectator_mode or _is_see_enemy_health_enabled()
+	var local_team: int = -1
+	if not see_enemy:
+		var players_arr: Array = _last_state.get("players", [])
+		var local_pid: int = int(_last_state.get("local_player_id", 0))
+		if local_pid >= 0 and local_pid < players_arr.size() and players_arr[local_pid] is Dictionary:
+			local_team = int((players_arr[local_pid] as Dictionary).get("team", local_pid))
 	# 1:1 port of UI4K::drawArmorBar — floating HP pips + EMP / VIRUS tags above every visible unit
 	var font_use: Font = _font_bold if _font_bold != null else ThemeDB.fallback_font
 	for b in _armor_bars:
+		if not see_enemy and (bool(b.get("is_enemy", false)) or (local_team >= 0 and int(b.get("team", local_team)) != local_team)):
+			continue
 		var max_hp: int = int(b.get("max_hp", 0))
 		if max_hp <= 0:
 			continue
@@ -2086,6 +2126,17 @@ func _draw_power_ticks() -> void:
 func _get_unit_icon_texture(utype: int) -> Texture2D:
 	var fidx: int = posmod(_local_faction_id, FACTION_CODES.size())
 	var is_iron: bool = (fidx == 0)
+	if utype == 27:
+		var rh_key: String = "27_iron" if is_iron else "27_bio"
+		if _unit_icon_cache.has(rh_key):
+			return _unit_icon_cache[rh_key] as Texture2D
+		var rh_path: String = "res://assets/icons/units/unit_redundancy_hub_%s.png" % ("ironworks" if is_iron else "biosphere")
+		var rh_tex: Texture2D = load(rh_path) as Texture2D if ResourceLoader.exists(rh_path) else null
+		if rh_tex != null:
+			_unit_icon_cache[rh_key] = rh_tex
+			return rh_tex
+	if utype == 28:
+		return null
 	if utype == 15 and GameSession.geothermal_vents:
 		var geo_key: String = "15_geo_iron" if is_iron else "15_geo"
 		if _unit_icon_cache.has(geo_key):
@@ -2154,6 +2205,16 @@ func _draw_unit_icon(canvas: Control, utype: int, accent: Color) -> void:
 		1:
 			canvas.draw_line(c + Vector2(-s * 0.6, s * 0.6), c + Vector2(s * 0.6, -s * 0.6), st, 4.2, true)
 			canvas.draw_circle(c + Vector2(s * 0.55, -s * 0.55), s * 0.26, glow)
+		28:
+			# 1E Connection Line: dual power nodes linked by glowing redundant conduit
+			var p_a: Vector2 = c + Vector2(-s * 0.72, s * 0.42)
+			var p_b: Vector2 = c + Vector2(s * 0.72, -s * 0.42)
+			canvas.draw_line(p_a, p_b, Color(0.32, 0.94, 1.0, 0.95), 4.0, true)
+			canvas.draw_line(p_a, p_b, glow, 1.8, true)
+			canvas.draw_circle(p_a, s * 0.34, st)
+			canvas.draw_circle(p_a, s * 0.18, accent)
+			canvas.draw_circle(p_b, s * 0.34, st)
+			canvas.draw_circle(p_b, s * 0.18, glow)
 		2:
 			canvas.draw_line(c + Vector2(-s * 0.55, 0), c + Vector2(s * 0.55, 0), Color(0.32, 0.98, 0.58), 4.0, true)
 			canvas.draw_line(c + Vector2(0, -s * 0.55), c + Vector2(0, s * 0.55), Color(0.32, 0.98, 0.58), 4.0, true)

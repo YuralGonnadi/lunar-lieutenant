@@ -41,6 +41,7 @@ struct MatchConfig {
     bool geothermalVents = false; // Pregame toggle: generate raised volcanic fumarole vents instead of liquid pools
     bool shieldPanelDestruction = false; // Per-panel destructible geodesic shield domes (3 HP, 3-turn regen)
     bool destructibleShieldPylons = false; // Perimeter shield pylons can be knocked out (smoking until repaired)
+    bool enableRedundancyHub = false; // Match config toggle for 10E Redundancy Hub & 1E Connection Line (default OFF)
     std::string customMapPath;
     std::array<PlayerConfig, 8> players;
 };
@@ -161,6 +162,12 @@ struct BurningTether {
     float breakT = 0.5f;
 };
 
+struct ExtraTetherLink {
+    int fromId = -1; // RedundancyHub entity ID
+    int toId = -1;   // Target friendly hub/structure entity ID
+    int ownerId = 0;
+};
+
 struct AimBlockInfo {
     bool blocked = false;
     bool hasCrossing = false;
@@ -265,6 +272,7 @@ public:
     std::vector<FxParticle> particles;
     std::vector<FlareZone> flareZones;
     std::vector<BurningTether> burningTethers;
+    std::vector<ExtraTetherLink> extraTetherLinks;
     std::vector<SoundEvent> pendingAudio;
     WeatherState weather;
     std::string lastEventNotice;

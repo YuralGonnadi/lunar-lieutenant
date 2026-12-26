@@ -1,11 +1,12 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_xquqe"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster.tres" id="2_jqdmb"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster.res" id="2_jqdmb"]
 
 [node name="Tsar" type="Node3D"]
 script = ExtResource("1_xquqe")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_jqdmb")

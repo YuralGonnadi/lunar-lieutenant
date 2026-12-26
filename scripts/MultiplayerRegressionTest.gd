@@ -148,6 +148,33 @@ func _test_three_peer_lan_lockstep_and_resync() -> void:
 		return
 	_pass("3-peer localhost ENet LAN connected & seated all 3 players")
 
+	# Verify Host-only option changes propagate live (biome, map_type, world_size, wind_mode, turn_time_sec, unit_overrides)
+	# and non-host update_host_settings() calls are strictly ignored
+	host.update_host_settings({
+		"biome_id": 2,
+		"map_type": -1,
+		"world_size": 192.0,
+		"wind_mode": 2,
+		"turn_time_sec": 30,
+		"treaty_rounds": 3,
+		"unit_overrides": {"bomb": {"cost": 2}},
+	})
+	_pump_peers(peers, 25, 8)
+	c1.update_host_settings({"biome_id": 5, "world_size": 84.0, "wind_mode": 0})
+	_pump_peers(peers, 15, 8)
+	if int(c1.lobby_settings.get("biome_id", -1)) != 2 or int(c2.lobby_settings.get("wind_mode", -1)) != 2 or \
+	   int(c1.lobby_settings.get("turn_time_sec", -1)) != 30 or float(c2.lobby_settings.get("world_size", 0.0)) != 192.0 or \
+	   int((c1.lobby_settings.get("unit_overrides", {}) as Dictionary).get("bomb", {}).get("cost", 0)) != 2 or \
+	   int(host.lobby_settings.get("biome_id", -1)) != 2:
+		_fail("Host-only settings sync failed: host=%s c1=%s c2=%s" % [str(host.lobby_settings), str(c1.lobby_settings), str(c2.lobby_settings)])
+	else:
+		_pass("Host-only MatchSetup options (planet/random-map/size/wind/clock/overrides) synced live & non-host edits blocked")
+	# Restore standard test settings before lockstep sim
+	host.update_host_settings({
+		"biome_id": 0, "map_type": 0, "world_size": 144.0, "wind_mode": 0, "turn_time_sec": 60, "treaty_rounds": 0, "unit_overrides": {}
+	})
+	_pump_peers(peers, 20, 8)
+
 	# Capture match_starting configs on all 3 peers
 	var started_cfgs: Dictionary = {}
 	host.match_starting.connect(func(cfg: Dictionary): started_cfgs["host"] = cfg)
@@ -335,11 +362,110 @@ func _test_three_peer_lan_lockstep_and_resync() -> void:
 		p.free()
 
 
+func _test_reconnect_grace_period() -> void:
+	var host: Node = SteamNetScript.new()
+	var c1: Node = SteamNetScript.new()
+	host.name = "ReconnHostNet"
+	c1.name = "ReconnClient1Net"
+	root.add_child(host)
+	root.add_child(c1)
+
+	var test_port: int = 17845
+	host.local_steam_name = "HOST_REC"
+	c1.local_steam_name = "PEER_REC"
+	host.host_lan_lobby("RECONNECT_TEST", 4, {
+		"biome_id": 0, "world_size": 144.0, "wind_mode": 0, "turn_time_sec": 60, "fog_enabled": false,
+	}, test_port)
+	c1.join_lan_lobby("127.0.0.1", test_port)
+	_pump_peers([host, c1], 50, 10)
+
+	var started_box: Dictionary = {}
+	host.match_starting.connect(func(cfg: Dictionary): started_box["cfg"] = cfg)
+	var reconn_events: Array = []
+	host.reconnect_state_changed.connect(func(active: bool, pname: String, rem: float, is_hl: bool):
+		reconn_events.append({"active": active, "name": pname, "rem": rem, "hl": is_hl})
+	)
+	var peer_reconn: Array = []
+	host.peer_reconnected.connect(func(sid: int, spid: int, pname: String):
+		peer_reconn.append({"sid": sid, "spid": spid, "name": pname})
+	)
+	var finalized_dc: Array = []
+	host.peer_disconnected.connect(func(sid: int, pname: String):
+		finalized_dc.append({"sid": sid, "name": pname, "resolved_spid": host.get_sim_pid_for_steam_id(sid)})
+	)
+
+	host.launch_online_match()
+	_pump_peers([host, c1], 30, 10)
+	if not started_box.has("cfg"):
+		_fail("Reconnect test failed to launch match")
+		host.leave_lobby()
+		c1.leave_lobby()
+		root.remove_child(host)
+		root.remove_child(c1)
+		host.free()
+		c1.free()
+		return
+	var started_cfg: Dictionary = started_box["cfg"]
+
+	# 1) Client 1 drops mid-match -> Host MUST hold 90s reconnect grace (NOT immediate Bot takeover!)
+	c1.leave_lobby()
+	_pump_peers([host], 35, 10)
+	if not host.is_waiting_reconnect() or not finalized_dc.is_empty():
+		_fail("Expected 90s reconnect grace on mid-match disconnect (waiting=%s dc=%d)" % [str(host.is_waiting_reconnect()), finalized_dc.size()])
+	else:
+		_pass("Mid-match peer disconnect entered 90s reconnect grace without premature Bot takeover")
+
+	# 2) Client 1 reconnects mid-match as a fresh ENet client -> Host re-seats & emits peer_reconnected!
+	var c1_rejoin: Node = SteamNetScript.new()
+	c1_rejoin.name = "ReconnClientRejoinNet"
+	c1_rejoin.local_steam_name = "PEER_REC"
+	root.add_child(c1_rejoin)
+	c1_rejoin.join_lan_lobby("127.0.0.1", test_port)
+	_pump_peers([host, c1_rejoin], 50, 10)
+
+	if peer_reconn.size() != 1 or host.is_waiting_reconnect():
+		_fail("Mid-match peer rejoin failed (peer_reconn=%d waiting=%s)" % [peer_reconn.size(), str(host.is_waiting_reconnect())])
+	else:
+		var rec_sid: int = int(peer_reconn[0]["sid"])
+		var rec_spid: int = int(peer_reconn[0]["spid"])
+		# Host sends resync payload with updated steam_id -> rejoining client boots & stores pending resync!
+		var sync_cfg: Dictionary = started_cfg.duplicate(true)
+		var rslot: int = host.get_roster_slot_for_sim_pid(rec_spid)
+		if rslot >= 0 and rslot < (sync_cfg["players"] as Array).size():
+			(sync_cfg["players"] as Array)[rslot]["steam_id"] = rec_sid
+		host.send_resync(rec_sid, sync_cfg, [], 12345)
+		_pump_peers([host, c1_rejoin], 30, 10)
+		var pending: Dictionary = c1_rejoin.consume_pending_resync()
+		if pending.is_empty() or not c1_rejoin.is_online_match() or c1_rejoin.get_local_player_slot() != rec_spid:
+			_fail("Reconnected client failed to cache pending resync or restore sim_pid (slot=%d expected=%d)" % [c1_rejoin.get_local_player_slot(), rec_spid])
+		else:
+			_pass("Mid-match peer reconnect & pending resync handoff verified (restored sim_pid=%d)" % rec_spid)
+
+	# 3) Disconnect again and verify Host force_skip_reconnect() resolves sim_pid cleanly for Bot takeover!
+	c1_rejoin.leave_lobby()
+	_pump_peers([host], 35, 10)
+	host.force_skip_reconnect()
+	if host.is_waiting_reconnect() or finalized_dc.size() != 1 or int(finalized_dc[0]["resolved_spid"]) < 0:
+		_fail("force_skip_reconnect() failed to finalize disconnect cleanly (dc=%s waiting=%s)" % [str(finalized_dc), str(host.is_waiting_reconnect())])
+	else:
+		_pass("Host force_skip_reconnect() cleanly finalized disconnect with valid sim_pid=%d for Bot takeover" % int(finalized_dc[0]["resolved_spid"]))
+
+	c1_rejoin.leave_lobby()
+	host.leave_lobby()
+	root.remove_child(c1_rejoin)
+	root.remove_child(c1)
+	root.remove_child(host)
+	c1_rejoin.free()
+	c1.free()
+	host.free()
+
+
 func _init() -> void:
 	print("=== Lunar Lieutenant Headless Multiplayer Regression Test ===")
 	_test_int64_packet_roundtrip()
 	_test_compacted_off_slot_mapping()
 	_test_three_peer_lan_lockstep_and_resync()
+	_test_reconnect_grace_period()
 
 	if _failures.is_empty():
 		print("=== MULTIPLAYER_TEST_PASS (0 failures) ===")

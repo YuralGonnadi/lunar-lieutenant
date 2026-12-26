@@ -159,6 +159,11 @@ def create_ironworks_materials() -> dict:
             "mat_dome_frame", (0.52, 0.55, 0.60), 0.84, 0.28,
             tex_normal=hull_nrm, normal_strength=0.32,
         ),
+        "mat_dome_glass": _make_pbr(
+            "mat_dome_glass", (0.16, 0.10, 0.24), 0.15, 0.18,
+            emission_col=(0.95, 0.50, 0.14), emission_strength=0.65,
+            coat_weight=0.95, coat_rough=0.05,
+        ),
         "mat_accent_team": _make_pbr(
             "mat_accent_team", (0.96, 0.52, 0.12), 0.45, 0.26,
         ),

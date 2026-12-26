@@ -1,8 +1,8 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_j4r3o"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks.tres" id="2_5trbm"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks_spinner.tres" id="3_cin5h"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks.res" id="2_5trbm"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/core_ironworks_spinner.res" id="3_cin5h"]
 
 [node name="CoreIronworks" type="Node3D"]
 script = ExtResource("1_j4r3o")

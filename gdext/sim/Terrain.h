@@ -32,6 +32,7 @@ public:
     std::array<float, GRID * GRID> baseWaterDepth{};
     std::array<float, GRID * GRID> poolDepth{};
     std::array<float, GRID * GRID> basePoolDepth{};
+    std::array<float, GRID * GRID> waterSpeed_{};
     bool waterDirty = true;
     float waterFlowTimer = 0.0f;
     float maxSurfaceHeight = 12.0f;
@@ -81,6 +82,7 @@ public:
 
     // Returns true if waterDepth moved during this call
     bool stepWaterFlow(float dt, int subSteps = 6);
+    void levelWaterBasins();
     void triggerWaterWave(float cx, float cz, float radius, float strength);
     void deformCrater(float cx, float cz, float radius, float depth);
     void raisePlateau(float cx, float cz, float radius, float deltaH);

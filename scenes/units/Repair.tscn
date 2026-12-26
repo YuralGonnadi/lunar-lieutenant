@@ -1,10 +1,10 @@
 [gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_psw4q"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair.tres" id="2_bcaap"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_a.tres" id="3_b74dr"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_b.tres" id="4_gvkyo"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_jets.tres" id="5_ehu2w"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair.res" id="2_bcaap"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_a.res" id="3_b74dr"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_leg_b.res" id="4_gvkyo"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/repair_jets.res" id="5_ehu2w"]
 
 [node name="Repair" type="Node3D"]
 script = ExtResource("1_psw4q")

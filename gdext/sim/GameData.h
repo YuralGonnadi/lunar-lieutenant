@@ -40,6 +40,8 @@ enum class UnitType : int {
     BunkerBuster,
     Leech,
     MortarHub,
+    RedundancyHub,
+    ConnectionLine,
     Count
 };
 

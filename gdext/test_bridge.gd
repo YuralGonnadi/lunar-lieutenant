@@ -39,7 +39,7 @@ func _init() -> void:
 	assert(is_equal_approx(ws, 144.0))
 	assert(players.size() == 2)
 	assert(entities.size() == 2)
-	assert(defs.size() == 27)
+	assert(defs.size() == 29)
 
 	# Verify Capacitor stowed at cost=5 and not buildable, and Mine at cost=3
 	var cap_ok := false
@@ -61,7 +61,7 @@ func _init() -> void:
 	var hf: Image = sim.get_height_fog_image()
 	var liq: Image = sim.get_liquid_image()
 	assert(hf != null and hf.get_width() == 128 and hf.get_height() == 128 and hf.get_format() == Image.FORMAT_RGBAF)
-	assert(liq != null and liq.get_width() == 128 and liq.get_height() == 128 and liq.get_format() == Image.FORMAT_RGF)
+	assert(liq != null and liq.get_width() == 128 and liq.get_height() == 128 and liq.get_format() == Image.FORMAT_RGBAF)
 	sim.clear_terrain_dirty()
 	assert(sim.is_terrain_dirty() == false)
 	print("images OK: hf=", hf.get_size(), " fmt=", hf.get_format(), " liq=", liq.get_size(), " fmt=", liq.get_format())

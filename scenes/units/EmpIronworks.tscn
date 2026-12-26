@@ -1,18 +1,15 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_t7oth"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/emp_ironworks.tres" id="2_pkobc"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/emp_ironworks_spinner.tres" id="3_o54yd"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_oynwi"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/emp_ironworks.res" id="2_t7oth"]
 
 [node name="EmpIronworks" type="Node3D"]
-script = ExtResource("1_t7oth")
+script = ExtResource("1_oynwi")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_pkobc")
-
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-mesh = ExtResource("3_o54yd")
+mesh = ExtResource("2_t7oth")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
 light_energy = 1.35

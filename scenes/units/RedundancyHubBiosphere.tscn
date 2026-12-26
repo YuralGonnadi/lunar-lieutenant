@@ -1,0 +1,28 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_8qpnk"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_biosphere.res" id="2_4rs7w"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_biosphere_spinner.res" id="3_2inwu"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_biosphere_turret.res" id="4_7eeks"]
+
+[node name="RedundancyHubBiosphere" type="Node3D"]
+script = ExtResource("1_8qpnk")
+unit_role = "core"
+armor_style = "biosphere"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_4rs7w")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.38, 0)
+mesh = ExtResource("3_2inwu")
+
+[node name="AnimTurret" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.4506927, 1.78, -0.84762967)
+mesh = ExtResource("4_7eeks")
+
+[node name="DomeInteriorLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+light_energy = 1.6
+omni_range = 4.2
+omni_attenuation = 1.45

@@ -1,11 +1,12 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_xdf82"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/spike.tres" id="2_lt2kq"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/spike.res" id="2_lt2kq"]
 
 [node name="Spike" type="Node3D"]
 script = ExtResource("1_xdf82")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_lt2kq")

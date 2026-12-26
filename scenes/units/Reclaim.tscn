@@ -1,18 +1,19 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_vy2sl"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/reclaim.tres" id="2_xgwle"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/reclaim_spinner.tres" id="3_i267n"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/reclaim.res" id="2_xgwle"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/reclaim_spinner.res" id="3_i267n"]
 
 [node name="Reclaim" type="Node3D"]
 script = ExtResource("1_vy2sl")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_xgwle")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0)
 mesh = ExtResource("3_i267n")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]

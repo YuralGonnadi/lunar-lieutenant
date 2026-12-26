@@ -1,18 +1,15 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_21eci"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/emp.tres" id="2_orf84"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/emp_spinner.tres" id="3_hk5jn"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_gt21o"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/emp.res" id="2_21eci"]
 
 [node name="Emp" type="Node3D"]
-script = ExtResource("1_21eci")
+script = ExtResource("1_gt21o")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_orf84")
-
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-mesh = ExtResource("3_hk5jn")
+mesh = ExtResource("2_21eci")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
 light_energy = 1.35

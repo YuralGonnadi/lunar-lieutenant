@@ -1,8 +1,8 @@
 [gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_gkc5q"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/flare.tres" id="2_kmxwj"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_core.tres" id="3_4pbae"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare.res" id="2_kmxwj"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/flare_core.res" id="3_4pbae"]
 [ext_resource type="Shader" path="res://shaders/thruster_plume.gdshader" id="4_na5ly"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_7528h"]
@@ -80,9 +80,11 @@ unit_role = "projectile"
 armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
+cast_shadow = 0
 mesh = ExtResource("2_kmxwj")
 
 [node name="FlareCore" type="MeshInstance3D" parent="."]
+cast_shadow = 0
 mesh = ExtResource("3_4pbae")
 
 [node name="RcsJets" type="Node3D" parent="."]
@@ -93,6 +95,7 @@ transform = Transform3D(1, 0, 0, 0, -4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0
 
 [node name="RcsJetTop" type="MeshInstance3D" parent="RcsJets/RcsPivotTop"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.29, 0)
+cast_shadow = 0
 mesh = SubResource("CylinderMesh_4qygo")
 
 [node name="RcsPivotBot" type="Node3D" parent="RcsJets"]
@@ -100,6 +103,7 @@ transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, -
 
 [node name="RcsJetBot" type="MeshInstance3D" parent="RcsJets/RcsPivotBot"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.29, 0)
+cast_shadow = 0
 mesh = SubResource("CylinderMesh_4qygo")
 
 [node name="BoosterFlame" type="Node3D" parent="."]
@@ -108,10 +112,12 @@ visible = false
 
 [node name="FlameOuter" type="MeshInstance3D" parent="BoosterFlame"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.625, 0)
+cast_shadow = 0
 mesh = SubResource("CylinderMesh_uusg3")
 
 [node name="FlameInner" type="MeshInstance3D" parent="BoosterFlame"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.36, 0)
+cast_shadow = 0
 mesh = SubResource("CylinderMesh_86mjo")
 
 [node name="FlareBurnLight" type="OmniLight3D" parent="."]

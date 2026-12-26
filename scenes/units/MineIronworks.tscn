@@ -1,19 +1,15 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_c2q78"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/mine_ironworks.tres" id="2_3kpfq"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/mine_ironworks_spinner.tres" id="3_55cot"]
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_b1oje"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/mine_ironworks.res" id="2_c2q78"]
 
 [node name="MineIronworks" type="Node3D"]
-script = ExtResource("1_c2q78")
+script = ExtResource("1_b1oje")
 unit_role = "mine"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
-mesh = ExtResource("2_3kpfq")
-
-[node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 0)
-mesh = ExtResource("3_55cot")
+mesh = ExtResource("2_c2q78")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0)

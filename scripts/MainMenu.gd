@@ -61,6 +61,7 @@ var _font_semi: Font = null
 @onready var _hotkeys_back_btn: Button = %HotkeysBackBtn
 @onready var _settings_close_btn: Button = %SettingsCloseBtn
 var _rebinding_action: String = ""
+var _music_vol_toggle_btn: Button = null
 @onready var _feature_overlay: PanelContainer = %FeatureOverlay
 @onready var _feature_title: Label = %FeatureTitle
 @onready var _feature_desc: Label = %FeatureDesc
@@ -71,8 +72,8 @@ var _rebinding_action: String = ""
 
 func _ready() -> void:
 	# Pre-warm global audio (synchronous clip synthesis) after the first frames render,
-	# so the first button click doesn't stall before its animation starts.
-	get_tree().create_timer(0.35).timeout.connect(func(): AudioController.ensure_global_menu_audio(get_tree()))
+	# then start menu music & announce Main Menu entry with the neural .wav voice.
+	get_tree().create_timer(0.35).timeout.connect(_on_main_menu_audio_ready)
 	GameSession.load_settings()
 	GameSession.apply_native_display_resolution()
 	_load_prototype_fonts()
@@ -82,12 +83,12 @@ func _ready() -> void:
 	var sn := get_node_or_null("/root/SteamNet")
 	if sn != null:
 		sn.leave_lobby()
-	_online_btn.pressed.connect(func(): _activate_menu_button(_online_btn, "res://assets/audio/voice/multiplayer.mp3", _on_online_lobby_pressed, true))
-	_hotseat_btn.pressed.connect(func(): _activate_menu_button(_hotseat_btn, "res://assets/audio/voice/multiplayer.mp3", _on_hotseat_pressed, true))
-	_skirmish_btn.pressed.connect(func(): _activate_menu_button(_skirmish_btn, "res://assets/audio/voice/single_player.mp3", _on_skirmish_pressed, true))
-	_map_editor_btn.pressed.connect(func(): _activate_menu_button(_map_editor_btn, "res://assets/audio/voice/map_editor.mp3", _on_map_editor_pressed, true))
-	_settings_btn.pressed.connect(func(): _activate_menu_button(_settings_btn, "res://assets/audio/voice/options.mp3", func(): _open_overlay(_settings_overlay), false))
-	_replay_btn.pressed.connect(func(): _activate_menu_button(_replay_btn, "res://assets/audio/voice/replay_theatre.mp3", _on_replay_theatre_pressed, true))
+	_online_btn.pressed.connect(func(): _activate_menu_button(_online_btn, "res://assets/audio/voice/multiplayer.wav", _on_online_lobby_pressed, true))
+	_hotseat_btn.pressed.connect(func(): _activate_menu_button(_hotseat_btn, "res://assets/audio/voice/multiplayer.wav", _on_hotseat_pressed, true))
+	_skirmish_btn.pressed.connect(func(): _activate_menu_button(_skirmish_btn, "res://assets/audio/voice/single_player.wav", _on_skirmish_pressed, true))
+	_map_editor_btn.pressed.connect(func(): _activate_menu_button(_map_editor_btn, "res://assets/audio/voice/map_editor.wav", _on_map_editor_pressed, true))
+	_settings_btn.pressed.connect(func(): _activate_menu_button(_settings_btn, "res://assets/audio/voice/options.wav", func(): _open_overlay(_settings_overlay), false))
+	_replay_btn.pressed.connect(func(): _activate_menu_button(_replay_btn, "res://assets/audio/voice/replay_theatre.wav", _on_replay_theatre_pressed, true))
 	_quit_btn.pressed.connect(func(): get_tree().quit())
 	_hull_cycle_btn.pressed.connect(_on_hull_cycle_pressed)
 	_gfx_toggle_btn.pressed.connect(_on_graphics_toggled)
@@ -115,6 +116,7 @@ func _ready() -> void:
 	_settings_close_btn.pressed.connect(func(): _close_overlay(_settings_overlay))
 	_feature_close_btn.pressed.connect(func(): _close_overlay(_feature_overlay))
 
+	_setup_music_volume_button()
 	_settings_overlay.visible = false
 	_config_overlay.visible = false
 	_hotkeys_overlay.visible = false
@@ -176,6 +178,17 @@ func _setup_futuristic_voice_bus() -> void:
 		_voice_player.bus = "VoiceAI"
 
 
+func _on_main_menu_audio_ready() -> void:
+	if not is_inside_tree() or _transitioning:
+		return
+	AudioController.ensure_global_menu_audio(get_tree())
+	AudioController.play_menu_music(get_tree())
+	if DisplayServer.get_name() == "headless":
+		return
+	var voice_path: String = _resolve_voice_path("res://assets/audio/voice/main_menu.wav")
+	AudioController.play_global_voice_cue(get_tree(), voice_path, "menu_confirm", 0.92)
+
+
 func _load_prototype_fonts() -> void:
 	if ResourceLoader.exists(FONT_DISPLAY_PATH):
 		_font_display = load(FONT_DISPLAY_PATH) as Font
@@ -209,6 +222,10 @@ func _refresh_settings_buttons() -> void:
 	_display_toggle_btn.text = "DISPLAY: FULLSCREEN" if _fullscreen else "DISPLAY: WINDOWED"
 	_hud_layout_toggle_btn.text = "HUD LAYOUT: %s" % GameSession.get_hud_layout_name()
 	_voice_mode_toggle_btn.text = "ANNOUNCER AUDIO: %s" % GameSession.get_voice_mode_name()
+	if _music_vol_toggle_btn != null:
+		var pct: int = int(round(GameSession.music_volume * 100.0))
+		_music_vol_toggle_btn.text = "SOUNDTRACK VOLUME: %s" % ("OFF" if pct <= 0 else ("%d%%" % pct))
+		UIThemeFX.apply_candy_pill_button(_music_vol_toggle_btn, Color(0.24, 0.56, 0.86) if pct > 0 else Color(0.36, 0.40, 0.52))
 	_geothermal_toggle_btn.text = "ENERGY SOURCE: %s" % GameSession.get_energy_source_name()
 	UIThemeFX.apply_candy_pill_button(_geothermal_toggle_btn, Color(0.86, 0.42, 0.14) if GameSession.geothermal_vents else Color(0.50, 0.28, 0.78))
 	_units_5e_toggle_btn.text = "5E BUILDINGS: %s" % GameSession.get_5e_units_label()
@@ -305,12 +322,6 @@ func _activate_menu_button(btn: Button, voice_path: String, on_complete: Callabl
 		tw.parallel().tween_property(_command_deck, "modulate:a", 0.0, 0.32)
 		tw.parallel().tween_property(_featured_badge, "modulate:a", 0.0, 0.32)
 	await tw.finished
-	if fade_full_screen and DisplayServer.get_name() != "headless":
-		# Let opening menu voice finish cleanly before synchronous scene load stalls audio
-		var clip_len: float = _get_voice_clip_length(resolved_voice)
-		var extra_wait: float = clampf(clip_len - 0.68, 0.0, 2.20)
-		if extra_wait > 0.04:
-			await get_tree().create_timer(extra_wait).timeout
 	_transitioning = false
 	on_complete.call()
 
@@ -417,6 +428,35 @@ func _on_hud_layout_toggled() -> void:
 func _on_voice_mode_toggled() -> void:
 	GameSession.cycle_voice_mode()
 	_refresh_settings_buttons()
+
+
+func _setup_music_volume_button() -> void:
+	if _voice_mode_toggle_btn == null:
+		return
+	var parent_box := _voice_mode_toggle_btn.get_parent()
+	if parent_box == null:
+		return
+	_music_vol_toggle_btn = Button.new()
+	_music_vol_toggle_btn.name = "SettingsMusicVolBtn"
+	_music_vol_toggle_btn.custom_minimum_size = _voice_mode_toggle_btn.custom_minimum_size
+	_music_vol_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_music_vol_toggle_btn.add_theme_font_size_override("font_size", _voice_mode_toggle_btn.get_theme_font_size("font_size"))
+	if _font_bold != null:
+		_music_vol_toggle_btn.add_theme_font_override("font", _font_bold)
+	_music_vol_toggle_btn.pressed.connect(func():
+		var steps: Array[float] = [1.0, 0.72, 0.40, 0.0]
+		var cur: float = GameSession.music_volume
+		var next_val: float = 0.72
+		for i in range(steps.size()):
+			if absf(cur - steps[i]) < 0.08:
+				next_val = steps[(i + 1) % steps.size()]
+				break
+		GameSession.set_music_volume(next_val)
+		AudioController.sync_music_bus_volume()
+		_refresh_settings_buttons()
+	)
+	parent_box.add_child(_music_vol_toggle_btn)
+	parent_box.move_child(_music_vol_toggle_btn, _voice_mode_toggle_btn.get_index() + 1)
 
 
 func _on_geothermal_toggled() -> void:

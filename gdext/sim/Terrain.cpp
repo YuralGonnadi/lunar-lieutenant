@@ -712,6 +712,7 @@ void Terrain::generate(uint32_t newSeed, int biome, float sizeWorld, const std::
     baseHeights = heights;
     baseWaterDepth = waterDepth;
     basePoolDepth = poolDepth;
+    waterSpeed_.fill(0.0f);
     waterDirty = true;
     waterFlowTimer = 0.0f;
     ++terrainVersion;
@@ -723,6 +724,7 @@ void Terrain::resetDamage() {
     heights = baseHeights;
     waterDepth = baseWaterDepth;
     poolDepth = basePoolDepth;
+    waterSpeed_.fill(0.0f);
     scorch.fill(0.0f);
     waterDirty = true;
     waterFlowTimer = 0.0f;
@@ -820,7 +822,8 @@ bool Terrain::stepWaterFlow(float dt, int subSteps) {
     auto stepLayer = [&](std::array<float, GRID * GRID>& liq,
                          std::array<uint8_t, TILE_GRID * TILE_GRID>& tileActive,
                          bool& anyActive,
-                         float rate) -> bool {
+                         float rate,
+                         bool trackSpeed) -> bool {
         if (!anyActive) return false;
         bool layerMoved = false;
         for (int step = 0; step < subSteps; ++step) {
@@ -966,6 +969,18 @@ bool Terrain::stepWaterFlow(float dt, int subSteps) {
                                 float s = heights[idx] + nw;
                                 if (s > maxSurfaceHeight) maxSurfaceHeight = s;
                             }
+                            if (trackSpeed) {
+                                float nw = liq[idx];
+                                if (nw <= 1e-5f) {
+                                    waterSpeed_[idx] = 0.0f;
+                                } else if (std::abs(d) > 2.5e-5f) {
+                                    float spd = clampf(std::abs(d) / (std::max(0.22f, nw) * std::max(dt, 0.01f) * 0.65f), 0.0f, 3.0f);
+                                    waterSpeed_[idx] = clampf(waterSpeed_[idx] * 0.65f + spd * 0.35f, 0.0f, 3.0f);
+                                } else {
+                                    waterSpeed_[idx] *= 0.78f;
+                                    if (waterSpeed_[idx] < 0.005f) waterSpeed_[idx] = 0.0f;
+                                }
+                            }
                         }
                     }
                 }
@@ -975,13 +990,84 @@ bool Terrain::stepWaterFlow(float dt, int subSteps) {
         return layerMoved;
     };
 
-    bool waterMoved = stepLayer(waterDepth, waterTileActive_, waterAnyActive_, baseRate);
-    bool poolMoved = stepLayer(poolDepth, poolTileActive_, poolAnyActive_, baseRate * 0.80f);
+    bool waterMoved = stepLayer(waterDepth, waterTileActive_, waterAnyActive_, baseRate, true);
+    bool poolMoved = stepLayer(poolDepth, poolTileActive_, poolAnyActive_, baseRate * 0.80f, false);
     if (waterMoved || poolMoved) {
         waterDirty = true;
         ++terrainVersion;
     }
     return waterMoved;
+}
+
+void Terrain::levelWaterBasins() {
+    constexpr int N = GRID * GRID;
+    std::array<uint8_t, N> visited{};
+    std::vector<int> comp;
+    std::vector<int> bfs;
+    comp.reserve(512);
+    bfs.reserve(512);
+
+    for (int start = 0; start < N; ++start) {
+        if (visited[start] || waterDepth[start] < 0.03f) continue;
+        comp.clear();
+        bfs.clear();
+        visited[start] = 1;
+        bfs.push_back(start);
+        double totalVol = 0.0;
+        float minH = 1e9f;
+        float maxSurf = -1e9f;
+
+        size_t head = 0;
+        while (head < bfs.size()) {
+            int i = bfs[head++];
+            comp.push_back(i);
+            totalVol += static_cast<double>(waterDepth[i]);
+            minH = std::min(minH, heights[i]);
+            maxSurf = std::max(maxSurf, heights[i] + waterDepth[i]);
+            int iz = i / GRID;
+            int ix = i % GRID;
+            int nbrs[4] = {
+                iz * GRID + wrapIdx(ix - 1),
+                iz * GRID + wrapIdx(ix + 1),
+                wrapIdx(iz - 1) * GRID + ix,
+                wrapIdx(iz + 1) * GRID + ix
+            };
+            for (int n : nbrs) {
+                if (!visited[n] && waterDepth[n] >= 0.012f && poolDepth[n] <= 0.05f) {
+                    visited[n] = 1;
+                    bfs.push_back(n);
+                }
+            }
+        }
+        if (comp.empty() || totalVol < 0.02) continue;
+
+        float lo = minH;
+        float hi = maxSurf + 0.5f;
+        for (int iter = 0; iter < 18; ++iter) {
+            float mid = 0.5f * (lo + hi);
+            double vol = 0.0;
+            for (int idx : comp) {
+                if (mid > heights[idx]) vol += static_cast<double>(mid - heights[idx]);
+            }
+            if (vol < totalVol) lo = mid;
+            else hi = mid;
+        }
+        float eqSurf = 0.5f * (lo + hi);
+        for (int idx : comp) {
+            float nd = std::max(0.0f, eqSurf - heights[idx]);
+            waterDepth[idx] = (nd >= 0.015f) ? nd : 0.0f;
+            waterSpeed_[idx] = 0.0f;
+        }
+    }
+    for (int i = 0; i < N; ++i) {
+        if (waterDepth[i] < 0.015f) {
+            waterDepth[i] = 0.0f;
+            waterSpeed_[i] = 0.0f;
+        }
+    }
+    waterDirty = true;
+    ++terrainVersion;
+    recomputeMaxSurfaceHeight();
 }
 
 void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength) {
@@ -1039,6 +1125,7 @@ void Terrain::triggerWaterWave(float cx, float cz, float radius, float strength)
         for (int i = 0; i < GRID * GRID; ++i) {
             if (flowDelta_[i] != 0.0f) {
                 waterDepth[i] = std::max(0.0f, waterDepth[i] + flowDelta_[i]);
+                waterSpeed_[i] = clampf(waterSpeed_[i] + std::abs(flowDelta_[i]) * 2.2f, 0.0f, 3.0f);
                 float s = heights[i] + waterDepth[i];
                 if (s > maxSurfaceHeight) maxSurfaceHeight = s;
             }
@@ -1430,6 +1517,7 @@ void Terrain::editorSettleWater(int subSteps) {
     int steps = clampi(subSteps, 8, 128);
     markAllFlowTilesActive();
     stepWaterFlow(0.045f, steps);
+    levelWaterBasins();
     baseWaterDepth = waterDepth;
     basePoolDepth = poolDepth;
     waterFlowTimer = 0.0f;
@@ -1444,6 +1532,7 @@ bool Terrain::editorStepWater(float dt) {
         basePoolDepth = poolDepth;
     }
     if (waterFlowTimer <= 0.0f) {
+        levelWaterBasins();
         baseWaterDepth = waterDepth;
         basePoolDepth = poolDepth;
         return true;
@@ -1599,6 +1688,7 @@ void Terrain::editorResetFlat(int biome, float sizeWorld, const std::string& nam
     baseWaterDepth.fill(0.0f);
     poolDepth.fill(0.0f);
     basePoolDepth.fill(0.0f);
+    waterSpeed_.fill(0.0f);
     vents.clear();
     spawnPoints.clear();
     for (int i = 0; i < 8; ++i) {
@@ -1776,6 +1866,7 @@ bool Terrain::loadMap(const std::string& path) {
     }
     waterDirty = true;
     waterFlowTimer = 0.0f;
+    waterSpeed_.fill(0.0f);
     ++terrainVersion;
     recomputeMaxSurfaceHeight();
     markAllFlowTilesActive();

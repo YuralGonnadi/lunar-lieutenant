@@ -137,7 +137,7 @@ inline void damageShieldPanel(Entity& sh, int pid, int dmg, bool splashNeighbors
 }
 
 inline float shieldPylonClearance(UnitType t) {
-    if (t == UnitType::CommandCore) return 2.25f;
+    if (t == UnitType::CommandCore || t == UnitType::RedundancyHub) return 2.25f;
     switch (t) {
         case UnitType::Flak:
         case UnitType::Tower:
@@ -295,6 +295,7 @@ void GameState::startMatch(const MatchConfig& cfg) {
     particles.clear();
     flareZones.clear();
     burningTethers.clear();
+    extraTetherLinks.clear();
     pendingAudio.clear();
     weather = WeatherState{};
     {
@@ -477,6 +478,14 @@ bool GameState::canLaunchUnit(int playerId, int launcherId, UnitType t, std::str
     }
     if (def.cost == 5 && !config.enable5eUnits) {
         if (outErr) *outErr = "5E playtest units disabled";
+        return false;
+    }
+    if ((t == UnitType::RedundancyHub || t == UnitType::ConnectionLine) && !config.enableRedundancyHub) {
+        if (outErr) *outErr = "Redundancy Hub disabled in match config";
+        return false;
+    }
+    if (t == UnitType::ConnectionLine && e->type != UnitType::RedundancyHub) {
+        if (outErr) *outErr = "Only a Redundancy Hub can launch Connection Lines";
         return false;
     }
     // Weapons-only hubs (Offense Hub, Siege Mortar Hub) can ONLY launch weapons
@@ -1030,7 +1039,8 @@ bool GameState::executeCommand(const TurnCmd& cmd) {
                              t == UnitType::Crawler || t == UnitType::Collector || t == UnitType::Shield ||
                              t == UnitType::Cannon || t == UnitType::Hub ||
                              t == UnitType::Pylon || t == UnitType::Capacitor ||
-                             t == UnitType::DroneBay || t == UnitType::MortarHub);
+                             t == UnitType::DroneBay || t == UnitType::MortarHub ||
+                             t == UnitType::RedundancyHub);
     proj.visionMult = (launcher->type == UnitType::MortarHub) ? 2.0f : 1.0f;
     if (t == UnitType::Spike) {
         // Blinding ball of light: 2x normal projectile LoS in flight only
@@ -1868,12 +1878,65 @@ void GameState::handleUtilityImpact(const Projectile& p, Vec2 center) {
             pendingAudio.push_back({"tether_lock", "", p.ownerId});
         }
         explosions.push_back({{center.x, terrain.heightAt(center.x, center.y) + 0.5f, center.y}, p.blastRadius, 0.0f, 0.55f, {0.98f, 0.82f, 0.28f}});
+    } else if (p.type == UnitType::ConnectionLine) {
+        const Entity* src = findEntity(p.launcherId);
+        if (!src || !src->alive || src->type != UnitType::RedundancyHub || src->ownerId != p.ownerId) {
+            lastEventNotice = "CONNECTION LINE FAILED — SOURCE LOST";
+            explosions.push_back({{center.x, terrain.heightAt(center.x, center.y) + 0.5f, center.y}, 1.8f, 0.0f, 0.45f, {1.0f, 0.45f, 0.25f}});
+            pendingAudio.push_back({"ui_error", "", p.ownerId});
+            return;
+        }
+        int targetId = -1;
+        float bestD = p.blastRadius;
+        for (const auto& e : entities) {
+            if (!e.alive || e.ownerId != p.ownerId || e.id == src->id) continue;
+            if (!GameData::instance().unit(e.type).requiresTether) continue;
+            float d = wrapDist2D(e.pos, center, terrain.worldSize);
+            if (d <= bestD) { bestD = d; targetId = e.id; }
+        }
+        if (targetId < 0) {
+            lastEventNotice = "CONNECTION LINE MISSED FRIENDLY STRUCTURE";
+            explosions.push_back({{center.x, terrain.heightAt(center.x, center.y) + 0.5f, center.y}, 1.8f, 0.0f, 0.45f, {0.85f, 0.62f, 0.25f}});
+            pendingAudio.push_back({"ui_error", "", p.ownerId});
+            return;
+        }
+        const Entity* dst = findEntity(targetId);
+        if (!dst || !dst->alive) return;
+        bool alreadyLinked = (src->parentId == dst->id || dst->parentId == src->id);
+        if (!alreadyLinked) {
+            for (const auto& lk : extraTetherLinks) {
+                if ((lk.fromId == src->id && lk.toId == dst->id) ||
+                    (lk.fromId == dst->id && lk.toId == src->id)) {
+                    alreadyLinked = true;
+                    break;
+                }
+            }
+        }
+        if (alreadyLinked) {
+            lastEventNotice = "ALREADY LINKED TO REDUNDANCY HUB";
+            explosions.push_back({{dst->pos.x, dst->y + 0.6f, dst->pos.y}, 2.0f, 0.0f, 0.45f, {0.42f, 0.90f, 1.0f}});
+            pendingAudio.push_back({"ui_deploy", "", p.ownerId});
+            return;
+        }
+        if (tetherCrossesWater(src->pos, dst->pos)) {
+            const auto& cols = GameData::instance().colors();
+            Vec3 pcol = cols[players[p.ownerId].cfg.colorId % cols.size()].emissive;
+            burningTethers.push_back({src->pos, dst->pos, pcol, 0.0f, 0.72f, true, 1.0f});
+            lastEventNotice = "WATER BLOCKS CONNECTION LINE";
+            pendingAudio.push_back({"bridge_severed", "", p.ownerId});
+            return;
+        }
+        extraTetherLinks.push_back({src->id, dst->id, p.ownerId});
+        const std::string& tname = GameData::instance().unit(dst->type).shortName;
+        lastEventNotice = "REDUNDANT POWER LINKED -> " + tname;
+        explosions.push_back({{dst->pos.x, dst->y + 0.6f, dst->pos.y}, 2.4f, 0.0f, 0.55f, {0.36f, 0.96f, 1.0f}});
+        pendingAudio.push_back({"tether_lock", "", p.ownerId});
     }
 }
 
 void GameState::spawnImpact(const Projectile& p, Vec3 hitPos) {
     Vec2 h2{hitPos.x, hitPos.z};
-    if (p.type == UnitType::Repair || p.type == UnitType::Reclaim) {
+    if (p.type == UnitType::Repair || p.type == UnitType::Reclaim || p.type == UnitType::ConnectionLine) {
         handleUtilityImpact(p, h2);
         return;
     }
@@ -2280,6 +2343,18 @@ void GameState::handleSpikeImpact(const Projectile& p, Vec3 hitPos) {
                     spawnParticles({ch.pos.x, ch.y + 0.75f, ch.pos.y}, arcCol, 16, 6.5f);
                 }
             }
+            for (const auto& lk : extraTetherLinks) {
+                int nbId = (lk.fromId == hitEnt->id) ? lk.toId : ((lk.toId == hitEnt->id) ? lk.fromId : -1);
+                if (nbId < 0) continue;
+                if (const Entity* nb = findEntity(nbId)) {
+                    if (nb->alive && added.insert(nb->id).second) {
+                        dmgList.push_back({nb->id, 2});
+                        emitSpikeSurgeBeam(hitXZ, nb->pos, 0.60f);
+                        explosions.push_back({{nb->pos.x, nb->y + 0.75f, nb->pos.y}, 2.1f, 0.0f, 0.50f, arcCol});
+                        spawnParticles({nb->pos.x, nb->y + 0.75f, nb->pos.y}, arcCol, 16, 6.5f);
+                    }
+                }
+            }
 
             terrain.deformCrater(h2.x, h2.y, 1.35f, 0.35f);
             pendingAudio.push_back({"explosion_large", "", p.ownerId});
@@ -2451,7 +2526,7 @@ void GameState::processEntityDestructions(const std::vector<int>& initialDeadIds
         std::vector<int> secondaryKilled;
         if (dead.type == UnitType::CommandCore) {
             triggerCoreCollapse(dead.id, attackerId, &secondaryKilled);
-        } else if (dead.type == UnitType::Hub || dead.type == UnitType::Collector) {
+        } else if (dead.type == UnitType::Hub || dead.type == UnitType::Collector || dead.type == UnitType::RedundancyHub) {
             triggerHubExplosion(dead, attackerId, &secondaryKilled);
         } else if (dead.type == UnitType::Crawler) {
             terrain.deformCrater(dead.pos.x, dead.pos.y, 2.0f, 0.75f);
@@ -2659,16 +2734,27 @@ void GameState::triggerCoreCollapse(int coreEntityId, int attackerId, std::vecto
             int own = e.ownerId;
             Entity coreCopy = e;
             triggerHubExplosion(coreCopy, attackerId, outKilledIds);
-            for (auto& other : entities) {
-                if (other.alive && other.ownerId == own && GameData::instance().unit(other.type).requiresTether) {
-                    other.alive = false;
-                    explosions.push_back({{other.pos.x, other.y + 0.6f, other.pos.y}, 3.2f, 0.0f, 0.65f, {1.0f, 0.45f, 0.15f}});
-                    if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && own != attackerId) {
-                        players[attackerId].stats.targetsWrecked += 1;
-                    }
+            bool hasLiveRedundancyRoot = false;
+            for (const auto& other : entities) {
+                if (other.alive && other.ownerId == own && other.type == UnitType::RedundancyHub) {
+                    hasLiveRedundancyRoot = true;
+                    break;
                 }
             }
-            players[own].alive = false;
+            if (!hasLiveRedundancyRoot) {
+                for (auto& other : entities) {
+                    if (other.alive && other.ownerId == own && GameData::instance().unit(other.type).requiresTether) {
+                        other.alive = false;
+                        explosions.push_back({{other.pos.x, other.y + 0.6f, other.pos.y}, 3.2f, 0.0f, 0.65f, {1.0f, 0.45f, 0.15f}});
+                        if (attackerId >= 0 && attackerId < static_cast<int>(players.size()) && own != attackerId) {
+                            players[attackerId].stats.targetsWrecked += 1;
+                        }
+                    }
+                }
+                players[own].alive = false;
+            } else {
+                lastEventNotice = "CORE LOST — REDUNDANCY HUB HOLDING POWER!";
+            }
             return;
         }
     }
@@ -2680,8 +2766,6 @@ void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
     Vec3 ownerCol = GameData::instance().colors()[players[ownerId].cfg.colorId % 8].emissive;
 
     const size_t nEnt = entities.size();
-    tetherHeadChild_.assign(nEnt, -1);
-    tetherNextSib_.assign(nEnt, -1);
     tetherFlooded_.assign(nEnt, 0);
     tetherConnected_.assign(nEnt, 0);
     tetherQueue_.clear();
@@ -2697,31 +2781,6 @@ void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
         return (idx >= 0 && static_cast<size_t>(idx) < nEnt) ? idx : -1;
     };
 
-    for (size_t i = 0; i < nEnt; ++i) {
-        const auto& ent = entities[i];
-        if (!ent.alive || ent.ownerId != ownerId || ent.parentId < 0) continue;
-        int pIdx = findIdxById(ent.parentId);
-        if (pIdx >= 0) {
-            tetherNextSib_[i] = tetherHeadChild_[static_cast<size_t>(pIdx)];
-            tetherHeadChild_[static_cast<size_t>(pIdx)] = static_cast<int>(i);
-        }
-    }
-
-    int coreIdx = findIdxById(players[ownerId].coreEntityId);
-    if (coreIdx < 0 || !entities[static_cast<size_t>(coreIdx)].alive) {
-        for (auto& e : entities) {
-            if (e.alive && e.ownerId == ownerId && GameData::instance().unit(e.type).requiresTether) {
-                int pIdx = findIdxById(e.parentId);
-                if (pIdx >= 0) {
-                    burningTethers.push_back({entities[static_cast<size_t>(pIdx)].pos, e.pos, ownerCol, 0.0f, 0.90f, false, 0.15f});
-                }
-                e.alive = false;
-            }
-        }
-        players[ownerId].alive = false;
-        return;
-    }
-
     const float ws = terrain.worldSize;
     auto pointOnBridge = [&](Vec2 pos) -> bool {
         constexpr float maxDistSq = 3.35f * 3.35f;
@@ -2731,48 +2790,104 @@ void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
         return false;
     };
 
-    // Check for any existing tether severed by newly flooded blue water!
+    auto checkLinkFloodBreak = [&](Vec2 aPos, Vec2 bPos) -> float {
+        Vec2 delta = wrapDelta2D(aPos, bPos, ws);
+        float dist = delta.len();
+        if (dist < 0.5f) return -1.0f;
+        int samples = std::max(6, static_cast<int>(std::ceil(dist / 0.85f)));
+        for (int s = 1; s < samples; ++s) {
+            float t = static_cast<float>(s) / static_cast<float>(samples);
+            Vec2 pt{wrapCoord(aPos.x + delta.x * t, ws),
+                    wrapCoord(aPos.y + delta.y * t, ws)};
+            if (terrain.waterDepthAt(pt.x, pt.y) > 0.14f && !pointOnBridge(pt)) {
+                return t;
+            }
+        }
+        return -1.0f;
+    };
+
+    // Collect all live power roots for this owner: CommandCore + any alive RedundancyHubs!
+    for (size_t i = 0; i < nEnt; ++i) {
+        const auto& e = entities[i];
+        if (!e.alive || e.ownerId != ownerId) continue;
+        if (e.type == UnitType::CommandCore || e.type == UnitType::RedundancyHub) {
+            if (!tetherConnected_[i]) {
+                tetherConnected_[i] = 1;
+                tetherQueue_.push_back(static_cast<int>(i));
+            }
+        }
+    }
+
+    if (tetherQueue_.empty()) {
+        for (auto& e : entities) {
+            if (e.alive && e.ownerId == ownerId && GameData::instance().unit(e.type).requiresTether) {
+                int pIdx = findIdxById(e.parentId);
+                if (pIdx >= 0) {
+                    burningTethers.push_back({entities[static_cast<size_t>(pIdx)].pos, e.pos, ownerCol, 0.0f, 0.90f, false, 0.15f});
+                }
+                e.alive = false;
+            }
+        }
+        extraTetherLinks.erase(
+            std::remove_if(extraTetherLinks.begin(), extraTetherLinks.end(),
+                           [ownerId](const ExtraTetherLink& lk) { return lk.ownerId == ownerId; }),
+            extraTetherLinks.end());
+        players[ownerId].alive = false;
+        return;
+    }
+
+    // Build undirected power graph adjacency from non-flooded primary parentId conduits + extra Connection Line links
+    std::vector<std::vector<int>> adj(nEnt);
+
     for (size_t i = 0; i < nEnt; ++i) {
         const auto& e = entities[i];
         if (!e.alive || e.ownerId != ownerId || e.parentId < 0) continue;
         if (!GameData::instance().unit(e.type).requiresTether) continue;
         int pIdx = findIdxById(e.parentId);
-        if (pIdx >= 0 && entities[static_cast<size_t>(pIdx)].alive) {
+        if (pIdx >= 0 && entities[static_cast<size_t>(pIdx)].alive && entities[static_cast<size_t>(pIdx)].ownerId == ownerId) {
             const Entity& par = entities[static_cast<size_t>(pIdx)];
-            Vec2 delta = wrapDelta2D(par.pos, e.pos, ws);
-            float dist = delta.len();
-            if (dist >= 0.5f) {
-                int samples = std::max(6, static_cast<int>(std::ceil(dist / 0.85f)));
-                float breakT = -1.0f;
-                for (int s = 1; s < samples; ++s) {
-                    float t = static_cast<float>(s) / static_cast<float>(samples);
-                    Vec2 pt{wrapCoord(par.pos.x + delta.x * t, ws),
-                            wrapCoord(par.pos.y + delta.y * t, ws)};
-                    if (terrain.waterDepthAt(pt.x, pt.y) > 0.14f && !pointOnBridge(pt)) {
-                        breakT = t;
-                        break;
-                    }
-                }
-                if (breakT >= 0.0f) {
-                    tetherFlooded_[i] = 1;
-                    burningTethers.push_back({par.pos, e.pos, ownerCol, 0.0f, 0.90f, false, breakT});
-                }
+            float breakT = checkLinkFloodBreak(par.pos, e.pos);
+            if (breakT >= 0.0f) {
+                tetherFlooded_[i] = 1;
+                burningTethers.push_back({par.pos, e.pos, ownerCol, 0.0f, 0.90f, false, breakT});
+            } else {
+                adj[static_cast<size_t>(pIdx)].push_back(static_cast<int>(i));
+                adj[i].push_back(pIdx);
             }
         }
     }
 
-    tetherConnected_[static_cast<size_t>(coreIdx)] = 1;
-    tetherQueue_.push_back(coreIdx);
-    size_t qHead = 0;
+    for (size_t li = 0; li < extraTetherLinks.size(); ) {
+        const auto& lk = extraTetherLinks[li];
+        if (lk.ownerId != ownerId) { ++li; continue; }
+        int aIdx = findIdxById(lk.fromId);
+        int bIdx = findIdxById(lk.toId);
+        if (aIdx < 0 || bIdx < 0 || !entities[static_cast<size_t>(aIdx)].alive || !entities[static_cast<size_t>(bIdx)].alive) {
+            if (aIdx >= 0 && bIdx >= 0) {
+                burningTethers.push_back({entities[static_cast<size_t>(aIdx)].pos, entities[static_cast<size_t>(bIdx)].pos, ownerCol, 0.0f, 0.85f, false, 0.5f});
+            }
+            extraTetherLinks.erase(extraTetherLinks.begin() + static_cast<ptrdiff_t>(li));
+            continue;
+        }
+        float breakT = checkLinkFloodBreak(entities[static_cast<size_t>(aIdx)].pos, entities[static_cast<size_t>(bIdx)].pos);
+        if (breakT >= 0.0f) {
+            burningTethers.push_back({entities[static_cast<size_t>(aIdx)].pos, entities[static_cast<size_t>(bIdx)].pos, ownerCol, 0.0f, 0.90f, false, breakT});
+            extraTetherLinks.erase(extraTetherLinks.begin() + static_cast<ptrdiff_t>(li));
+            continue;
+        }
+        adj[static_cast<size_t>(aIdx)].push_back(bIdx);
+        adj[static_cast<size_t>(bIdx)].push_back(aIdx);
+        ++li;
+    }
 
+    // Multi-root BFS across all live CommandCore + RedundancyHub roots
+    size_t qHead = 0;
     while (qHead < tetherQueue_.size()) {
         int curIdx = tetherQueue_[qHead++];
-        for (int chIdx = tetherHeadChild_[static_cast<size_t>(curIdx)]; chIdx >= 0; chIdx = tetherNextSib_[static_cast<size_t>(chIdx)]) {
-            const auto& e = entities[static_cast<size_t>(chIdx)];
-            if (!e.alive || tetherFlooded_[static_cast<size_t>(chIdx)]) continue;
-            if (!tetherConnected_[static_cast<size_t>(chIdx)]) {
-                tetherConnected_[static_cast<size_t>(chIdx)] = 1;
-                tetherQueue_.push_back(chIdx);
+        for (int nbIdx : adj[static_cast<size_t>(curIdx)]) {
+            if (!tetherConnected_[static_cast<size_t>(nbIdx)] && entities[static_cast<size_t>(nbIdx)].alive) {
+                tetherConnected_[static_cast<size_t>(nbIdx)] = 1;
+                tetherQueue_.push_back(nbIdx);
             }
         }
     }
@@ -2802,6 +2917,14 @@ void GameState::recomputeTetherConnectivity(int ownerId, int attackerId) {
         }
     }
     if (anySevered) {
+        extraTetherLinks.erase(
+            std::remove_if(extraTetherLinks.begin(), extraTetherLinks.end(),
+                           [&](const ExtraTetherLink& lk) {
+                               int a = findIdxById(lk.fromId);
+                               int b = findIdxById(lk.toId);
+                               return a < 0 || b < 0 || !entities[static_cast<size_t>(a)].alive || !entities[static_cast<size_t>(b)].alive;
+                           }),
+            extraTetherLinks.end());
         pendingAudio.push_back({"explosion_small", "", ownerId});
         pendingAudio.push_back({"bridge_severed", "", ownerId});
     }

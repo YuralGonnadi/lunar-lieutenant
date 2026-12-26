@@ -49,6 +49,8 @@ const UNIT_SCENE_PATHS: Dictionary = {
 	24: "res://scenes/units/Tsar.tscn",
 	25: "res://scenes/units/Leech.tscn",
 	26: "res://scenes/units/Mortar.tscn",
+	27: "res://scenes/units/RedundancyHubBiosphere.tscn",
+	28: "res://scenes/units/Pylon.tscn",
 }
 
 const IRONWORKS_SCENE_PATHS: Dictionary = {
@@ -78,9 +80,13 @@ const IRONWORKS_SCENE_PATHS: Dictionary = {
 	24: "res://scenes/units/TsarIronworks.tscn",
 	25: "res://scenes/units/LeechIronworks.tscn",
 	26: "res://scenes/units/MortarIronworks.tscn",
+	27: "res://scenes/units/RedundancyHubIronworks.tscn",
+	28: "res://scenes/units/PylonIronworks.tscn",
 }
 
 const CAPACITOR_UNIT_TYPE: int = 22
+const REDUNDANCY_HUB_UNIT_TYPE: int = 27
+const CONNECTION_LINE_UNIT_TYPE: int = 28
 const COLLECTOR_GEOTHERMAL_SCENE_PATH := "res://scenes/units/CollectorGeothermal.tscn"
 const COLLECTOR_GEOTHERMAL_IRONWORKS_SCENE_PATH := "res://scenes/units/CollectorGeothermalIronworks.tscn"
 const SIM_HZ: int = 60
@@ -103,6 +109,8 @@ var _proj_nodes: Dictionary = {}   # proj_id -> Node3D (UnitVisual)
 var _spike_proj_pos: Dictionary = {} # proj_id -> last world-space Vector3 for Spike impact starburst
 var _repair_proj_state: Dictionary = {} # proj_id -> crawl/jetpack tracking + bot-swarm detonation info
 var _flare_ejected: Dictionary = {} # proj_id -> {pos: Vector3, hover_t: float}
+var _virus_ejected: Dictionary = {} # proj_id -> {pos: Vector3, ejected: bool, jitter_t: float, bug_mesh: Mesh}
+var _hacking_bugs: Array = [] # [{node: MeshInstance3D, start_pos: Vector3, target_pos: Vector3, age: float, dur: float}]
 var _falling_casings: Array = [] # [{node: MeshInstance3D, vel: Vector3, ang_vel: Vector3, age: float, landed: bool}]
 var _flare_burst_lights: Array = [] # [{light: OmniLight3D, age: float, max_age: float, peak_energy: float}]
 var _unit_defs_by_type: Dictionary = {}
@@ -157,6 +165,7 @@ var _last_armor_viewer: int = -1
 var _last_armor_sel_id: int = -2
 var _last_armor_vp_size: Vector2 = Vector2(-1.0, -1.0)
 var _last_show_health_bars: bool = true
+var _last_see_enemy_health: bool = false
 var _cached_hud_ver: int = -2
 var _cached_hud_pid: int = -1
 var _cached_hud_sel_id: int = -2
@@ -204,6 +213,7 @@ var _aim_block_info: Dictionary = {
 var _cached_hf_img: Image = null
 var _cached_liq_img: Image = null
 var _cached_vents: Array = []
+var _cached_extra_tether_links: Array = []
 
 var _cam_saved_active: bool = false
 var _cam_saved_xz: Vector2 = Vector2.ZERO
@@ -211,6 +221,8 @@ var _cam_tracking_proj: bool = false
 var _cam_post_impact_timer: float = 0.0
 var _current_biome_id: int = 0
 var _enable_5e_units: bool = false
+var _enable_redundancy_hub: bool = false
+var _see_enemy_health: bool = false
 var _cached_geothermal_mode: bool = false
 
 # Replay archive & spectator playback state
@@ -231,6 +243,13 @@ var _replay_play_btn: Button = null
 var _replay_speed_btns: Array[Button] = []
 var _replay_vision_btn: Button = null
 var _replay_status_label: Label = null
+
+# 90-second Multiplayer Reconnect Grace banner UI
+var _reconnect_layer: CanvasLayer = null
+var _reconnect_title_lbl: Label = null
+var _reconnect_sub_lbl: Label = null
+var _reconnect_action_btn: Button = null
+var _reconnect_is_host_lost: bool = false
 
 
 func _ready() -> void:
@@ -301,6 +320,24 @@ func _connect_steam_signals() -> void:
 		sn.pause_state_received.connect(_on_steam_pause_state_received)
 	if sn.has_signal("rematch_received") and not sn.rematch_received.is_connected(_on_steam_rematch_received):
 		sn.rematch_received.connect(_on_steam_rematch_received)
+	if sn.has_signal("reconnect_state_changed") and not sn.reconnect_state_changed.is_connected(_on_steam_reconnect_state_changed):
+		sn.reconnect_state_changed.connect(_on_steam_reconnect_state_changed)
+	if sn.has_signal("peer_reconnected") and not sn.peer_reconnected.is_connected(_on_steam_peer_reconnected):
+		sn.peer_reconnected.connect(_on_steam_peer_reconnected)
+	if sn.has_signal("host_disconnected_timeout") and not sn.host_disconnected_timeout.is_connected(_on_steam_host_disconnected_timeout):
+		sn.host_disconnected_timeout.connect(_on_steam_host_disconnected_timeout)
+
+
+func _exit_tree() -> void:
+	var sn := _steam_net()
+	if sn == null:
+		return
+	if sn.has_signal("reconnect_state_changed") and sn.reconnect_state_changed.is_connected(_on_steam_reconnect_state_changed):
+		sn.reconnect_state_changed.disconnect(_on_steam_reconnect_state_changed)
+	if sn.has_signal("peer_reconnected") and sn.peer_reconnected.is_connected(_on_steam_peer_reconnected):
+		sn.peer_reconnected.disconnect(_on_steam_peer_reconnected)
+	if sn.has_signal("host_disconnected_timeout") and sn.host_disconnected_timeout.is_connected(_on_steam_host_disconnected_timeout):
+		sn.host_disconnected_timeout.disconnect(_on_steam_host_disconnected_timeout)
 
 
 func _notification(what: int) -> void:
@@ -457,6 +494,7 @@ func _start_configured_match() -> void:
 	_cached_burning_tethers.clear()
 	_cached_explosions.clear()
 	_cached_beams.clear()
+	_cached_extra_tether_links.clear()
 	_cached_valid_launchers.clear()
 	_cached_valid_launchers_ver = -2
 	_cached_valid_launchers_pid = -1
@@ -528,6 +566,10 @@ func _start_configured_match() -> void:
 		cfg = _resolve_match_config().duplicate(true)
 	if not cfg.has("enable_5e_units"):
 		cfg["enable_5e_units"] = GameSession.enable_5e_units
+	if not cfg.has("enable_redundancy_hub"):
+		cfg["enable_redundancy_hub"] = GameSession.enable_redundancy_hub
+	if not cfg.has("see_enemy_health"):
+		cfg["see_enemy_health"] = GameSession.see_enemy_health
 	if not cfg.has("geothermal_vents"):
 		cfg["geothermal_vents"] = GameSession.geothermal_vents
 	if not cfg.has("shield_panel_destruction"):
@@ -546,6 +588,8 @@ func _start_configured_match() -> void:
 			cfg.erase("custom_map_path")
 	_active_match_cfg = cfg.duplicate(true)
 	_enable_5e_units = bool(cfg.get("enable_5e_units", false))
+	_enable_redundancy_hub = bool(cfg.get("enable_redundancy_hub", false))
+	_see_enemy_health = bool(cfg.get("see_enemy_health", false))
 	_match_geothermal_vents = bool(cfg.get("geothermal_vents", false))
 	_cached_geothermal_mode = _is_geothermal_vents()
 	var ultra: bool = _resolve_ultra_sdfgi(cfg)
@@ -588,6 +632,10 @@ func _start_configured_match() -> void:
 
 	_current_biome_id = biome_id
 	_apply_cinematic_lighting(biome_id, ultra)
+	var gma: Node = AudioController.ensure_global_menu_audio(get_tree())
+	if gma != null and gma.has_method("start_music_context"):
+		gma.call("start_music_context", "map", biome_id)
+	_update_reconnect_banner(false, "", 0.0, false)
 
 	if hud != null and hud.has_method("set_graphics_quality_display"):
 		hud.set_graphics_quality_display(ultra)
@@ -639,6 +687,12 @@ func _clear_visual_nodes() -> void:
 	_spike_proj_pos.clear()
 	_repair_proj_state.clear()
 	_flare_ejected.clear()
+	_virus_ejected.clear()
+	for hb in _hacking_bugs:
+		var hn: Node = hb.get("node")
+		if is_instance_valid(hn):
+			hn.queue_free()
+	_hacking_bugs.clear()
 	for fc in _falling_casings:
 		var fn: Node = fc.get("node")
 		if is_instance_valid(fn):
@@ -846,6 +900,8 @@ func cycle_launcher(dir: int) -> void:
 func _ensure_valid_unit_for_launcher(entities_cache: Array = []) -> void:
 	if _selected_unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
 		_selected_unit_type = 1
+	if (_selected_unit_type == REDUNDANCY_HUB_UNIT_TYPE or _selected_unit_type == CONNECTION_LINE_UNIT_TYPE) and not _enable_redundancy_hub:
+		_selected_unit_type = 1
 	var ents: Array = entities_cache if not entities_cache.is_empty() else sim.get_entities()
 	var launcher_type: int = -1
 	for e in ents:
@@ -853,6 +909,12 @@ func _ensure_valid_unit_for_launcher(entities_cache: Array = []) -> void:
 			launcher_type = int(e.get("type", 0))
 			break
 	if launcher_type < 0:
+		return
+	if _selected_unit_type == CONNECTION_LINE_UNIT_TYPE and launcher_type != REDUNDANCY_HUB_UNIT_TYPE:
+		_selected_unit_type = 1
+		if _launch_mode:
+			_launch_mode = false
+			_cancel_charge()
 		return
 	var l_def: Dictionary = _unit_defs_by_type.get(launcher_type, {})
 	var only_weapons: bool = not bool(l_def.get("can_build_structures", true))
@@ -908,6 +970,10 @@ func _try_start_charge(from_space: bool) -> void:
 		return
 	if _selected_unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
 		_show_toast("5E PLAYTEST UNITS DISABLED", 1.8)
+		audio.play_sfx("ui_error")
+		return
+	if (_selected_unit_type == REDUNDANCY_HUB_UNIT_TYPE or _selected_unit_type == CONNECTION_LINE_UNIT_TYPE) and not _enable_redundancy_hub:
+		_show_toast("REDUNDANCY HUB DISABLED IN CONFIG", 1.8)
 		audio.play_sfx("ui_error")
 		return
 
@@ -984,6 +1050,10 @@ func _fire_charged_shot(auto_min: bool) -> void:
 func _on_hud_unit_selected(unit_type: int) -> void:
 	if unit_type == CAPACITOR_UNIT_TYPE and not _enable_5e_units:
 		_show_toast("5E PLAYTEST UNITS DISABLED", 1.6)
+		audio.play_sfx("ui_error")
+		return
+	if (unit_type == REDUNDANCY_HUB_UNIT_TYPE or unit_type == CONNECTION_LINE_UNIT_TYPE) and not _enable_redundancy_hub:
+		_show_toast("REDUNDANCY HUB DISABLED IN CONFIG", 1.6)
 		audio.play_sfx("ui_error")
 		return
 
@@ -1332,6 +1402,7 @@ func _refresh_sim_snapshots(ms: Dictionary, force: bool = false) -> void:
 	_cached_burning_tethers = sim.get_burning_tethers()
 	_cached_explosions = sim.get_explosions()
 	_cached_beams = sim.get_beams()
+	_cached_extra_tether_links = sim.get_extra_tether_links() if sim.has_method("get_extra_tether_links") else []
 
 
 func _drain_pending_net_commands(sn: Node) -> bool:
@@ -1377,7 +1448,8 @@ func _process(delta: float) -> void:
 
 	var sn := _steam_net()
 	var is_online: bool = (sn != null and sn.is_online_match())
-	var sim_paused: bool = (_net_sim_paused if is_online else _paused) or _hotseat_cover_pending
+	var waiting_reconnect: bool = is_online and sn.has_method("is_waiting_reconnect") and sn.is_waiting_reconnect()
+	var sim_paused: bool = (_net_sim_paused if is_online else _paused) or _hotseat_cover_pending or waiting_reconnect
 	camera.input_enabled = (not _paused) and (not _hotseat_cover_pending)
 	camera.arrows_pan_enabled = not _launch_mode
 
@@ -1612,7 +1684,7 @@ func _process(delta: float) -> void:
 	var beams: Array = _cached_beams
 
 	_sync_entities(dt, entities, players, ws, viewer_id, viewer_team, fog_enabled, state_changed, terrain_dirty)
-	if not projectiles.is_empty() or not _proj_nodes.is_empty() or not _falling_casings.is_empty() or not _flare_burst_lights.is_empty():
+	if not projectiles.is_empty() or not _proj_nodes.is_empty() or not _falling_casings.is_empty() or not _flare_burst_lights.is_empty() or not _hacking_bugs.is_empty():
 		_sync_projectiles(dt, projectiles, players, ws, viewer_id, viewer_team, fog_enabled)
 	if not projectiles.is_empty() or _cam_saved_active:
 		_update_other_turn_camera(dt, projectiles, players, local_pid, viewer_id, viewer_team, fog_enabled)
@@ -1633,6 +1705,7 @@ func _process(delta: float) -> void:
 	_aim_state_dict["geothermal_vents"] = _is_geothermal_vents()
 	_aim_state_dict["terrain_dirty"] = terrain_dirty
 	_aim_state_dict["state_version"] = _cached_state_version
+	_aim_state_dict["extra_tether_links"] = _cached_extra_tether_links
 
 	vfx.update_vfx(
 		dt, sim, camera.focus_xz, ws, viewer_id, viewer_team, fog_enabled,
@@ -1757,6 +1830,9 @@ func _sync_entities(
 			var fl: bool = false
 			var surf_y: float = 0.0
 			var balloon_gh: float = 0.0
+			var seat_y: float = float(e.get("y", 0.0))
+			var skirt_depth: float = 0.0
+			var foot_r: float = 0.0
 			if is_vis:
 				if ut == 11:
 					balloon_gh = sim.get_liquid_surface(pos_xz.x, pos_xz.y)
@@ -1769,7 +1845,21 @@ func _sync_entities(
 					if sim.get_water_depth(pos_xz.x, pos_xz.y) > 0.08 or sim.get_pool_depth(pos_xz.x, pos_xz.y) > 0.08:
 						fl = true
 						surf_y = sim.get_liquid_surface(pos_xz.x, pos_xz.y)
-			meta = {"vis": is_vis, "allied": allied, "owner_team": owner_team, "floating": fl, "surf_y": surf_y, "balloon_gh": balloon_gh}
+				# Multi-point footprint anti-clipping slope sampling for grounded structures (cached on meta_dirty)
+				if not fl and ut in [0, 8, 9, 15, 16, 17, 18, 21, 22, 23, 26, 27]:
+					foot_r = 2.05 if (ut == 0 or ut == 27) else (1.52 if ut in [15, 16, 17, 18, 26] else 1.12)
+					var h_c: float = sim.get_terrain_height(pos_xz.x, pos_xz.y)
+					var h_px: float = sim.get_terrain_height(GameSession.wrap_coord(pos_xz.x + foot_r, ws), pos_xz.y)
+					var h_nx: float = sim.get_terrain_height(GameSession.wrap_coord(pos_xz.x - foot_r, ws), pos_xz.y)
+					var h_pz: float = sim.get_terrain_height(pos_xz.x, GameSession.wrap_coord(pos_xz.y + foot_r, ws))
+					var h_nz: float = sim.get_terrain_height(pos_xz.x, GameSession.wrap_coord(pos_xz.y - foot_r, ws))
+					var max_h: float = maxf(h_c, maxf(maxf(h_px, h_nx), maxf(h_pz, h_nz)))
+					var min_h: float = minf(h_c, minf(minf(h_px, h_nx), minf(h_pz, h_nz)))
+					var base_ent_y: float = float(e.get("y", h_c))
+					var slope_seat: float = lerpf(h_c, max_h, 0.62) + 0.04
+					seat_y = maxf(base_ent_y, slope_seat)
+					skirt_depth = maxf(0.45, (seat_y - min_h) + 0.42)
+			meta = {"vis": is_vis, "allied": allied, "owner_id": owner_id, "owner_team": owner_team, "floating": fl, "surf_y": surf_y, "balloon_gh": balloon_gh, "seat_y": seat_y, "skirt_depth": skirt_depth, "foot_r": foot_r}
 			_entity_meta_cache[eid] = meta
 		else:
 			meta = _entity_meta_cache[eid]
@@ -1799,6 +1889,8 @@ func _sync_entities(
 
 		if node.visible != is_visible:
 			node.visible = is_visible
+		if node is UnitVisual:
+			(node as UnitVisual).set_in_vision(is_visible)
 		if not is_visible:
 			continue
 
@@ -1812,7 +1904,7 @@ func _sync_entities(
 			var rel: Vector2 = GameSession.wrap_delta_2d(camera.focus_xz, pos_xz, ws)
 			world_px = camera.focus_xz.x + rel.x
 			world_pz = camera.focus_xz.y + rel.y
-			var render_y: float = float(e.get("y", 0.0))
+			var render_y: float = float(meta.get("seat_y", e.get("y", 0.0)))
 			var render_yaw: float = base_yaw
 			var rot_x: float = 0.0
 			var rot_z: float = 0.0
@@ -1845,6 +1937,9 @@ func _sync_entities(
 
 		if node is UnitVisual:
 			var uv := node as UnitVisual
+			var foot_r_m: float = float(meta.get("foot_r", 0.0))
+			if foot_r_m > 0.1 and (spawned_now or terrain_dirty):
+				uv.configure_foundation_anchor(foot_r_m, float(meta.get("skirt_depth", 0.55)), spawned_now and sc < 0.85)
 			if ut == 16 and uv.has_perimeter_coils and sc >= 0.98:
 				var ko_mask: int = 0
 				var emp_mask: int = 0
@@ -2011,18 +2106,17 @@ func _sync_projectiles(
 		seen_ids[pid] = true
 		var node: Node3D = _proj_nodes.get(pid)
 		if node == null or not is_instance_valid(node):
-			if ut == 4 and not is_aa:
-				node = vfx.create_spike_orb_visual() if (vfx != null and vfx.has_method("create_spike_orb_visual")) else Node3D.new()
+			var fac_id: int = int(players[owner_id].get("faction_id", 0)) if (owner_id >= 0 and owner_id < players.size()) else 0
+			# AA interceptor uses small Missile visual (NOT a flying Anti-Air turret!)
+			var visual_ut: int = 13 if is_aa else ut
+			var spath: String = _scene_path_for(visual_ut, fac_id)
+			var packed: PackedScene = _scene_cache.get(spath) as PackedScene
+			if packed != null:
+				node = packed.instantiate() as Node3D
 			else:
-				var fac_id: int = int(players[owner_id].get("faction_id", 0)) if (owner_id >= 0 and owner_id < players.size()) else 0
-				# AA interceptor uses small Missile visual (NOT a flying Anti-Air turret!)
-				var visual_ut: int = 13 if is_aa else ut
-				var spath: String = _scene_path_for(visual_ut, fac_id)
-				var packed: PackedScene = _scene_cache.get(spath) as PackedScene
-				if packed != null:
-					node = packed.instantiate() as Node3D
-				else:
-					node = Node3D.new()
+				node = Node3D.new()
+			if ut == 4 and not is_aa and vfx != null and vfx.has_method("attach_spike_inner_glow"):
+				vfx.attach_spike_inner_glow(node)
 			node.name = "Proj_%d" % pid
 			projectiles_root.add_child(node)
 			_proj_nodes[pid] = node
@@ -2096,6 +2190,60 @@ func _sync_projectiles(
 				"owner_id": owner_id,
 				"team_color": p_col,
 			}
+		elif ut == 14 and not is_aa:
+			# Virus Delivery Rocket: flies nose-first, then jettisons outer fairing casing to release infecting cyber-bug along same trajectory!
+			var v_age: float = float(p.get("age", 0.0))
+			var v_fwd: Vector3 = vel.normalized() if vel.length_squared() > 0.0001 else Vector3.UP
+			var v_ref: Vector3 = Vector3.UP if absf(v_fwd.y) < 0.94 else Vector3.RIGHT
+			var v_right: Vector3 = v_ref.cross(v_fwd).normalized()
+			var v_z: Vector3 = v_right.cross(v_fwd).normalized()
+			if not _virus_ejected.has(pid):
+				var b_mi0 := node.get_node_or_null("VirusBug") as MeshInstance3D
+				var c_mi0 := node.get_node_or_null("Mesh") as MeshInstance3D
+				_virus_ejected[pid] = {
+					"pos": node.global_position,
+					"ejected": false,
+					"jitter_t": 0.0,
+					"bug_mesh": b_mi0.mesh if b_mi0 != null else null,
+					"bug_mi": b_mi0,
+					"casing_mi": c_mi0,
+				}
+			var ve: Dictionary = _virus_ejected[pid]
+			ve["pos"] = node.global_position
+			var bug_mi := ve.get("bug_mi") as MeshInstance3D
+			var casing_v := ve.get("casing_mi") as MeshInstance3D
+			if not bool(ve.get("ejected", false)) and v_age >= 0.22 and bug_mi != null:
+				ve["ejected"] = true
+				if casing_v != null and casing_v.mesh != null:
+					var drop_v := MeshInstance3D.new()
+					drop_v.mesh = casing_v.mesh
+					projectiles_root.add_child(drop_v)
+					drop_v.global_transform = casing_v.global_transform
+					casing_v.visible = false
+					var back_vv := -v_fwd * 2.4
+					_falling_casings.append({
+						"node": drop_v,
+						"vel": Vector3(back_vv.x + vel.x * 0.30, maxf(-0.8, vel.y * 0.30 + 1.2), back_vv.z + vel.z * 0.30),
+						"ang_vel": Vector3(5.2, -3.8, 4.4),
+						"age": 0.0,
+						"landed": false,
+					})
+			if bool(ve.get("ejected", false)):
+				ve["jitter_t"] = float(ve.get("jitter_t", 0.0)) + dt
+				var jt: float = float(ve["jitter_t"])
+				var v_yaw: float = atan2(vel.x, vel.z)
+				var v_pitch: float = clampf(-vel.y * 0.025, -0.36, 0.36)
+				# Unfold & animate frantic crawling-bug skitter motion mid-flight as it homes toward building!
+				if bug_mi != null:
+					bug_mi.visible = true
+					var unfold: float = clampf(jt / 0.16, 0.0, 1.0)
+					bug_mi.scale = Vector3.ONE * lerpf(0.60, 1.18, unfold)
+				node.rotation = Vector3(v_pitch + sin(jt * 38.0) * 0.06, v_yaw + cos(jt * 31.0) * 0.05, sin(jt * 44.0) * 0.08)
+				node.scale = Vector3.ONE
+			else:
+				if bug_mi != null:
+					bug_mi.visible = false
+				node.basis = Basis(v_right, v_fwd, v_z).scaled(Vector3.ONE * 1.18)
 		elif bool(p.get("creates_structure", false)) and not is_aa:
 			var yaw: float = atan2(vel.x, vel.z)
 			var bank_x: float = clampf(vel.z * 0.015, -0.22, 0.22)
@@ -2271,6 +2419,40 @@ func _sync_projectiles(
 					if d_xz.length() <= 4.4:
 						targets.append(enode.global_position + Vector3(0.0, 0.52, 0.0))
 				vfx.spawn_repair_bot_swarm(imp_w, r_col, targets)
+		if _virus_ejected.has(pid):
+			var ve_end: Dictionary = _virus_ejected[pid]
+			var v_pos: Vector3 = ve_end.get("pos", Vector3.ZERO)
+			var b_mesh: Mesh = ve_end.get("bug_mesh") as Mesh
+			_virus_ejected.erase(pid)
+			if vfx != null and vfx.has_method("spawn_explosion"):
+				vfx.spawn_explosion(v_pos, 2.2, Color(1.0, 0.16, 0.18))
+			# If the infecting bug landed near a building, animate it latching & burrowing into the building!
+			if b_mesh != null:
+				var best_e_pos := Vector3.ZERO
+				var best_d2: float = 16.0
+				for eid in _entity_nodes.keys():
+					var enode: Node3D = _entity_nodes[eid]
+					if enode == null or not is_instance_valid(enode) or not enode.visible:
+						continue
+					var d2: float = Vector2(enode.global_position.x - v_pos.x, enode.global_position.z - v_pos.z).length_squared()
+					if d2 < best_d2:
+						best_d2 = d2
+						best_e_pos = enode.global_position + Vector3(0.0, 0.62, 0.0)
+				if best_d2 < 16.0:
+					var hbug := MeshInstance3D.new()
+					hbug.mesh = b_mesh
+					projectiles_root.add_child(hbug)
+					var dir_in: Vector3 = (best_e_pos - v_pos)
+					var start_p: Vector3 = best_e_pos - (dir_in.normalized() * 0.95 if dir_in.length_squared() > 0.01 else Vector3(0.85, -0.2, 0.0))
+					hbug.global_position = start_p
+					hbug.look_at(best_e_pos, Vector3.UP)
+					_hacking_bugs.append({
+						"node": hbug,
+						"start_pos": start_p,
+						"target_pos": best_e_pos,
+						"age": 0.0,
+						"dur": 0.85,
+					})
 		if _flare_ejected.has(pid):
 			var fe_end: Dictionary = _flare_ejected[pid]
 			var f_pos: Vector3 = fe_end.get("pos", Vector3.ZERO)
@@ -2336,6 +2518,28 @@ func _sync_projectiles(
 			if fn.global_position.y <= ground_y:
 				fn.global_position.y = ground_y
 				fc["landed"] = true
+
+	# Step Virus infecting bugs latching & burrowing into struck buildings
+	for i in range(_hacking_bugs.size() - 1, -1, -1):
+		var hb: Dictionary = _hacking_bugs[i]
+		var hn := hb.get("node") as MeshInstance3D
+		var age: float = float(hb.get("age", 0.0)) + dt
+		var dur: float = maxf(0.1, float(hb.get("dur", 0.85)))
+		hb["age"] = age
+		if hn == null or not is_instance_valid(hn) or age >= dur:
+			if is_instance_valid(hn):
+				hn.queue_free()
+			_hacking_bugs.remove_at(i)
+			continue
+		var u: float = clampf(age / dur, 0.0, 1.0)
+		var sp: Vector3 = hb["start_pos"]
+		var tp: Vector3 = hb["target_pos"]
+		# Crawl inward for first 55%, then burrow inside the building hull while rapidly vibrating!
+		var crawl_u: float = clampf(u / 0.55, 0.0, 1.0)
+		var burrow_u: float = clampf((u - 0.55) / 0.45, 0.0, 1.0)
+		var jitter := Vector3(sin(age * 62.0), cos(age * 54.0), sin(age * 71.0)) * (0.045 * (1.0 - burrow_u * 0.4))
+		hn.global_position = sp.lerp(tp, crawl_u * 0.65 + burrow_u * 0.35) + jitter
+		hn.scale = Vector3.ONE * lerpf(1.18, 0.12, burrow_u * burrow_u)
 
 
 func _update_other_turn_camera(
@@ -2443,6 +2647,7 @@ func _sync_hud(
 		or state_changed or terrain_dirty \
 		or _has_visible_balloon \
 		or show_bars != _last_show_health_bars \
+		or _see_enemy_health != _last_see_enemy_health \
 		or _cached_state_version != _last_armor_ver \
 		or viewer_id != _last_armor_viewer \
 		or _selected_launcher_id != _last_armor_sel_id \
@@ -2450,12 +2655,14 @@ func _sync_hud(
 
 	if armor_bars_dirty:
 		_last_show_health_bars = show_bars
+		_last_see_enemy_health = _see_enemy_health
 		_last_armor_ver = _cached_state_version
 		_last_armor_viewer = viewer_id
 		_last_armor_sel_id = _selected_launcher_id
 		_last_armor_vp_size = vp_rect.size
 		_cached_armor_bars.clear()
 		if show_bars:
+			var viewer_team_hp: int = int(players[viewer_id].get("team", viewer_id)) if (viewer_id >= 0 and viewer_id < players.size()) else viewer_id
 			for e in entities:
 				if not e.get("alive", false):
 					continue
@@ -2464,6 +2671,11 @@ func _sync_hud(
 				if not meta.is_empty() and not bool(meta["vis"]):
 					continue
 				var owner_id: int = int(e.get("owner_id", 0))
+				var e_team_hp: int = int(players[owner_id].get("team", owner_id)) if (owner_id >= 0 and owner_id < players.size()) else owner_id
+				var is_allied_hp: bool = bool(meta.get("allied", e_team_hp == viewer_team_hp))
+				# Tactical Intel rule: when "See Enemy Health" is OFF (default), enemies show ONLY damage-scaled smoke!
+				if not _see_enemy_health and not is_allied_hp:
+					continue
 				var pos_xz: Vector2 = e.get("pos_xz", Vector2.ZERO)
 				var rel: Vector2 = GameSession.wrap_delta_2d(camera.focus_xz, pos_xz, ws)
 				if absf(rel.x) > 88.0 or absf(rel.y) > 88.0:
@@ -2472,7 +2684,7 @@ func _sync_hud(
 				var top_y: float = 2.40
 				if ut == 9 or ut == 21: # Tall spires: Tower & Pylon
 					top_y = 3.25
-				elif ut == 0: # Command Core
+				elif ut == 0 or ut == 27: # Command Core & Redundancy Hub
 					top_y = 3.15
 				elif ut == 26: # Relay Hub
 					top_y = 2.75
@@ -2482,7 +2694,7 @@ func _sync_hud(
 					top_y = 1.15
 				elif ut == 3 or ut == 10 or ut == 14: # Bridge, Mine, Decoy
 					top_y = 1.65
-				var base_y: float = float(e.get("y", 0.0))
+				var base_y: float = float(meta.get("seat_y", e.get("y", 0.0)))
 				if ut == 11:
 					var gh: float = float(meta["balloon_gh"]) if not meta.is_empty() else sim.get_liquid_surface(pos_xz.x, pos_xz.y)
 					base_y = maxf(7.6, gh + 4.8) + sin(_time_sec * 1.8 + float(eid)) * 0.25
@@ -2564,6 +2776,7 @@ func _sync_hud(
 		_hud_state_dict["winner_id"] = int(ms.get("winner_id", -1))
 		_hud_state_dict["winner_team"] = int(ms.get("winner_team", -1))
 		_hud_state_dict["enable_5e_units"] = _enable_5e_units
+		_hud_state_dict["enable_redundancy_hub"] = _enable_redundancy_hub
 		_hud_state_dict["redeemable_capacitor_id"] = int(_cached_best_cap.get("id", -1))
 		_hud_state_dict["redeemable_capacitor_energy"] = int(_cached_best_cap.get("stored_energy", 0))
 		_hud_state_dict["is_online"] = is_online_hud
@@ -2673,6 +2886,8 @@ func _on_steam_resync_received(match_cfg: Dictionary, commands: Array, host_hash
 	var sn := _steam_net()
 	_active_match_cfg = match_cfg.duplicate(true)
 	_enable_5e_units = bool(match_cfg.get("enable_5e_units", false))
+	_enable_redundancy_hub = bool(match_cfg.get("enable_redundancy_hub", false))
+	_see_enemy_health = bool(match_cfg.get("see_enemy_health", false))
 	_match_geothermal_vents = bool(match_cfg.get("geothermal_vents", false))
 	_pending_net_cmds.clear()
 	_sim_accumulator = 0.0
@@ -2933,3 +3148,129 @@ func _step_replay_playback(dt: float, ms: Dictionary, players: Array, phase: int
 		_cached_state_version = -1
 		return true
 	return false
+
+
+# ==============================================================================
+# 90-SECOND MULTIPLAYER RECONNECT GRACE BANNER UI
+# ==============================================================================
+
+func _ensure_reconnect_banner() -> void:
+	if _reconnect_layer != null and is_instance_valid(_reconnect_layer):
+		return
+	_reconnect_layer = CanvasLayer.new()
+	_reconnect_layer.name = "ReconnectBannerLayer"
+	_reconnect_layer.layer = 32
+	var anchor := Control.new()
+	anchor.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	anchor.offset_top = 66.0
+	anchor.offset_bottom = 176.0
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reconnect_layer.add_child(anchor)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	anchor.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(540, 82)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.085, 0.165, 0.94)
+	sb.border_color = Color(0.98, 0.72, 0.24, 0.95)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(panel)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 18)
+	panel.add_child(hbox)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 3)
+	hbox.add_child(vbox)
+
+	_reconnect_title_lbl = Label.new()
+	_reconnect_title_lbl.add_theme_font_size_override("font_size", 18)
+	_reconnect_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
+	vbox.add_child(_reconnect_title_lbl)
+
+	_reconnect_sub_lbl = Label.new()
+	_reconnect_sub_lbl.add_theme_font_size_override("font_size", 13)
+	_reconnect_sub_lbl.add_theme_color_override("font_color", Color(0.80, 0.88, 0.98))
+	vbox.add_child(_reconnect_sub_lbl)
+
+	_reconnect_action_btn = Button.new()
+	_reconnect_action_btn.custom_minimum_size = Vector2(168, 38)
+	_reconnect_action_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_reconnect_action_btn.pressed.connect(_on_reconnect_banner_action)
+	hbox.add_child(_reconnect_action_btn)
+
+	add_child(_reconnect_layer)
+
+
+func _update_reconnect_banner(active: bool, player_name: String, remaining_sec: float, is_host_lost: bool) -> void:
+	_reconnect_is_host_lost = is_host_lost
+	if not active:
+		if _reconnect_layer != null and is_instance_valid(_reconnect_layer):
+			_reconnect_layer.visible = false
+		return
+	_ensure_reconnect_banner()
+	_reconnect_layer.visible = true
+	var sec_i: int = maxi(0, int(ceil(remaining_sec)))
+	var sn := _steam_net()
+	var am_host: bool = sn != null and sn.is_host
+	if is_host_lost:
+		_reconnect_title_lbl.text = "RECONNECTING TO HOST — %ds" % sec_i
+		_reconnect_sub_lbl.text = "Match paused. Returning to Main Menu automatically if Host does not recover."
+		_reconnect_action_btn.text = "LEAVE MATCH"
+		_reconnect_action_btn.visible = true
+	elif am_host:
+		_reconnect_title_lbl.text = "RECONNECTING // %s — %ds" % [player_name.to_upper(), sec_i]
+		_reconnect_sub_lbl.text = "Match paused while awaiting reconnect. Bot assumes command when timer expires."
+		_reconnect_action_btn.text = "SKIP -> BOT"
+		_reconnect_action_btn.visible = true
+	else:
+		_reconnect_title_lbl.text = "RECONNECTING // %s — %ds" % [player_name.to_upper(), sec_i]
+		_reconnect_sub_lbl.text = "Match paused by Host while awaiting player reconnect."
+		_reconnect_action_btn.visible = false
+
+
+func _on_reconnect_banner_action() -> void:
+	if _reconnect_is_host_lost:
+		_on_return_to_menu()
+		return
+	var sn := _steam_net()
+	if sn != null and sn.is_host and sn.has_method("force_skip_reconnect"):
+		sn.force_skip_reconnect()
+
+
+func _on_steam_reconnect_state_changed(active: bool, player_name: String, remaining_sec: float, is_host_lost: bool) -> void:
+	_update_reconnect_banner(active, player_name, remaining_sec, is_host_lost)
+
+
+func _on_steam_peer_reconnected(steam_id: int, sim_player_id: int, player_name: String) -> void:
+	# Keep active match config's steam_id synced (essential for ENet LAN reconnects where peer ID changes!)
+	if _active_match_cfg.has("players") and _active_match_cfg["players"] is Array:
+		var plist: Array = _active_match_cfg["players"]
+		var sn := _steam_net()
+		var rslot: int = sn.get_roster_slot_for_sim_pid(sim_player_id) if (sn != null and sn.has_method("get_roster_slot_for_sim_pid")) else -1
+		if rslot >= 0 and rslot < plist.size():
+			plist[rslot]["steam_id"] = steam_id
+			plist[rslot]["kind"] = 0
+	if sim != null and sim_player_id >= 0 and sim.has_method("set_player_kind"):
+		sim.set_player_kind(sim_player_id, 0)
+		_cached_state_version = -1
+	_on_steam_resync_requested(steam_id)
+	_show_toast("%s RECONNECTED — SYNCING LOCKSTEP..." % player_name.to_upper(), 3.2)
+
+
+func _on_steam_host_disconnected_timeout() -> void:
+	_update_reconnect_banner(false, "", 0.0, false)
+	_show_toast("HOST TIMED OUT AFTER 90s — RETURNING TO MENU", 3.5)
+	_on_return_to_menu()

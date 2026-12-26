@@ -44,12 +44,16 @@ const UNIT_ICON_KEYS := {
 	"bunker_buster": "24",
 	"leech": "25",
 	"mortar_hub": "26",
+	"redundancy_hub": "redundancy_hub",
+	"connection_line": "21",
 }
 
 # Structures & core buildings listed first, then deployables & ordnance
 const DISPLAY_ORDER := [
 	"command_core",
 	"hub",
+	"redundancy_hub",
+	"connection_line",
 	"collector",
 	"shield",
 	"flak",
@@ -84,7 +88,7 @@ var _font_display: Font = null
 var _font_bold: Font = null
 var _font_semi: Font = null
 var _faction_id: int = 0
-var _expanded_ids: Dictionary = {"shield": true}
+var _expanded_ids: Dictionary = {"__game_settings_tactical": true, "shield": true}
 var _card_refs: Dictionary = {} # unit_id -> {body, chevron, mod_badge, icon_rect}
 
 
@@ -268,9 +272,13 @@ func _build_ui() -> void:
 
 func _load_unit_icon(unit_id: String) -> Texture2D:
 	var key: String = str(UNIT_ICON_KEYS.get(unit_id, "1"))
+	var use_iw: bool = (_faction_id == 0)
+	if unit_id == "redundancy_hub":
+		var rh_path := "res://assets/icons/units/unit_redundancy_hub_%s.png" % ("ironworks" if use_iw else "biosphere")
+		if ResourceLoader.exists(rh_path):
+			return ResourceLoader.load(rh_path) as Texture2D
 	if unit_id == "collector" and GameSession.geothermal_vents:
 		key = "collector_geo"
-	var use_iw: bool = (_faction_id == 0)
 	var path := "res://assets/icons/units/unit_%s%s.png" % [key, "_ironworks" if use_iw else ""]
 	if not ResourceLoader.exists(path):
 		path = "res://assets/icons/units/unit_%s.png" % key
@@ -286,7 +294,11 @@ func _is_unit_modified(unit_id: String) -> bool:
 		return true
 	if unit_id == "collector" and GameSession.geothermal_vents:
 		return true
-	if unit_id == "capacitor" and GameSession.enable_5e_units:
+	if (unit_id == "capacitor" or unit_id == "leech") and GameSession.enable_5e_units:
+		return true
+	if (unit_id == "redundancy_hub" or unit_id == "connection_line") and GameSession.enable_redundancy_hub:
+		return true
+	if unit_id == "__game_settings_tactical" and GameSession.see_enemy_health:
 		return true
 	return false
 
@@ -300,6 +312,10 @@ func _update_status_badge() -> void:
 	if GameSession.geothermal_vents:
 		n += 1
 	if GameSession.enable_5e_units:
+		n += 1
+	if GameSession.enable_redundancy_hub:
+		n += 1
+	if GameSession.see_enemy_health:
 		n += 1
 	if _status_lbl != null:
 		_status_lbl.text = "%d CUSTOM SETTING%s" % [n, "" if n == 1 else "S"] if n > 0 else "ALL DEFAULTS"
@@ -400,6 +416,8 @@ func _rebuild_cards() -> void:
 		c.queue_free()
 	_card_refs.clear()
 
+	_build_game_settings_tactical_card()
+
 	var raw_units: Array = GameSession.get_base_units_list()
 	var by_id: Dictionary = {}
 	for u in raw_units:
@@ -419,6 +437,145 @@ func _rebuild_cards() -> void:
 		_build_unit_card(uid, u)
 
 	_update_status_badge()
+
+
+func _build_game_settings_tactical_card() -> void:
+	const UID := "__game_settings_tactical"
+	var is_exp: bool = bool(_expanded_ids.get(UID, true))
+
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.075, 0.135, 0.235, 0.98)
+	card_style.border_color = Color(0.32, 0.82, 0.96, 0.92)
+	card_style.set_border_width_all(2)
+	card_style.set_corner_radius_all(6)
+	card_style.content_margin_left = 14.0
+	card_style.content_margin_right = 14.0
+	card_style.content_margin_top = 8.0
+	card_style.content_margin_bottom = 8.0
+	card.add_theme_stylebox_override("panel", card_style)
+	_cards_vbox.add_child(card)
+
+	var card_vbox := VBoxContainer.new()
+	card_vbox.add_theme_constant_override("separation", 6)
+	card.add_child(card_vbox)
+
+	var hdr_btn := Button.new()
+	hdr_btn.flat = true
+	hdr_btn.custom_minimum_size = Vector2(0, 50)
+	hdr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_btn.focus_mode = Control.FOCUS_NONE
+	card_vbox.add_child(hdr_btn)
+
+	var hdr_row := HBoxContainer.new()
+	hdr_row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hdr_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr_row.add_theme_constant_override("separation", 14)
+	hdr_btn.add_child(hdr_row)
+
+	var icon_well := PanelContainer.new()
+	icon_well.custom_minimum_size = Vector2(46, 46)
+	icon_well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var iw_sb := StyleBoxFlat.new()
+	iw_sb.bg_color = Color(0.04, 0.08, 0.16, 0.96)
+	iw_sb.border_color = Color(0.36, 0.84, 0.98, 0.82)
+	iw_sb.set_border_width_all(1)
+	iw_sb.set_corner_radius_all(4)
+	icon_well.add_theme_stylebox_override("panel", iw_sb)
+	hdr_row.add_child(icon_well)
+
+	var tac_icon := Control.new()
+	tac_icon.custom_minimum_size = Vector2(40, 40)
+	tac_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tac_icon.draw.connect(func():
+		var c: Vector2 = tac_icon.size * 0.5
+		var r: float = 12.0
+		var col := Color(0.36, 0.90, 1.0, 0.96)
+		tac_icon.draw_arc(c, r, 0.0, TAU, 24, col, 2.0, true)
+		tac_icon.draw_line(c + Vector2(-r - 4.0, 0.0), c + Vector2(-r + 4.0, 0.0), col, 2.0, true)
+		tac_icon.draw_line(c + Vector2(r - 4.0, 0.0), c + Vector2(r + 4.0, 0.0), col, 2.0, true)
+		tac_icon.draw_line(c + Vector2(0.0, -r - 4.0), c + Vector2(0.0, -r + 4.0), col, 2.0, true)
+		tac_icon.draw_line(c + Vector2(0.0, r - 4.0), c + Vector2(0.0, r + 4.0), col, 2.0, true)
+		tac_icon.draw_circle(c, 2.5, Color(1.0, 0.84, 0.28))
+	)
+	icon_well.add_child(tac_icon)
+
+	var name_vbox := VBoxContainer.new()
+	name_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	name_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_vbox.add_theme_constant_override("separation", 1)
+	hdr_row.add_child(name_vbox)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "GAME SETTINGS  //  TACTICAL"
+	name_lbl.add_theme_font_size_override("font_size", 17)
+	name_lbl.add_theme_color_override("font_color", Color(0.98, 0.92, 0.42))
+	if _font_display != null:
+		name_lbl.add_theme_font_override("font", _font_display)
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_vbox.add_child(name_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "TACTICAL INTEL & BATTLEFIELD READABILITY"
+	sub_lbl.add_theme_font_size_override("font_size", 11)
+	sub_lbl.add_theme_color_override("font_color", Color(0.66, 0.86, 1.0, 0.88))
+	if _font_semi != null:
+		sub_lbl.add_theme_font_override("font", _font_semi)
+	sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_vbox.add_child(sub_lbl)
+
+	var mod_badge := Label.new()
+	mod_badge.text = "CUSTOM"
+	mod_badge.visible = _is_unit_modified(UID)
+	mod_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mod_badge.add_theme_font_size_override("font_size", 12)
+	mod_badge.add_theme_color_override("font_color", Color(1.0, 0.84, 0.24))
+	if _font_bold != null:
+		mod_badge.add_theme_font_override("font", _font_bold)
+	mod_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr_row.add_child(mod_badge)
+
+	var chevron := _ChevronIcon.new()
+	chevron.custom_minimum_size = Vector2(28, 28)
+	chevron.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chevron.expanded = is_exp
+	chevron.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr_row.add_child(chevron)
+
+	var body_pad := MarginContainer.new()
+	body_pad.visible = is_exp
+	body_pad.add_theme_constant_override("margin_left", 16)
+	body_pad.add_theme_constant_override("margin_right", 10)
+	body_pad.add_theme_constant_override("margin_bottom", 6)
+	card_vbox.add_child(body_pad)
+
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	body_pad.add_child(body)
+
+	_add_dropdown_row(
+		body,
+		"See Enemy Health",
+		["Off — Estimate via Smoke (Default)", "On — Show Enemy Health Bars"],
+		1 if GameSession.see_enemy_health else 0,
+		func(idx: int): GameSession.set_see_enemy_health(idx == 1)
+	)
+
+	_card_refs[UID] = {
+		"body": body_pad,
+		"chevron": chevron,
+		"mod_badge": mod_badge,
+		"icon_rect": null,
+	}
+
+	hdr_btn.pressed.connect(func():
+		var now_exp: bool = not body_pad.visible
+		body_pad.visible = now_exp
+		chevron.expanded = now_exp
+		_expanded_ids[UID] = now_exp
+	)
 
 
 func _build_unit_card(uid: String, u: Dictionary) -> void:
@@ -561,13 +718,21 @@ func _build_unit_card(uid: String, u: Dictionary) -> void:
 			1 if GameSession.geothermal_vents else 0,
 			func(idx: int): GameSession.set_geothermal_vents(idx == 1)
 		)
-	elif uid == "capacitor":
+	elif uid == "capacitor" or uid == "leech":
 		_add_dropdown_row(
 			body,
 			"5E Tier Availability",
 			["Stowed (Disabled)", "Enabled in Match"],
 			1 if GameSession.enable_5e_units else 0,
 			func(idx: int): GameSession.set_enable_5e_units(idx == 1)
+		)
+	elif uid == "redundancy_hub" or uid == "connection_line":
+		_add_dropdown_row(
+			body,
+			"Redundancy Hub & Link Lines",
+			["Disabled (Default)", "Enabled in Match"],
+			1 if GameSession.enable_redundancy_hub else 0,
+			func(idx: int): GameSession.set_enable_redundancy_hub(idx == 1)
 		)
 
 	# 3. Core numeric balance settings (Energy Cost, Income, Damage, Blast Radius, Launch Range, Vision)

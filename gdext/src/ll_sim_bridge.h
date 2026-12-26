@@ -38,6 +38,7 @@ public:
     const gdmini::Array& get_projectiles() const;
     gdmini::Array get_flare_zones() const;
     gdmini::Array get_burning_tethers() const;
+    gdmini::Array get_extra_tether_links() const;
     gdmini::Array get_explosions() const;
     gdmini::Array get_beams() const;
     const gdmini::Array& get_players() const;

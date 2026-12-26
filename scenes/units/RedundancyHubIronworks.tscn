@@ -1,0 +1,28 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_u8or7"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_ironworks.res" id="2_mledw"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_ironworks_spinner.res" id="3_yqg2t"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/redundancy_hub_ironworks_turret.res" id="4_gioxp"]
+
+[node name="RedundancyHubIronworks" type="Node3D"]
+script = ExtResource("1_u8or7")
+unit_role = "core"
+armor_style = "ironworks"
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = ExtResource("2_mledw")
+
+[node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.96, 0)
+mesh = ExtResource("3_yqg2t")
+
+[node name="AnimTurret" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.64, 0)
+mesh = ExtResource("4_gioxp")
+
+[node name="ReactorWellLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.94, 0)
+light_energy = 1.9
+omni_range = 4.6
+omni_attenuation = 1.4

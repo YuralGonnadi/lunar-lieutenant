@@ -80,12 +80,15 @@ static var replay_data: Dictionary = {}
 static var ultra_sdfgi: bool = false
 static var master_volume: float = 0.85
 static var sfx_volume: float = 0.85
+static var music_volume: float = 0.72
 static var hud_layout_mode: int = HUD_LAYOUT_CENTERED_DOCK
 static var voice_mode: int = VOICE_MODE_COMMS
 static var geothermal_vents: bool = false
 static var enable_5e_units: bool = false
 static var shield_panel_destruction: bool = false
 static var destructible_shield_pylons: bool = false
+static var enable_redundancy_hub: bool = false
+static var see_enemy_health: bool = false
 static var unit_overrides: Dictionary = {} # unit_id (String) -> {field: value}
 static var _base_units_cache: Array = []
 static var show_health_bars: bool = true
@@ -112,10 +115,13 @@ static func load_settings() -> void:
 	ultra_sdfgi = bool(cfg.get_value("graphics", "ultra_sdfgi", ultra_sdfgi))
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", master_volume)), 0.0, 1.5)
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", sfx_volume)), 0.0, 1.5)
+	music_volume = clampf(float(cfg.get_value("audio", "music_volume", music_volume)), 0.0, 1.5)
 	geothermal_vents = bool(cfg.get_value("gameplay", "geothermal_vents", false))
 	enable_5e_units = bool(cfg.get_value("gameplay", "enable_5e_units", false))
 	shield_panel_destruction = bool(cfg.get_value("gameplay", "shield_panel_destruction", false))
 	destructible_shield_pylons = bool(cfg.get_value("gameplay", "destructible_shield_pylons", false))
+	enable_redundancy_hub = bool(cfg.get_value("gameplay", "enable_redundancy_hub", false))
+	see_enemy_health = bool(cfg.get_value("tactical", "see_enemy_health", false))
 	var ov_raw: String = str(cfg.get_value("unit_config", "overrides_json", ""))
 	if not ov_raw.is_empty():
 		var parsed: Variant = JSON.parse_string(ov_raw)
@@ -135,10 +141,13 @@ static func save_settings() -> void:
 	cfg.set_value("graphics", "ultra_sdfgi", ultra_sdfgi)
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "music_volume", music_volume)
 	cfg.set_value("gameplay", "geothermal_vents", geothermal_vents)
 	cfg.set_value("gameplay", "enable_5e_units", enable_5e_units)
 	cfg.set_value("gameplay", "shield_panel_destruction", shield_panel_destruction)
 	cfg.set_value("gameplay", "destructible_shield_pylons", destructible_shield_pylons)
+	cfg.set_value("gameplay", "enable_redundancy_hub", enable_redundancy_hub)
+	cfg.set_value("tactical", "see_enemy_health", see_enemy_health)
 	cfg.set_value("unit_config", "overrides_json", JSON.stringify(unit_overrides))
 	cfg.set_value("ui", "show_health_bars", show_health_bars)
 	cfg.set_value("hotkeys", "toggle_health_bars", hotkey_toggle_health_bars)
@@ -331,6 +340,8 @@ static func reset_unit_overrides() -> void:
 	enable_5e_units = false
 	shield_panel_destruction = false
 	destructible_shield_pylons = false
+	enable_redundancy_hub = false
+	see_enemy_health = false
 	save_settings()
 	_settings_bus.settings_changed.emit()
 
@@ -340,11 +351,11 @@ static func get_effective_units_json() -> String:
 	if not FileAccess.file_exists("res://data/units.json"):
 		return ""
 	var raw: String = FileAccess.get_file_as_string("res://data/units.json")
-	if unit_overrides.is_empty():
-		return raw
 	var parsed: Variant = JSON.parse_string(raw)
 	if not (parsed is Dictionary) or not (parsed as Dictionary).has("units"):
 		return raw
+	var flag_5e: bool = bool(match_config.get("allow_5e_units", match_config.get("enable_5e_units", enable_5e_units)))
+	var flag_red: bool = bool(match_config.get("enable_redundancy_hub", enable_redundancy_hub))
 	var units_arr: Array = (parsed as Dictionary)["units"]
 	for i in range(units_arr.size()):
 		if not (units_arr[i] is Dictionary):
@@ -355,6 +366,10 @@ static func get_effective_units_json() -> String:
 			var ov: Dictionary = unit_overrides[uid]
 			for k in ov.keys():
 				u[k] = ov[k]
+		if uid == "capacitor" or uid == "leech":
+			u["enabled"] = flag_5e
+		elif uid == "redundancy_hub" or uid == "connection_line":
+			u["enabled"] = flag_red
 	return JSON.stringify(parsed)
 
 
@@ -430,6 +445,60 @@ static func toggle_destructible_shield_pylons() -> bool:
 static func get_destructible_shield_pylons_label() -> String:
 	load_settings()
 	return "ON" if destructible_shield_pylons else "OFF"
+
+
+static func set_enable_redundancy_hub(enabled: bool) -> void:
+	load_settings()
+	if enabled == enable_redundancy_hub:
+		return
+	enable_redundancy_hub = enabled
+	if not match_config.is_empty():
+		match_config["enable_redundancy_hub"] = enable_redundancy_hub
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_enable_redundancy_hub() -> bool:
+	load_settings()
+	set_enable_redundancy_hub(not enable_redundancy_hub)
+	return enable_redundancy_hub
+
+
+static func get_redundancy_hub_label() -> String:
+	load_settings()
+	return "ON" if enable_redundancy_hub else "OFF"
+
+
+static func set_see_enemy_health(enabled: bool) -> void:
+	load_settings()
+	if enabled == see_enemy_health:
+		return
+	see_enemy_health = enabled
+	if not match_config.is_empty():
+		match_config["see_enemy_health"] = see_enemy_health
+	save_settings()
+	_settings_bus.settings_changed.emit()
+
+
+static func toggle_see_enemy_health() -> bool:
+	load_settings()
+	set_see_enemy_health(not see_enemy_health)
+	return see_enemy_health
+
+
+static func get_see_enemy_health_label() -> String:
+	load_settings()
+	return "ON" if see_enemy_health else "OFF"
+
+
+static func set_music_volume(val: float) -> void:
+	load_settings()
+	var clamped: float = clampf(val, 0.0, 1.5)
+	if is_equal_approx(clamped, music_volume):
+		return
+	music_volume = clamped
+	save_settings()
+	_settings_bus.settings_changed.emit()
 
 
 class _SceneFadeCurtain extends CanvasLayer:
@@ -546,6 +615,10 @@ static func ensure_config() -> Dictionary:
 			match_config["shield_panel_destruction"] = shield_panel_destruction
 		if not match_config.has("destructible_shield_pylons"):
 			match_config["destructible_shield_pylons"] = destructible_shield_pylons
+		if not match_config.has("enable_redundancy_hub"):
+			match_config["enable_redundancy_hub"] = enable_redundancy_hub
+		if not match_config.has("see_enemy_health"):
+			match_config["see_enemy_health"] = see_enemy_health
 		if not match_config.has("custom_map_path"):
 			match_config["custom_map_path"] = custom_map_path
 	return match_config
@@ -766,6 +839,8 @@ static func get_default_config() -> Dictionary:
 		"geothermal_vents": geothermal_vents,
 		"shield_panel_destruction": shield_panel_destruction,
 		"destructible_shield_pylons": destructible_shield_pylons,
+		"enable_redundancy_hub": enable_redundancy_hub,
+		"see_enemy_health": see_enemy_health,
 		"players": [
 			{
 				"name": "LIEUTENANT",

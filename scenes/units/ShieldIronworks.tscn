@@ -1,17 +1,17 @@
 [gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_ti6gg"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks.tres" id="2_4x0xk"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks_spinner.tres" id="3_17qd6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks.res" id="2_4x0xk"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_ironworks_spinner.res" id="3_17qd6"]
 [ext_resource type="Material" path="res://assets/meshes/materials/mat_shield_dome_ironworks.tres" id="4_w7ecd"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_geodesic_dome.tres" id="5_0wlqw"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shield_geodesic_dome.res" id="5_0wlqw"]
 
 [node name="ShieldIronworks" type="Node3D"]
 script = ExtResource("1_ti6gg")
 unit_role = "shield"
 armor_style = "ironworks"
 has_perimeter_coils = true
-perimeter_coil_mesh_path = "res://assets/meshes/shield_pylon_ironworks.tres"
+perimeter_coil_mesh_path = "res://assets/meshes/shield_pylon_ironworks.res"
 perimeter_coil_count = 6
 
 [node name="Mesh" type="MeshInstance3D" parent="."]

@@ -1,11 +1,12 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_5tlc6"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster_ironworks.tres" id="2_gv1hv"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/bunker_buster_ironworks.res" id="2_gv1hv"]
 
 [node name="TsarIronworks" type="Node3D"]
 script = ExtResource("1_5tlc6")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_gv1hv")

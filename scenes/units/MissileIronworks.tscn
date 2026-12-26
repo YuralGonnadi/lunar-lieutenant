@@ -1,11 +1,12 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_hev37"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/missile_ironworks.tres" id="2_btwai"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/missile_ironworks.res" id="2_btwai"]
 
 [node name="MissileIronworks" type="Node3D"]
 script = ExtResource("1_hev37")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_btwai")

@@ -1,11 +1,12 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_vm1y6"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/cluster_ironworks.tres" id="2_coula"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/cluster_ironworks.res" id="2_coula"]
 
 [node name="ClusterIronworks" type="Node3D"]
 script = ExtResource("1_vm1y6")
 unit_role = "projectile"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_coula")

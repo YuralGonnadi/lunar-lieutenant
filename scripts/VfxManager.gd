@@ -1109,6 +1109,78 @@ func _render_tether_conduits_static(
 			fog_enabled, viewer_id, cached, par, e, flow_col, flow_speed, flow_boost, flags_mode, emped
 		)
 
+	# Extra redundant Connection Line conduits from Redundancy Hubs!
+	var extra_links: Array = aim_state.get("extra_tether_links", [])
+	for lk in extra_links:
+		var from_id: int = int(lk.get("from_id", -1))
+		var to_id: int = int(lk.get("to_id", -1))
+		var src_e: Dictionary = entity_by_id.get(from_id, {})
+		var dst_e: Dictionary = entity_by_id.get(to_id, {})
+		if src_e.is_empty() or dst_e.is_empty() or not bool(src_e.get("alive", false)) or not bool(dst_e.get("alive", false)):
+			continue
+		var ckey_ex: int = (1 << 40) | (from_id << 20) | to_id
+		live_cache_keys[ckey_ex] = true
+		var owner_id_ex: int = int(lk.get("owner_id", int(src_e.get("owner_id", 0))))
+		var allied_ex: bool = (owner_id_ex >= 0 and owner_id_ex < _vfx_player_team.size() and _vfx_player_team[owner_id_ex] == viewer_team)
+		var p_pos_ex: Vector2 = src_e.get("pos_xz", Vector2.ZERO)
+		var e_pos_ex: Vector2 = dst_e.get("pos_xz", Vector2.ZERO)
+		var rel_p_ex: Vector2 = GameSession.wrap_delta_2d(cam_focus_xz, p_pos_ex, world_size)
+		if absf(rel_p_ex.x) > 92.0 or absf(rel_p_ex.y) > 92.0:
+			continue
+		var delta_ex: Vector2 = GameSession.wrap_delta_2d(p_pos_ex, e_pos_ex, world_size)
+		var cable_len_ex: float = delta_ex.length()
+		if cable_len_ex < 0.1 or cable_len_ex > world_size * 0.45:
+			continue
+		if fog_enabled and not allied_ex:
+			var mid_ex: Vector2 = p_pos_ex + delta_ex * 0.5
+			if sim.get_visibility_at(viewer_id, e_pos_ex.x, e_pos_ex.y) < 0.28 and \
+			   sim.get_visibility_at(viewer_id, p_pos_ex.x, p_pos_ex.y) < 0.28 and \
+			   sim.get_visibility_at(viewer_id, mid_ex.x, mid_ex.y) < 0.28:
+				continue
+		var cached_ex: Dictionary = _conduit_cache.get(ckey_ex, {})
+		if cached_ex.is_empty() or (cached_ex["p_pos"] as Vector2).distance_squared_to(p_pos_ex) > 0.0004 or (cached_ex["e_pos"] as Vector2).distance_squared_to(e_pos_ex) > 0.0004:
+			var segs_ex: int = clampi(int(ceil(cable_len_ex * 1.15)), 8, 32)
+			var base_ys_ex := PackedFloat32Array()
+			var on_bridges_ex := PackedFloat32Array()
+			var float_masks_ex := PackedFloat32Array()
+			base_ys_ex.resize(segs_ex + 1)
+			on_bridges_ex.resize(segs_ex + 1)
+			float_masks_ex.resize(segs_ex + 1)
+			var any_wf_ex: bool = false
+			for i in range(segs_ex + 1):
+				var tc: float = float(i) / float(segs_ex)
+				var s_vec: Vector3 = _tether_static_sample(sim, p_pos_ex.x + delta_ex.x * tc, p_pos_ex.y + delta_ex.y * tc, bridges, world_size, 0.28)
+				base_ys_ex[i] = s_vec.x
+				on_bridges_ex[i] = s_vec.y
+				float_masks_ex[i] = s_vec.z
+				if s_vec.z > 0.001 and s_vec.y < 0.999:
+					any_wf_ex = true
+			var par_fl_ex: bool = bool(_entity_bob_info(sim, src_e).get("floating", false))
+			var child_fl_ex: bool = bool(_entity_bob_info(sim, dst_e).get("floating", false))
+			cached_ex = {
+				"p_pos": p_pos_ex,
+				"e_pos": e_pos_ex,
+				"segs": segs_ex,
+				"base_y": base_ys_ex,
+				"on_bridge": on_bridges_ex,
+				"float_mask": float_masks_ex,
+				"any_water_float": any_wf_ex,
+				"par_floating": par_fl_ex,
+				"child_floating": child_fl_ex,
+				"par_surf_y": sim.get_liquid_surface(p_pos_ex.x, p_pos_ex.y) + 0.28 if par_fl_ex else 0.0,
+				"child_surf_y": sim.get_liquid_surface(e_pos_ex.x, e_pos_ex.y) + 0.28 if child_fl_ex else 0.0,
+			}
+			_conduit_cache[ckey_ex] = cached_ex
+		var base_col_ex: Color = _vfx_player_flow[owner_id_ex] if (owner_id_ex >= 0 and owner_id_ex < _vfx_player_flow.size()) else _get_player_colors(players, owner_id_ex)[1]
+		var flow_col_ex: Color = base_col_ex.lerp(Color(0.45, 0.96, 1.0), 0.35)
+		var emped_ex: bool = int(src_e.get("emp_turns", 0)) > 0 or int(dst_e.get("emp_turns", 0)) > 0
+		var virus_ex: bool = int(src_e.get("virus_turns", 0)) > 0 or int(dst_e.get("virus_turns", 0)) > 0
+		var flags_ex: float = 1.0 if emped_ex else (2.0 if virus_ex else 0.0)
+		_emit_conduit_geometry(
+			sim, cam_focus_xz, rel_p_ex, p_pos_ex, delta_ex, cable_len_ex, allied_ex,
+			fog_enabled, viewer_id, cached_ex, src_e, dst_e, flow_col_ex, 7.2, 2.05, flags_ex, emped_ex
+		)
+
 	if _conduit_cache.size() > live_cache_keys.size() + 16:
 		for k in _conduit_cache.keys():
 			if not live_cache_keys.has(k):
@@ -1908,6 +1980,58 @@ func _render_explosions(
 		light.omni_range = maxf(6.0, float(ex.get("radius", 2.0)) * 3.2)
 
 
+## Attaches a smooth, steady bright-from-within solar glow inside a real 3D Spike.tscn / SpikeIronworks.tscn
+## model (no outward electricity arcs, no harsh flash quad) so the gimbal & lenses stay crisp and readable.
+func attach_spike_inner_glow(root_n: Node3D) -> void:
+	if root_n == null or not is_instance_valid(root_n):
+		return
+	# 1. Smooth incandescent solar nucleus nested strictly inside the containment cage (R=0.215 < gimbal R=0.38)
+	var core := MeshInstance3D.new()
+	core.name = "CoreOrb"
+	core.mesh = _sphere_mesh
+	core.scale = Vector3.ONE * 0.215
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cmat := StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.albedo_color = Color(2.3, 2.6, 3.0, 1.0)
+	core.material_override = cmat
+	root_n.add_child(core)
+
+	# 2. Soft translucent additive inner glow aura tucked inside the gimbal ribs (radiates cleanly through lenses)
+	var corona := MeshInstance3D.new()
+	corona.name = "InnerCorona"
+	corona.mesh = _sphere_mesh
+	corona.scale = Vector3.ONE * 0.285
+	corona.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var gmat := StandardMaterial3D.new()
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	gmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	gmat.albedo_color = Color(0.78, 0.92, 1.0, 0.42)
+	corona.material_override = gmat
+	root_n.add_child(corona)
+
+	# 3. Smooth bright internal OmniLight3D radiating solar light onto the gimbal & lunar regolith below
+	var light := OmniLight3D.new()
+	light.name = "SolarLight"
+	light.light_color = Color(0.86, 0.96, 1.0)
+	light.light_energy = 5.4
+	light.omni_range = 19.0
+	light.omni_attenuation = 1.20
+	light.light_volumetric_fog_energy = 1.65
+	light.shadow_enabled = false
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 72.0
+	light.distance_fade_length = 24.0
+	root_n.add_child(light)
+
+	root_n.set_meta("_orb_core", core)
+	root_n.set_meta("_orb_corona", corona)
+	root_n.set_meta("_orb_light", light)
+	root_n.set_meta("_orb_has_model", true)
+
+
 ## Creates a Precision 4K Sci-Fi Solar Flare orb for in-flight Spike projectiles.
 func create_spike_orb_visual() -> Node3D:
 	var root_n := Node3D.new()
@@ -1986,6 +2110,24 @@ func update_spike_orb_visual(node: Node3D, _dt: float, time_sec: float = -1.0) -
 	var t: float = time_sec if time_sec >= 0.0 else _time_sec
 	var strobe: float = 0.85 + 0.15 * sin(t * 26.0) * cos(t * 14.3)
 	var pulse: float = 0.92 + 0.12 * sin(t * 12.5)
+
+	var has_model: bool = bool(node.get_meta("_orb_has_model", false))
+	if has_model:
+		var m_node := node.get_node_or_null("Mesh") as Node3D
+		if m_node != null:
+			m_node.rotate_y(_dt * 3.2)
+			m_node.rotate_x(_dt * 1.8)
+		var smooth_breathe: float = 0.5 + 0.5 * sin(t * 4.2)
+		var core_m := (node.get_meta("_orb_core") if node.has_meta("_orb_core") else node.get_node_or_null("CoreOrb")) as MeshInstance3D
+		if core_m != null:
+			core_m.scale = Vector3.ONE * (0.208 + 0.014 * smooth_breathe)
+		var corona_m := (node.get_meta("_orb_corona") if node.has_meta("_orb_corona") else node.get_node_or_null("InnerCorona")) as MeshInstance3D
+		if corona_m != null:
+			corona_m.scale = Vector3.ONE * (0.275 + 0.025 * smooth_breathe)
+		var light_m := (node.get_meta("_orb_light") if node.has_meta("_orb_light") else node.get_node_or_null("SolarLight")) as OmniLight3D
+		if light_m != null:
+			light_m.light_energy = 5.0 + 0.65 * smooth_breathe
+		return
 
 	var flare := (node.get_meta("_orb_flare") if node.has_meta("_orb_flare") else node.get_node_or_null("StarburstFlare")) as MeshInstance3D
 	if flare != null:

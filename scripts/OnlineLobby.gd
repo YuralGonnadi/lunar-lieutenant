@@ -15,11 +15,12 @@ var _bot_modal: BotRosterModal = null
 var _bot_modal_slot: int = 1
 
 var _host_public: bool = true
-var _host_max_players: int = 4
+var _host_max_players: int = 8
 var _host_biome: int = 0
 var _host_world_size: float = 144.0
 var _host_treaty: int = 0
 var _host_fog: bool = true
+var _entering_setup: bool = false
 
 @onready var _steam_status_label: Label = %SteamStatusLabel
 @onready var _mod_hash_label: Label = %ModHashLabel
@@ -108,6 +109,24 @@ func _ready() -> void:
 	_leave_lobby_btn.pressed.connect(_on_leave_lobby_pressed)
 	_launch_match_btn.pressed.connect(_on_launch_match_pressed)
 
+	# Match options (max players, planet, map type, size, clock, wind, treaty, fog, unit config) are now configured live
+	# inside the unified Game Setup screen (MatchSetup.tscn) once hosted — hide redundant pre-host buttons cleanly.
+	_max_players_btn.visible = false
+	_biome_btn.visible = false
+	_size_btn.visible = false
+	_treaty_btn.visible = false
+	_fog_btn.visible = false
+	var host_vbox := _vis_btn.get_parent()
+	if host_vbox != null:
+		var note_lbl := Label.new()
+		note_lbl.text = "Max players (2–8), planet, map type, rules, configuration & bot roster are configured live inside Game Setup once hosted."
+		note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note_lbl.add_theme_font_size_override("font_size", 14)
+		note_lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.94))
+		host_vbox.add_child(note_lbl)
+		host_vbox.move_child(note_lbl, _vis_btn.get_index() + 1)
+		_apply_fonts_recursive(note_lbl)
+
 	var sn := _sn()
 	if sn != null:
 		sn.steam_status_changed.connect(_on_steam_status_changed)
@@ -122,6 +141,24 @@ func _ready() -> void:
 	_refresh_view_mode()
 	if sn != null and sn.steam_available and sn.current_lobby_id == 0:
 		sn.refresh_public_lobbies()
+
+
+func _exit_tree() -> void:
+	var sn := _sn()
+	if sn == null:
+		return
+	if sn.steam_status_changed.is_connected(_on_steam_status_changed):
+		sn.steam_status_changed.disconnect(_on_steam_status_changed)
+	if sn.lobbies_updated.is_connected(_on_lobbies_updated):
+		sn.lobbies_updated.disconnect(_on_lobbies_updated)
+	if sn.lobby_joined_ok.is_connected(_on_lobby_joined_ok):
+		sn.lobby_joined_ok.disconnect(_on_lobby_joined_ok)
+	if sn.lobby_state_updated.is_connected(_on_lobby_state_updated):
+		sn.lobby_state_updated.disconnect(_on_lobby_state_updated)
+	if sn.lobby_error.is_connected(_on_lobby_error):
+		sn.lobby_error.disconnect(_on_lobby_error)
+	if sn.match_starting.is_connected(_on_match_starting):
+		sn.match_starting.disconnect(_on_match_starting)
 
 
 func _load_fonts() -> void:
@@ -162,10 +199,20 @@ func _refresh_header() -> void:
 func _refresh_view_mode() -> void:
 	var sn := _sn()
 	var in_lobby: bool = sn != null and sn.current_lobby_id != 0
+	if in_lobby and not _entering_setup:
+		_enter_unified_match_setup()
+		return
 	_browse_host_hbox.visible = not in_lobby
-	_room_hbox.visible = in_lobby
-	if in_lobby:
-		_render_room_state()
+	_room_hbox.visible = false
+
+
+func _enter_unified_match_setup() -> void:
+	if _entering_setup:
+		return
+	_entering_setup = true
+	get_tree().root.set_meta("setup_preset_hotseat", false)
+	get_tree().root.set_meta("setup_preset_online", true)
+	GameSession.transition_to_scene(get_tree(), "res://scenes/ui/MatchSetup.tscn", 0.22, 0.22)
 
 
 func _refresh_host_form_labels() -> void:
@@ -249,6 +296,8 @@ func _on_create_lobby_pressed() -> void:
 		"biome_id": _host_biome,
 		"map_type": mtype,
 		"world_size": _host_world_size,
+		"wind_mode": 1,
+		"turn_time_sec": 60,
 		"treaty_rounds": _host_treaty,
 		"fog_enabled": _host_fog,
 		"bot_skill": 1,
@@ -256,6 +305,9 @@ func _on_create_lobby_pressed() -> void:
 		"geothermal_vents": GameSession.geothermal_vents,
 		"shield_panel_destruction": GameSession.shield_panel_destruction,
 		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
+		"enable_redundancy_hub": GameSession.enable_redundancy_hub,
+		"see_enemy_health": GameSession.see_enemy_health,
+		"unit_overrides": GameSession.unit_overrides.duplicate(true),
 	}
 	var sn := _sn()
 	if sn != null:
@@ -270,6 +322,8 @@ func _on_host_lan_pressed() -> void:
 		"biome_id": _host_biome,
 		"map_type": mtype,
 		"world_size": _host_world_size,
+		"wind_mode": 1,
+		"turn_time_sec": 60,
 		"treaty_rounds": _host_treaty,
 		"fog_enabled": _host_fog,
 		"bot_skill": 1,
@@ -277,6 +331,9 @@ func _on_host_lan_pressed() -> void:
 		"geothermal_vents": GameSession.geothermal_vents,
 		"shield_panel_destruction": GameSession.shield_panel_destruction,
 		"destructible_shield_pylons": GameSession.destructible_shield_pylons,
+		"enable_redundancy_hub": GameSession.enable_redundancy_hub,
+		"see_enemy_health": GameSession.see_enemy_health,
+		"unit_overrides": GameSession.unit_overrides.duplicate(true),
 	}
 	var sn := _sn()
 	if sn != null:
@@ -351,11 +408,12 @@ func _on_lobbies_updated(lobbies: Array) -> void:
 
 func _on_lobby_joined_ok(_lobby_id: int, _is_host_flag: bool) -> void:
 	_clear_error()
-	_refresh_view_mode()
+	_enter_unified_match_setup()
 
 
 func _on_lobby_state_updated(_settings: Dictionary, _roster: Array) -> void:
-	_refresh_view_mode()
+	if not _entering_setup:
+		_refresh_view_mode()
 
 
 func _render_room_state() -> void:

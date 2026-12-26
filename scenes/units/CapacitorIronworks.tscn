@@ -1,23 +1,24 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_4gtrd"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor_ironworks.tres" id="2_uyal4"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor_ironworks_spinner.tres" id="3_dx76r"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor_ironworks.res" id="2_uyal4"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/capacitor_ironworks_spinner.res" id="3_dx76r"]
 
 [node name="CapacitorIronworks" type="Node3D"]
 script = ExtResource("1_4gtrd")
-unit_role = "capacitor"
+unit_role = "support"
+armor_style = "ironworks"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_uyal4")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.46, 0)
 mesh = ExtResource("3_dx76r")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.82, 0)
-light_energy = 1.45
-light_volumetric_fog_energy = 0.5
-omni_range = 4.6
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+light_energy = 1.5
+light_volumetric_fog_energy = 0.55
+omni_range = 4.4
 omni_attenuation = 1.45

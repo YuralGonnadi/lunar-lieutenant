@@ -2,10 +2,10 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 namespace {
 
-constexpr int IMAGE_FORMAT_RGF = 9;
 constexpr int IMAGE_FORMAT_RGBAF = 11;
 
 void hash_bytes(uint64_t& h, const void* ptr, size_t len) {
@@ -120,7 +120,8 @@ uint64_t LLSimBridge::compute_match_state_meta_sig(int viewerId) const {
                    | (gs_.config.geothermalVents ? 8ULL : 0ULL)
                    | (gs_.weather.active ? 16ULL : 0ULL)
                    | (gs_.config.shieldPanelDestruction ? 32ULL : 0ULL)
-                   | (gs_.config.destructibleShieldPylons ? 64ULL : 0ULL);
+                   | (gs_.config.destructibleShieldPylons ? 64ULL : 0ULL)
+                   | (gs_.config.enableRedundancyHub ? 128ULL : 0ULL);
     mix64(flags);
     mix64(static_cast<uint64_t>(viewerId));
     uint32_t aliveMask = 0;
@@ -179,6 +180,7 @@ void LLSimBridge::start_match(gdmini::Dictionary& cfgDict) {
     cfg.geothermalVents = cfgDict.get_bool("geothermal_vents", false);
     cfg.shieldPanelDestruction = cfgDict.get_bool("shield_panel_destruction", false);
     cfg.destructibleShieldPylons = cfgDict.get_bool("destructible_shield_pylons", false);
+    cfg.enableRedundancyHub = cfgDict.get_bool("enable_redundancy_hub", false);
     cfg.customMapPath = cfgDict.get_string("custom_map_path", "");
 
     // Defaults if players array is not supplied: 1 Human + 1 Bot
@@ -261,10 +263,18 @@ bool LLSimBridge::execute_command(gdmini::Dictionary& cmdDict) {
     cmd.aimAngleRad = static_cast<float>(cmdDict.get_float("angle_rad", 0.0));
     cmd.power01 = static_cast<float>(cmdDict.get_float("power01", 0.5));
 
-    // Gate 5E playtest units (Capacitor) on match config enable_5e_units
+    // Gate all 5E playtest units (Capacitor + Leech) on match config enable_5e_units
     if (cmd.kind == ll::TurnCmd::Launch &&
-        cmd.unitTypeIdx == static_cast<int>(ll::UnitType::Capacitor) &&
+        (cmd.unitTypeIdx == static_cast<int>(ll::UnitType::Capacitor) ||
+         cmd.unitTypeIdx == static_cast<int>(ll::UnitType::Leech)) &&
         !gs_.config.enable5eUnits) {
+        return false;
+    }
+    // Gate 10E Redundancy Hub & 1E Connection Line on match config enable_redundancy_hub
+    if (cmd.kind == ll::TurnCmd::Launch &&
+        (cmd.unitTypeIdx == static_cast<int>(ll::UnitType::RedundancyHub) ||
+         cmd.unitTypeIdx == static_cast<int>(ll::UnitType::ConnectionLine)) &&
+        !gs_.config.enableRedundancyHub) {
         return false;
     }
 
@@ -418,6 +428,12 @@ int64_t LLSimBridge::compute_state_hash() const {
         hash_val(h, fz.lifeTurns);
     }
 
+    for (const auto& lk : gs_.extraTetherLinks) {
+        hash_val(h, lk.fromId);
+        hash_val(h, lk.toId);
+        hash_val(h, lk.ownerId);
+    }
+
     cachedFullHash_ = static_cast<int64_t>(h);
     cachedFullHashStateVer_ = gs_.stateVersion;
     cachedFullHashTerrainVer_ = gs_.terrain.terrainVersion;
@@ -472,15 +488,102 @@ gdmini::Variant LLSimBridge::get_liquid_image() const {
     constexpr int G = ll::Terrain::GRID;
     constexpr int N = G * G;
     gdmini::PackedByteArray pba;
-    pba.resize(static_cast<int64_t>(N * 2 * sizeof(float)));
+    pba.resize(static_cast<int64_t>(N * 4 * sizeof(float)));
     float* dst = reinterpret_cast<float*>(pba.ptrw());
+    const float* hPtr = gs_.terrain.heights.data();
     const float* wPtr = gs_.terrain.waterDepth.data();
     const float* pPtr = gs_.terrain.poolDepth.data();
+    const float* spPtr = gs_.terrain.waterSpeed_.data();
+
+    static constexpr float W8[8] = {1.0f, 1.0f, 1.0f, 1.0f, 0.7f, 0.7f, 0.7f, 0.7f};
+
+    std::vector<float> surf(static_cast<size_t>(N), -999.0f);
+    std::vector<uint8_t> valid(static_cast<size_t>(N), 0);
+    bool hasWater = false;
     for (int i = 0; i < N; ++i) {
-        dst[i * 2 + 0] = wPtr[i];
-        dst[i * 2 + 1] = pPtr[i];
+        if (wPtr[i] > 0.012f) {
+            surf[static_cast<size_t>(i)] = hPtr[i] + wPtr[i];
+            valid[static_cast<size_t>(i)] = 1;
+            hasWater = true;
+        }
     }
-    return gdmini::create_image_from_pba(G, G, IMAGE_FORMAT_RGF, pba);
+
+    // 3-ring weighted extrapolation of flat water surface onto dry shoreline apron cells
+    if (hasWater) {
+        std::vector<float> nextSurf(surf);
+        std::vector<uint8_t> nextValid(valid);
+        for (int pass = 0; pass < 3; ++pass) {
+            bool changed = false;
+            for (int iz = 0; iz < G; ++iz) {
+                const int row = iz * G;
+                const int zU = ((iz - 1) & (G - 1)) * G;
+                const int zD = ((iz + 1) & (G - 1)) * G;
+                for (int ix = 0; ix < G; ++ix) {
+                    const int i = row + ix;
+                    if (valid[static_cast<size_t>(i)]) continue;
+                    const int xL = (ix - 1) & (G - 1);
+                    const int xR = (ix + 1) & (G - 1);
+                    const int nb[8] = {row + xL, row + xR, zU + ix, zD + ix, zU + xL, zU + xR, zD + xL, zD + xR};
+                    float sSum = 0.0f;
+                    float wSum = 0.0f;
+                    for (int k = 0; k < 8; ++k) {
+                        const int ni = nb[k];
+                        if (valid[static_cast<size_t>(ni)]) {
+                            const float wt = W8[k] * (pass == 0 ? std::max(0.15f, wPtr[ni]) : 1.0f);
+                            sSum += surf[static_cast<size_t>(ni)] * wt;
+                            wSum += wt;
+                        }
+                    }
+                    if (wSum > 0.0f) {
+                        nextSurf[static_cast<size_t>(i)] = sSum / wSum;
+                        nextValid[static_cast<size_t>(i)] = 1;
+                        changed = true;
+                    }
+                }
+            }
+            surf.swap(nextSurf);
+            valid.swap(nextValid);
+            if (!changed) break;
+            if (pass < 2) {
+                nextSurf = surf;
+                nextValid = valid;
+            }
+        }
+    }
+
+    // Encode RGBAF: R=waterDepth, G=poolDepth, B=extrapolated flat waterSurface (> -500) OR poolRim (-2000-surf) OR -999 dry, A=flowSpeed
+    for (int iz = 0; iz < G; ++iz) {
+        const int row = iz * G;
+        const int zU = ((iz - 1) & (G - 1)) * G;
+        const int zD = ((iz + 1) & (G - 1)) * G;
+        for (int ix = 0; ix < G; ++ix) {
+            const int i = row + ix;
+            float bVal = -999.0f;
+            if (valid[static_cast<size_t>(i)]) {
+                bVal = surf[static_cast<size_t>(i)];
+            } else if (pPtr[i] <= 0.008f) {
+                const int xL = (ix - 1) & (G - 1);
+                const int xR = (ix + 1) & (G - 1);
+                const int nb[8] = {row + xL, row + xR, zU + ix, zD + ix, zU + xL, zU + xR, zD + xL, zD + xR};
+                float ps = 0.0f;
+                float pw = 0.0f;
+                for (int k = 0; k < 8; ++k) {
+                    const int ni = nb[k];
+                    if (pPtr[ni] > 0.008f) {
+                        const float wt = pPtr[ni] * W8[k];
+                        ps += (hPtr[ni] + pPtr[ni]) * wt;
+                        pw += wt;
+                    }
+                }
+                if (pw > 0.0f) bVal = -2000.0f - (ps / pw);
+            }
+            dst[i * 4 + 0] = wPtr[i];
+            dst[i * 4 + 1] = pPtr[i];
+            dst[i * 4 + 2] = bVal;
+            dst[i * 4 + 3] = spPtr[i];
+        }
+    }
+    return gdmini::create_image_from_pba(G, G, IMAGE_FORMAT_RGBAF, pba);
 }
 
 bool LLSimBridge::is_terrain_dirty() const {
@@ -669,6 +772,18 @@ gdmini::Array LLSimBridge::get_burning_tethers() const {
     return out;
 }
 
+gdmini::Array LLSimBridge::get_extra_tether_links() const {
+    gdmini::Array out;
+    for (const auto& lk : gs_.extraTetherLinks) {
+        gdmini::Dictionary d;
+        d.set("from_id", lk.fromId);
+        d.set("to_id", lk.toId);
+        d.set("owner_id", lk.ownerId);
+        out.push_back(d.to_variant());
+    }
+    return out;
+}
+
 gdmini::Array LLSimBridge::get_explosions() const {
     gdmini::Array out;
     for (const auto& ex : gs_.explosions) {
@@ -781,6 +896,7 @@ const gdmini::Dictionary& LLSimBridge::get_match_state() const {
     d.set("geothermal_vents", gs_.config.geothermalVents);
     d.set("shield_panel_destruction", gs_.config.shieldPanelDestruction);
     d.set("destructible_shield_pylons", gs_.config.destructibleShieldPylons);
+    d.set("enable_redundancy_hub", gs_.config.enableRedundancyHub);
     d.set("last_event_notice", gs_.lastEventNotice);
     d.set("viewer_player_id", viewer);
     d.set("water_level", ll::Terrain::WATER_LEVEL);
@@ -840,7 +956,10 @@ gdmini::Array LLSimBridge::get_unit_defs() const {
         d.set("can_build_structures", u.canBuildStructures);
         d.set("is_weapon", u.isWeapon);
         d.set("requires_tether", u.requiresTether);
-        bool enabled = (u.type != ll::UnitType::CommandCore) && (u.cost != 5 || gs_.config.enable5eUnits);
+        bool isRedundancy = (u.type == ll::UnitType::RedundancyHub || u.type == ll::UnitType::ConnectionLine);
+        bool enabled = (u.type != ll::UnitType::CommandCore)
+                    && (u.cost != 5 || gs_.config.enable5eUnits)
+                    && (!isRedundancy || gs_.config.enableRedundancyHub);
         d.set("buildable", enabled);
         d.set("enabled", enabled);
         d.set("description", u.description);
@@ -1011,9 +1130,16 @@ gdmini::Array LLSimBridge::get_valid_launchers(int playerId) const {
 
 gdmini::Dictionary LLSimBridge::can_launch_unit(int playerId, int launcherId, int unitType) const {
     gdmini::Dictionary d;
-    if (unitType == static_cast<int>(ll::UnitType::Capacitor) && !gs_.config.enable5eUnits) {
+    if ((unitType == static_cast<int>(ll::UnitType::Capacitor) ||
+         unitType == static_cast<int>(ll::UnitType::Leech)) && !gs_.config.enable5eUnits) {
         d.set("ok", false);
         d.set("reason", "5E PLAYTEST UNITS DISABLED");
+        return d;
+    }
+    if ((unitType == static_cast<int>(ll::UnitType::RedundancyHub) ||
+         unitType == static_cast<int>(ll::UnitType::ConnectionLine)) && !gs_.config.enableRedundancyHub) {
+        d.set("ok", false);
+        d.set("reason", "REDUNDANCY HUB DISABLED");
         return d;
     }
     ll::UnitType ut = static_cast<ll::UnitType>(ll::clampi(unitType, 0, static_cast<int>(ll::UnitType::Count) - 1));
@@ -1476,6 +1602,10 @@ LL_METHOD(get_burning_tethers)
     self->get_burning_tethers().write_to(r_ret);
 LL_END
 
+LL_METHOD(get_extra_tether_links)
+    self->get_extra_tether_links().write_to(r_ret);
+LL_END
+
 LL_METHOD(get_explosions)
     self->get_explosions().write_to(r_ret);
 LL_END
@@ -1793,6 +1923,7 @@ void LLSimBridge::register_class() {
     bind_method("LLSimBridge", "get_projectiles", cb_get_projectiles, ARR, "", {});
     bind_method("LLSimBridge", "get_flare_zones", cb_get_flare_zones, ARR, "", {});
     bind_method("LLSimBridge", "get_burning_tethers", cb_get_burning_tethers, ARR, "", {});
+    bind_method("LLSimBridge", "get_extra_tether_links", cb_get_extra_tether_links, ARR, "", {});
     bind_method("LLSimBridge", "get_explosions", cb_get_explosions, ARR, "", {});
     bind_method("LLSimBridge", "get_beams", cb_get_beams, ARR, "", {});
     bind_method("LLSimBridge", "get_players", cb_get_players, ARR, "", {});

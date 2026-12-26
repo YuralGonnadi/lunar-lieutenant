@@ -83,14 +83,17 @@ func _check_sim_and_biomes() -> void:
 		return
 
 	var defs: Array = bridge.get_unit_defs()
-	if defs.size() < 27:
-		_fail("Expected >= 27 unit defs, got %d" % defs.size())
+	if defs.size() < 29:
+		_fail("Expected >= 29 unit defs, got %d" % defs.size())
 	else:
 		_pass("LLSimBridge loaded %d unit defs" % defs.size())
 
 	var cap_checked: bool = false
 	var mine_checked: bool = false
 	var emp_checked: bool = false
+	var leech_checked: bool = false
+	var rh_checked: bool = false
+	var cl_checked: bool = false
 	var c1: int = 0
 	var c3: int = 0
 	var c5: int = 0
@@ -105,6 +108,24 @@ func _check_sim_and_biomes() -> void:
 				_fail("Capacitor must be stowed at cost=5 & buildable=false, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
 			else:
 				_pass("Capacitor stowed verified (cost=5, buildable=false)")
+		elif utype == 25:
+			leech_checked = true
+			if ucost != 5 or ubuild:
+				_fail("Leech (type=25) must be stowed at cost=5 & buildable=false by default, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
+			else:
+				_pass("Leech 5E stowed by default verified (cost=5, buildable=false)")
+		elif utype == 27:
+			rh_checked = true
+			if ucost != 10 or ubuild:
+				_fail("Redundancy Hub (type=27) must be cost=10 & buildable=false by default, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
+			else:
+				_pass("Redundancy Hub 10E stowed by default verified (cost=10, buildable=false)")
+		elif utype == 28:
+			cl_checked = true
+			if ucost != 1 or ubuild:
+				_fail("Connection Line (type=28) must be cost=1 & buildable=false by default, got cost=%s buildable=%s" % [str(ucost), str(ubuild)])
+			else:
+				_pass("Connection Line 1E stowed by default verified (cost=1, buildable=false)")
 		elif utype == 6:
 			mine_checked = true
 			if ucost != 3 or not ubuild:
@@ -129,14 +150,20 @@ func _check_sim_and_biomes() -> void:
 				c7 += 1
 	if not cap_checked:
 		_fail("Capacitor (type=22) missing from get_unit_defs()")
+	if not leech_checked:
+		_fail("Leech (type=25) missing from get_unit_defs()")
+	if not rh_checked:
+		_fail("Redundancy Hub (type=27) missing from get_unit_defs()")
+	if not cl_checked:
+		_fail("Connection Line (type=28) missing from get_unit_defs()")
 	if not mine_checked:
 		_fail("Mine (type=6) missing from get_unit_defs()")
 	if not emp_checked:
 		_fail("EMP (type=9) missing from get_unit_defs()")
-	if c1 != 9 or c3 != 7 or c5 != 0 or c7 != 9:
-		_fail("Unexpected buildable deck counts: 1E=%d 3E=%d 5E=%d 7E=%d (expected 9/7/0/9)" % [c1, c3, c5, c7])
+	if c1 != 9 or c3 != 7 or c5 != 0 or c7 != 8:
+		_fail("Unexpected buildable deck counts: 1E=%d 3E=%d 5E=%d 7E=%d (expected 9/7/0/8)" % [c1, c3, c5, c7])
 	else:
-		_pass("Deck tier counts verified (1E=9, 3E=7, 5E=0, 7E=9)")
+		_pass("Deck tier counts verified (1E=9, 3E=7, 5E=0, 7E=8)")
 
 	for biome_id in range(15):
 		var cfg: Dictionary = _make_match_config(40812 + biome_id * 101, biome_id, 144.0)
@@ -162,7 +189,7 @@ func _check_sim_and_biomes() -> void:
 				_fail("Biome %d: expected tall mountain peak >= 4.0u, got %.2f" % [biome_id, max_h])
 
 		var liq: Image = bridge.get_liquid_image()
-		if liq == null or liq.get_width() != 128 or liq.get_height() != 128 or liq.get_format() != Image.FORMAT_RGF:
+		if liq == null or liq.get_width() != 128 or liq.get_height() != 128 or liq.get_format() != Image.FORMAT_RGBAF:
 			_fail("Biome %d: invalid liquid_image" % biome_id)
 
 		if not bridge.is_terrain_dirty():
@@ -309,8 +336,8 @@ func _check_scenes() -> void:
 	dir.list_dir_end()
 	unit_scenes.sort()
 
-	if unit_scenes.size() < 25:
-		_fail("Expected >= 25 unit scenes in res://scenes/units, found %d" % unit_scenes.size())
+	if unit_scenes.size() < 60:
+		_fail("Expected >= 60 unit scenes in res://scenes/units, found %d" % unit_scenes.size())
 	var unit_ok: int = 0
 	for up in unit_scenes:
 		if _load_and_check_scene(up):
@@ -443,7 +470,7 @@ func _launch_and_find_new_entity(bridge: Node, pid: int, launcher_id: int, unit_
 	return {}
 
 
-func _setup_close_skirmish(bridge: Node) -> Dictionary:
+func _setup_close_skirmish(bridge: Node, enable_5e: bool = false) -> Dictionary:
 	# 2-player zero-wind flat-ish skirmish; walk P0 and P1 hubs closer so they are well within weapon range
 	var cfg := {
 		"seed": int(OS.get_environment("LL_SKIRMISH_SEED")) if OS.has_environment("LL_SKIRMISH_SEED") else 40818,
@@ -454,6 +481,7 @@ func _setup_close_skirmish(bridge: Node) -> Dictionary:
 		"turn_time_sec": 0,
 		"treaty_rounds": 0,
 		"fog_enabled": false,
+		"enable_5e_units": enable_5e,
 		"players": [
 			{"name": "P0", "kind": 0, "faction_id": 0, "color_id": 0, "team": 0, "bot_skill": 1},
 			{"name": "P1", "kind": 0, "faction_id": 1, "color_id": 1, "team": 1, "bot_skill": 1},
@@ -977,7 +1005,7 @@ func _check_astra_regressions() -> void:
 	# 5. Siphon Leech energy conservation (drains actual available energy, never conjures free 2E)
 	var b_leech: Node = _create_bridge()
 	if b_leech != null:
-		var sk_l: Dictionary = _setup_close_skirmish(b_leech)
+		var sk_l: Dictionary = _setup_close_skirmish(b_leech, true)
 		var cur_l: int = int(sk_l["p0_hub"])
 		var c1: int = int(sk_l["p1_core"])
 		var ws_l: float = float(sk_l["ws"])
@@ -1114,6 +1142,254 @@ func _check_astra_regressions() -> void:
 		else:
 			_fail("BotAI personalities stalled (ran=%d turns)" % ran)
 		b_ai.free()
+
+
+func _check_redundancy_hub_rules() -> void:
+	# 1. Default OFF: launching RedundancyHub (27) or ConnectionLine (28) MUST be rejected
+	var b_off: Node = _create_bridge()
+	if b_off != null:
+		var cfg_off: Dictionary = _make_match_config(61201, 0, 144.0)
+		cfg_off["wind_mode"] = 0
+		cfg_off["fog_enabled"] = false
+		b_off.start_match(cfg_off)
+		_stockpile_energy(b_off, 25)
+		var c0_off: int = int((b_off.get_players()[0] as Dictionary).get("core_entity_id", -1))
+		var can_rh_off: Dictionary = b_off.can_launch_unit(0, c0_off, 27)
+		var can_cl_off: Dictionary = b_off.can_launch_unit(0, c0_off, 28)
+		if bool(can_rh_off.get("ok", true)) or bool(can_cl_off.get("ok", true)):
+			_fail("Redundancy Hub / Connection Line must be blocked when enable_redundancy_hub=false")
+		else:
+			_pass("Redundancy Hub & Connection Line blocked cleanly when config flag is OFF")
+		b_off.free()
+
+	# 2. Enabled ON: build 10E Redundancy Hub + 7E Hub, fire 1E Connection Line to link them, destroy Command Core -> BOTH survive!
+	var b: Node = _create_bridge()
+	if b == null:
+		return
+	var cfg: Dictionary = _make_match_config(61202, 0, 144.0)
+	cfg["wind_mode"] = 0
+	cfg["turn_time_sec"] = 0
+	cfg["fog_enabled"] = false
+	cfg["enable_redundancy_hub"] = true
+	b.start_match(cfg)
+	_stockpile_energy(b, 50)
+	var ws: float = float(b.get_world_size())
+	var core1: int = int((b.get_players()[1] as Dictionary).get("core_entity_id", -1))
+	var core1_pos: Vector2 = _find_entity_by_id(b, core1).get("pos_xz", Vector2.ZERO)
+
+	# Verify Core cannot launch ConnectionLine (only RedundancyHub can!)
+	_wait_for_player_turn(b, 1)
+	if bool(b.can_launch_unit(1, core1, 28).get("ok", true)):
+		_fail("CommandCore should NOT be able to launch Connection Line (type=28)")
+	else:
+		_pass("Connection Line launcher restriction verified (Redundancy Hub only)")
+
+	# P1 builds a 7E Hub (hub_b) AND a 10E Redundancy Hub (rh) far enough apart from Core1 (> 8.5u so Core blast won't hit them)
+	var hub_b: Dictionary = {}
+	for ai in range(24):
+		var ang: float = float(ai) * (TAU / 24.0)
+		if bool(b.check_aim_block(core1, 18, ang, 0.52).get("blocked", false)):
+			continue
+		var cand: Dictionary = _launch_and_find_new_entity(b, 1, core1, 18, ang, 0.52)
+		if not cand.is_empty():
+			var d_c: float = _wrap_delta_2d(core1_pos, cand.get("pos_xz", Vector2.ZERO), ws).length()
+			if d_c >= 8.5:
+				hub_b = cand
+				break
+	if hub_b.is_empty():
+		_fail("Redundancy Hub test: could not deploy test Hub >= 8.5u from Core1")
+		b.free()
+		return
+
+	var hub_b_id: int = int(hub_b.get("id", -1))
+	var hub_b_pos: Vector2 = hub_b.get("pos_xz", Vector2.ZERO)
+	var ang_b: float = atan2(_wrap_delta_2d(core1_pos, hub_b_pos, ws).y, _wrap_delta_2d(core1_pos, hub_b_pos, ws).x)
+
+	# Build 10E Redundancy Hub (type 27) ~60 deg offset from hub_b, >= 8.5u from Core1 and <= 24u from hub_b
+	var rh: Dictionary = {}
+	for off_deg in [55.0, -55.0, 75.0, -75.0, 95.0, -95.0, 40.0, -40.0]:
+		var ang_r: float = ang_b + deg_to_rad(off_deg)
+		for pw_r in [0.55, 0.62, 0.48, 0.70]:
+			_stockpile_energy(b, 50)
+			if bool(b.check_aim_block(core1, 27, ang_r, pw_r).get("blocked", false)):
+				continue
+			var cand_r: Dictionary = _launch_and_find_new_entity(b, 1, core1, 27, ang_r, pw_r)
+			if not cand_r.is_empty():
+				var rpos: Vector2 = cand_r.get("pos_xz", Vector2.ZERO)
+				if _wrap_delta_2d(core1_pos, rpos, ws).length() >= 8.5 and _wrap_delta_2d(rpos, hub_b_pos, ws).length() <= 24.0:
+					rh = cand_r
+					break
+		if not rh.is_empty():
+			break
+
+	if rh.is_empty():
+		_fail("Redundancy Hub test: could not deploy 10E Redundancy Hub")
+		b.free()
+		return
+
+	var rh_id: int = int(rh.get("id", -1))
+	var rh_pos: Vector2 = rh.get("pos_xz", Vector2.ZERO)
+
+	# Fire 1E Connection Line (type 28) from Redundancy Hub -> hub_b!
+	var shot_link: Dictionary = _find_shot_to_target(b, rh_id, 28, hub_b_pos, ws, 2.2)
+	if not bool(shot_link["ok"]):
+		_fail("Redundancy Hub test: could not aim 1E Connection Line onto friendly Hub")
+		b.free()
+		return
+	_wait_for_player_turn(b, 1)
+	if not b.execute_command({
+		"player_id": 1, "kind": 0, "launcher_id": rh_id, "unit_type": 28,
+		"angle_rad": float(shot_link["angle"]), "power01": float(shot_link["power"]),
+	}):
+		_fail("Redundancy Hub test: 1E Connection Line launch rejected")
+		b.free()
+		return
+	_step_until_aim(b, 220, 0.025)
+	var extra_links: Array = b.get_extra_tether_links()
+	if extra_links.size() != 1:
+		_fail("Redundancy Hub test: expected 1 extra_tether_link after Connection Line, got %d" % extra_links.size())
+		b.free()
+		return
+	_pass("1E Connection Line linked Redundancy Hub -> friendly Hub (extra_tether_links=1)")
+
+	# Destroy Core1 with 3E Missiles fired from hub_b -> P1 MUST STAY ALIVE, both Redundancy Hub & hub_b MUST SURVIVE!
+	var sh_core: Dictionary = _find_shot_to_target(b, hub_b_id, 13, core1_pos, ws, 2.2)
+	if not bool(sh_core["ok"]):
+		_fail("Redundancy Hub test: could not target Core1 from hub_b")
+		b.free()
+		return
+	for _v in range(3):
+		if not bool(_find_entity_by_id(b, core1).get("alive", false)):
+			break
+		_stockpile_energy(b, 50)
+		_wait_for_player_turn(b, 1)
+		b.execute_command({
+			"player_id": 1, "kind": 0, "launcher_id": hub_b_id, "unit_type": 13,
+			"angle_rad": float(sh_core["angle"]), "power01": float(sh_core["power"]),
+		})
+		_step_until_aim(b, 220, 0.025)
+
+	var core_alive_after: bool = bool(_find_entity_by_id(b, core1).get("alive", false))
+	var rh_alive_after: bool = bool(_find_entity_by_id(b, rh_id).get("alive", false))
+	var hub_b_alive_after: bool = bool(_find_entity_by_id(b, hub_b_id).get("alive", false))
+	var p1_alive_after: bool = bool((b.get_players()[1] as Dictionary).get("alive", false))
+	var phase_after_core: int = int(b.get_match_state().get("phase", 0))
+	if core_alive_after or not rh_alive_after or not hub_b_alive_after or not p1_alive_after or phase_after_core == 3:
+		_fail("Redundancy Hub survival failed: core=%s rh=%s hub_b=%s p1_alive=%s phase=%d" % [
+			str(core_alive_after), str(rh_alive_after), str(hub_b_alive_after), str(p1_alive_after), phase_after_core
+		])
+		b.free()
+		return
+	_pass("Command Core destroyed -> P1 survived via Redundancy Hub AND Connection-Line-linked Hub stayed powered!")
+
+	# Now destroy the Redundancy Hub itself -> P1 has 0 power roots left -> clean GameOver (winner_team=0)!
+	var sh_rh: Dictionary = _find_shot_to_target(b, hub_b_id, 13, rh_pos, ws, 2.2)
+	if not bool(sh_rh["ok"]):
+		_fail("Redundancy Hub test: could not target Redundancy Hub from hub_b")
+		b.free()
+		return
+	for _v2 in range(3):
+		if int(b.get_match_state().get("phase", 0)) == 3:
+			break
+		_stockpile_energy(b, 50)
+		_wait_for_player_turn(b, 1)
+		b.execute_command({
+			"player_id": 1, "kind": 0, "launcher_id": hub_b_id, "unit_type": 13,
+			"angle_rad": float(sh_rh["angle"]), "power01": float(sh_rh["power"]),
+		})
+		_step_until_aim(b, 220, 0.025)
+	var ms_final: Dictionary = b.get_match_state()
+	if int(ms_final.get("phase", 0)) == 3 and int(ms_final.get("winner_team", -1)) == 0:
+		_pass("Final Redundancy Hub destroyed -> clean collapse & GameOver (winner_team=0)")
+	else:
+		_fail("Expected GameOver after last Redundancy Hub destroyed: phase=%d winner_team=%d" % [
+			int(ms_final.get("phase", 0)), int(ms_final.get("winner_team", -1))
+		])
+	b.free()
+
+
+func _check_smoke_and_anchor_visuals() -> void:
+	if GameSession.see_enemy_health != false:
+		_fail("GameSession.see_enemy_health must default to false")
+	else:
+		_pass("Tactical config see_enemy_health defaults to OFF (smoke estimation mode)")
+
+	var ps: PackedScene = load("res://scenes/units/Hub.tscn") as PackedScene
+	if ps == null:
+		_fail("Could not load Hub.tscn for smoke/anchor test")
+		return
+	var uv := ps.instantiate() as UnitVisual
+	if uv == null:
+		_fail("Hub.tscn root is not UnitVisual")
+		return
+	root.add_child(uv)
+	uv.apply_team_color(Color(0.2, 0.85, 0.45))
+
+	# Full HP -> tier 0 (no smoke)
+	uv.update_visual({"type": 18, "hp": 5, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, true)
+	var t0: int = uv._last_dmg_tier
+	# Light damage (4/5 HP) -> tier 1
+	uv.update_visual({"type": 18, "hp": 4, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, true)
+	var t1: int = uv._last_dmg_tier
+	# Moderate damage (3/5 HP) -> tier 2
+	uv.update_visual({"type": 18, "hp": 3, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, true)
+	var t2: int = uv._last_dmg_tier
+	# Critical damage (1/5 HP) -> tier 3 + embers
+	uv.update_visual({"type": 18, "hp": 1, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, true)
+	var t3: int = uv._last_dmg_tier
+	var embers_on: bool = uv._dmg_embers != null and uv._dmg_embers.emitting
+	# Enter black fog (set_in_vision(false)) -> smoke AND embers MUST turn off immediately!
+	uv.set_in_vision(false)
+	var fog_off_ok: bool = (uv._dmg_smoke != null and not uv._dmg_smoke.emitting and not uv._dmg_smoke.visible) \
+		and (uv._dmg_embers != null and not uv._dmg_embers.emitting and not uv._dmg_embers.visible)
+	# Re-enter vision -> smoke & embers resume; repair to 5/5 -> tier 0!
+	uv.set_in_vision(true)
+	var resumed_ok: bool = uv._dmg_smoke != null and uv._dmg_smoke.emitting
+	uv.update_visual({"type": 18, "hp": 5, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, true)
+	var repaired_ok: bool = uv._last_dmg_tier == 0 and not uv._dmg_smoke.emitting
+
+	if t0 == 0 and t1 == 1 and t2 == 2 and t3 == 3 and embers_on and fog_off_ok and resumed_ok and repaired_ok:
+		_pass("Damage-scaled smoke (tiers 0..3 + embers), black-fog suppression, & repair clear verified")
+	else:
+		_fail("Damage smoke check failed: tiers=%d/%d/%d/%d embers=%s fog_off=%s resumed=%s repaired=%s" % [
+			t0, t1, t2, t3, str(embers_on), str(fog_off_ok), str(resumed_ok), str(repaired_ok)
+		])
+
+	# Anti-clipping foundation skirt + 3-stage Fabricate & Anchor drill animation
+	uv.configure_foundation_anchor(1.52, 0.95, true)
+	var started_drill: bool = uv._drill_active and uv._foundation_skirt != null and uv._foundation_skirt.scale.y < 0.1
+	for _step in range(60):
+		uv.update_visual({"type": 18, "hp": 5, "max_hp": 5, "powered": true, "build_anim": 1.0}, 0.016, false)
+	var finished_drill: bool = (not uv._drill_active) and uv._drill_dust_fired and is_equal_approx(uv._foundation_skirt.scale.y, 0.95)
+	if started_drill and finished_drill:
+		_pass("Anti-clipping FoundationSkirt & 3-stage Fabricate & Anchor drill animation verified")
+	else:
+		_fail("Foundation anchor/drill failed: started=%s finished=%s dust=%s sy=%f" % [
+			str(started_drill), str(finished_drill), str(uv._drill_dust_fired), uv._foundation_skirt.scale.y if uv._foundation_skirt != null else -1.0
+		])
+
+	root.remove_child(uv)
+	uv.free()
+
+
+func _check_music_manifest() -> void:
+	var manifest: Array = AudioController.load_music_manifest()
+	var menu_n: int = 0
+	var map_n: int = 0
+	var biomes_covered: Dictionary = {}
+	for tr in manifest:
+		if tr is Dictionary:
+			var ctx: String = String((tr as Dictionary).get("context", ""))
+			if ctx == "menu":
+				menu_n += 1
+			elif ctx == "map":
+				map_n += 1
+				biomes_covered[int((tr as Dictionary).get("biome_id", -1))] = true
+	var mbus: int = AudioController.ensure_music_bus()
+	if manifest.size() != 45 or menu_n != 3 or map_n != 42 or biomes_covered.size() < 15 or mbus < 0:
+		_fail("Music manifest/bus check failed: total=%d menu=%d map=%d biomes=%d bus=%d" % [manifest.size(), menu_n, map_n, biomes_covered.size(), mbus])
+	else:
+		_pass("45-track Moonbase Commander manifest (3 menu + 42 map across 15 worlds) & Music bus verified")
 
 
 func _check_map_editor() -> void:
@@ -1302,6 +1578,9 @@ func _process(_delta: float) -> bool:
 	_check_aa_interceptor_rules()
 	_check_steep_slope_rejection()
 	_check_astra_regressions()
+	_check_redundancy_hub_rules()
+	_check_smoke_and_anchor_visuals()
+	_check_music_manifest()
 	_check_map_editor()
 	_check_replay_archive()
 	_check_determinism()

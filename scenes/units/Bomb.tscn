@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_21njt"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/shell.tres" id="2_yxdsy"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/shell.res" id="2_yxdsy"]
 
 [node name="Bomb" type="Node3D"]
 script = ExtResource("1_21njt")

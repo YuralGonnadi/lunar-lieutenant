@@ -148,8 +148,10 @@ void GameData::loadDefaults() {
         {UnitType::Capacitor,   "capacitor",    "Capacitor Node",   "CAPACITOR", UnitCategory::Infra,    5, 3,  0.0f, 2.25f, 3, 0, 12.0f, 0.0f,  1.18f, false, false, false, true,  "Stores +1E/gen to redeem later; volatile scaled blast if lost."},
         {UnitType::DroneBay,    "drone_bay",    "Repair Drone Bay", "DRONE BAY", UnitCategory::Infra,    3, 2,  0.0f, 1.25f, 0, 0, 12.0f, 10.0f, 1.00f, false, false, false, true,  "2-Armor auto-repair pad healing +1 HP/gen within 10u."},
         {UnitType::BunkerBuster,"bunker_buster","Subterranean Tsar","TSAR",      UnitCategory::Ordnance, 7, 1,  0.0f, 1.60f, 3, 0,  0.0f, 0.0f,  1.12f, false, false, true,  false, "Launches underground on an inverse arc, erupting where it breaches the surface (3 dmg)."},
-        {UnitType::Leech,       "leech",        "Siphon Leech",     "LEECH",     UnitCategory::Ordnance, 7, 1,  0.0f, 2.25f, 1, 0,  0.0f, 2.25f, 1.12f, false, false, true,  false, "Latches onto enemy Collector/Hub stealing 2E/gen for 2 gens."},
+        {UnitType::Leech,       "leech",        "Siphon Leech",     "LEECH",     UnitCategory::Ordnance, 5, 1,  0.0f, 2.25f, 1, 0,  0.0f, 2.25f, 1.12f, false, false, true,  false, "Latches onto enemy Collector/Hub stealing 2E/gen for 2 gens."},
         {UnitType::MortarHub,   "mortar_hub",   "Siege Mortar Hub", "MORTAR",    UnitCategory::Ordnance, 7, 4, 39.0f, 2.25f, 2, 0, 20.0f, 0.0f,  1.25f, true,  false, false, true,  "4-Armor steep-arc weapons hub (39u range, 2x projectile vision)."},
+        {UnitType::RedundancyHub,"redundancy_hub","Redundancy Hub", "REDUNDANCY",UnitCategory::Infra,   10, 5, 26.0f, 7.50f, 3, 0, 22.0f, 0.0f,  1.25f, true,  true,  false, true,  "10E secondary power root (5 Armor). Connected units survive Command Hub loss; launches 1E Connection Lines."},
+        {UnitType::ConnectionLine,"connection_line","Connection Line","LINK LINE",UnitCategory::Infra,    1, 1,  0.0f, 2.80f, 0, 0,  0.0f, 2.80f, 0.85f, false, false, false, false, "Fired from a Redundancy Hub to attach a redundant power conduit to a friendly hub or building."},
     };
 }
 

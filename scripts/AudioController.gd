@@ -8,6 +8,11 @@ extends Node
 const SAMPLE_RATE: int = 22050
 const POOL_SIZE: int = 12
 const VOICE_BUS_NAME: String = "VoiceAI"
+const MUSIC_BUS_NAME: String = "Music"
+const MUSIC_MANIFEST_PATH: String = "res://data/music_manifest.json"
+const MUSIC_ASSET_DIR: String = "res://assets/audio/music"
+const MUSIC_USER_DIR: String = "user://music"
+const MUSIC_DUCK_DB: float = -5.5
 const CARRIER_BASE_DB: float = -30.0
 
 const FX_IDX_HPF: int = 0
@@ -18,6 +23,13 @@ const FX_IDX_COMP: int = 4
 const FX_IDX_REV: int = 5
 const FX_IDX_CHORUS: int = 6
 
+static var _music_path_cache: Dictionary = {}
+static var _music_path_scanned: bool = false
+static var _music_manifest_cache: Array = []
+static var _music_duck_db_offset: float = 0.0
+static var _global_menu_audio: AudioController = null
+
+var _headless_dummy_audio: bool = false
 var _clips: Dictionary = {}
 var _voice_clips: Dictionary = {}
 var _pool: Array[AudioStreamPlayer] = []
@@ -28,8 +40,25 @@ var _carrier_player: AudioStreamPlayer = null
 var _carrier_tween: Tween = null
 var _charge_active: bool = false
 var _voice_transmission_active: bool = false
+var _voice_uses_radio_ptt: bool = false
 var _voice_seq: int = 0
 var _last_voice_gain: float = 0.90
+
+# Adaptive persistent Music deck state (used on GlobalMenuAudio root controller)
+var _music_deck_a: AudioStreamPlayer = null
+var _music_deck_b: AudioStreamPlayer = null
+var _music_active_deck: int = 0
+var _music_xfade_tween: Tween = null
+var _music_duck_tween: Tween = null
+var _music_context: String = ""
+var _music_biome_id: int = -1
+var _music_playlist: Array[Dictionary] = []
+var _music_playlist_idx: int = -1
+var _music_current_id: String = ""
+var _music_missing_logged: bool = false
+var _pending_music_context: String = ""
+var _pending_music_biome: int = -1
+var _pending_voice_cue: Dictionary = {}
 
 const FACTION_TURN_VOICES := [
 	"res://assets/audio/voice/turn_ironworks.mp3",
@@ -242,15 +271,89 @@ static func apply_voice_profile(profile: Dictionary) -> void:
 		AudioServer.set_bus_effect_enabled(bus_idx, FX_IDX_CHORUS, bool(profile.get("chorus", false)))
 
 
+static func ensure_music_bus() -> int:
+	var bus_idx: int = AudioServer.get_bus_index(MUSIC_BUS_NAME)
+	if bus_idx == -1:
+		bus_idx = AudioServer.bus_count
+		AudioServer.add_bus(bus_idx)
+		AudioServer.set_bus_name(bus_idx, MUSIC_BUS_NAME)
+		AudioServer.set_bus_send(bus_idx, "Master")
+	sync_music_bus_volume()
+	return bus_idx
+
+
+static func sync_music_bus_volume() -> void:
+	var bus_idx: int = AudioServer.get_bus_index(MUSIC_BUS_NAME)
+	if bus_idx == -1:
+		return
+	var vol: float = clampf(GameSession.music_volume * GameSession.master_volume, 0.0, 1.5)
+	if vol <= 0.001:
+		AudioServer.set_bus_mute(bus_idx, true)
+	else:
+		AudioServer.set_bus_mute(bus_idx, false)
+		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(vol) - 5.0 + _music_duck_db_offset)
+
+
+static func apply_music_volume() -> void:
+	sync_music_bus_volume()
+
+
+static func load_music_manifest() -> Array:
+	if not _music_manifest_cache.is_empty():
+		return _music_manifest_cache
+	if not FileAccess.file_exists(MUSIC_MANIFEST_PATH):
+		return []
+	var raw: String = FileAccess.get_file_as_string(MUSIC_MANIFEST_PATH)
+	var parsed: Variant = JSON.parse_string(raw)
+	if parsed is Dictionary and (parsed as Dictionary).has("tracks") and (parsed as Dictionary)["tracks"] is Array:
+		_music_manifest_cache = (parsed as Dictionary)["tracks"]
+	return _music_manifest_cache
+
+
+static func play_menu_music(tree: SceneTree) -> void:
+	var ctrl := ensure_global_menu_audio(tree)
+	if ctrl == null:
+		return
+	ctrl.start_music_context("menu", -1)
+
+
+static func play_planet_music(tree: SceneTree, biome_id: int) -> void:
+	var ctrl := ensure_global_menu_audio(tree)
+	if ctrl == null:
+		return
+	ctrl.start_music_context("map", biome_id)
+
+
+static func stop_global_music(tree: SceneTree) -> void:
+	var ctrl := ensure_global_menu_audio(tree)
+	if ctrl == null:
+		return
+	ctrl.stop_music()
+
+
+static func set_music_ducked(tree: SceneTree, ducked: bool) -> void:
+	var ctrl := ensure_global_menu_audio(tree)
+	if ctrl == null:
+		return
+	ctrl._apply_music_duck(ducked)
+
+
 static func ensure_global_menu_audio(tree: SceneTree) -> AudioController:
 	if tree == null or tree.root == null:
 		return null
 	var existing := tree.root.get_node_or_null("GlobalMenuAudio") as AudioController
 	if existing != null and is_instance_valid(existing):
+		_global_menu_audio = existing
 		return existing
+	if _global_menu_audio != null and is_instance_valid(_global_menu_audio) and not _global_menu_audio.is_queued_for_deletion():
+		return _global_menu_audio
 	var ctrl := AudioController.new()
 	ctrl.name = "GlobalMenuAudio"
-	tree.root.add_child(ctrl)
+	_global_menu_audio = ctrl
+	if tree.root.is_node_ready():
+		tree.root.add_child(ctrl)
+	else:
+		tree.root.add_child.call_deferred(ctrl)
 	return ctrl
 
 
@@ -262,7 +365,9 @@ static func play_global_voice_cue(tree: SceneTree, voice_path: String, chime_key
 
 
 func _ready() -> void:
+	_headless_dummy_audio = _is_dummy_audio()
 	ensure_voice_ai_bus()
+	ensure_music_bus()
 	_build_clips()
 	for i in range(POOL_SIZE):
 		var p := AudioStreamPlayer.new()
@@ -288,23 +393,288 @@ func _ready() -> void:
 	_voice_player.finished.connect(_on_voice_finished)
 	add_child(_voice_player)
 
+	if name == "GlobalMenuAudio":
+		_music_deck_a = AudioStreamPlayer.new()
+		_music_deck_a.name = "MusicDeckA"
+		_music_deck_a.bus = MUSIC_BUS_NAME
+		_music_deck_a.volume_db = -60.0
+		_music_deck_a.finished.connect(_on_music_deck_a_finished)
+		add_child(_music_deck_a)
+
+		_music_deck_b = AudioStreamPlayer.new()
+		_music_deck_b.name = "MusicDeckB"
+		_music_deck_b.bus = MUSIC_BUS_NAME
+		_music_deck_b.volume_db = -60.0
+		_music_deck_b.finished.connect(_on_music_deck_b_finished)
+		add_child(_music_deck_b)
+
 	var settings_bus := GameSession.get_settings_bus()
 	if settings_bus != null and not settings_bus.settings_changed.is_connected(_on_settings_changed):
 		settings_bus.settings_changed.connect(_on_settings_changed)
 
+	if not _pending_music_context.is_empty():
+		var ctx: String = _pending_music_context
+		var bid: int = _pending_music_biome
+		_pending_music_context = ""
+		_pending_music_biome = -1
+		start_music_context(ctx, bid)
+	if not _pending_voice_cue.is_empty():
+		var vc: Dictionary = _pending_voice_cue.duplicate()
+		_pending_voice_cue.clear()
+		play_comms_voice(String(vc.get("path", "")), String(vc.get("chime", "menu_confirm")), float(vc.get("gain", 0.90)), int(vc.get("faction", -1)))
+
+
+func _is_dummy_audio() -> bool:
+	return AudioServer.get_driver_name() == "Dummy" or DisplayServer.get_name() == "headless"
+
+
+func _safe_play(p: AudioStreamPlayer, from_pos: float = 0.0) -> void:
+	if p == null or _headless_dummy_audio:
+		return
+	p.play(from_pos)
+
+
+func _release_player(p: AudioStreamPlayer) -> void:
+	if p != null and is_instance_valid(p):
+		p.stop()
+		p.stream = null
+
 
 func _exit_tree() -> void:
+	if _global_menu_audio == self:
+		_global_menu_audio = null
 	var settings_bus := GameSession.get_settings_bus()
 	if settings_bus != null and settings_bus.settings_changed.is_connected(_on_settings_changed):
 		settings_bus.settings_changed.disconnect(_on_settings_changed)
 	if _carrier_tween != null and is_instance_valid(_carrier_tween):
 		_carrier_tween.kill()
 		_carrier_tween = null
+	if _music_xfade_tween != null and is_instance_valid(_music_xfade_tween):
+		_music_xfade_tween.kill()
+		_music_xfade_tween = null
+	if _music_duck_tween != null and is_instance_valid(_music_duck_tween):
+		_music_duck_tween.kill()
+		_music_duck_tween = null
+	for p in _pool:
+		_release_player(p)
+	_release_player(_charge_player)
+	_release_player(_carrier_player)
+	_release_player(_voice_player)
+	_release_player(_music_deck_a)
+	_release_player(_music_deck_b)
+	for child in get_children():
+		if child is AudioStreamPlayer:
+			_release_player(child as AudioStreamPlayer)
+	_clips.clear()
+	_voice_clips.clear()
+	_pending_voice_cue.clear()
+
+
+func _on_music_deck_a_finished() -> void:
+	_on_music_deck_finished(0)
+
+
+func _on_music_deck_b_finished() -> void:
+	_on_music_deck_finished(1)
+
+
+func _set_music_duck_db_offset(v: float) -> void:
+	_music_duck_db_offset = v
+	sync_music_bus_volume()
 
 
 func _on_settings_changed() -> void:
+	sync_music_bus_volume()
 	if get_voice_mode() == 1 and (_voice_transmission_active or (_voice_player != null and _voice_player.playing)):
 		stop_voice_transmission()
+
+
+func _apply_music_duck(ducked: bool) -> void:
+	if not is_inside_tree():
+		return
+	if _music_duck_tween != null and is_instance_valid(_music_duck_tween):
+		_music_duck_tween.kill()
+	var target: float = MUSIC_DUCK_DB if ducked else 0.0
+	var dur: float = 0.16 if ducked else 0.45
+	_music_duck_tween = create_tween()
+	_music_duck_tween.tween_method(_set_music_duck_db_offset, _music_duck_db_offset, target, dur)
+
+
+func _load_music_stream_by_path(path: String) -> AudioStream:
+	if path.is_empty():
+		return null
+	if path.begins_with("res://"):
+		var res := load(path) as AudioStream
+		if res != null:
+			return res
+	var ext: String = path.get_extension().to_lower()
+	if FileAccess.file_exists(path):
+		var abs_p: String = ProjectSettings.globalize_path(path)
+		if ext == "mp3" and ClassDB.class_exists(&"AudioStreamMP3"):
+			var mp3 := AudioStreamMP3.load_from_file(abs_p)
+			if mp3 != null:
+				return mp3
+		elif ext == "ogg":
+			var ogg := AudioStreamOggVorbis.load_from_file(abs_p)
+			if ogg != null:
+				return ogg
+	return null
+
+
+func _load_music_stream_by_id(track_id: String) -> AudioStream:
+	_scan_music_paths_once()
+	return _load_music_stream_by_path(String(_music_path_cache.get(track_id, "")))
+
+
+func _scan_dir_for_audio(dir_path: String, dir_priority: int, found_priorities: Dictionary) -> void:
+	var files: PackedStringArray = DirAccess.get_files_at(dir_path)
+	for raw_fname in files:
+		var fname: String = raw_fname
+		if fname.ends_with(".import"):
+			fname = fname.substr(0, fname.length() - 7)
+		elif fname.ends_with(".remap"):
+			fname = fname.substr(0, fname.length() - 6)
+		var ext: String = fname.get_extension().to_lower()
+		var ext_priority: int = 0
+		if ext == "mp3":
+			ext_priority = 30
+		elif ext == "ogg":
+			ext_priority = 20
+		elif ext == "wav":
+			ext_priority = 10
+		else:
+			continue
+		var tid: String = fname.get_basename()
+		if tid.is_empty():
+			continue
+		var score: int = ext_priority + dir_priority
+		if score > int(found_priorities.get(tid, 0)):
+			found_priorities[tid] = score
+			_music_path_cache[tid] = "%s/%s" % [dir_path, fname]
+
+
+func _scan_music_paths_once() -> void:
+	if _music_path_scanned:
+		return
+	_music_path_scanned = true
+	var found_priorities: Dictionary = {}
+	_scan_dir_for_audio(MUSIC_ASSET_DIR, 2, found_priorities)
+	if DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(MUSIC_USER_DIR)):
+		_scan_dir_for_audio(MUSIC_USER_DIR, 1, found_priorities)
+
+
+func _collect_available_tracks(context: String, biome_id: int) -> Array[Dictionary]:
+	_scan_music_paths_once()
+	var manifest: Array = load_music_manifest()
+	var primary: Array[Dictionary] = []
+	var secondary: Array[Dictionary] = []
+	for item in manifest:
+		if not (item is Dictionary):
+			continue
+		var d := item as Dictionary
+		var tid: String = String(d.get("id", ""))
+		if tid.is_empty() or not _music_path_cache.has(tid):
+			continue
+		var entry := {"id": tid, "title": String(d.get("title", tid)), "path": String(_music_path_cache[tid])}
+		var ctx: String = String(d.get("context", "map"))
+		var bid: int = int(d.get("biome_id", -1))
+		if context == "menu":
+			if ctx == "menu":
+				primary.append(entry)
+			else:
+				secondary.append(entry)
+		else:
+			if ctx == "map" and bid == biome_id:
+				primary.append(entry)
+			elif ctx == "map":
+				secondary.append(entry)
+	if not primary.is_empty():
+		return primary
+	return secondary
+
+
+func start_music_context(context: String, biome_id: int = -1) -> void:
+	ensure_music_bus()
+	if DisplayServer.get_name() == "headless":
+		return
+	if not is_inside_tree() or _music_deck_a == null or _music_deck_b == null:
+		_pending_music_context = context
+		_pending_music_biome = biome_id
+		return
+	var active_player: AudioStreamPlayer = _music_deck_a if _music_active_deck == 0 else _music_deck_b
+	if _music_context == context and _music_biome_id == biome_id and active_player != null and active_player.playing:
+		return
+	_music_context = context
+	_music_biome_id = biome_id
+	_music_playlist = _collect_available_tracks(context, biome_id)
+	if _music_playlist.is_empty():
+		if not _music_missing_logged:
+			_music_missing_logged = true
+			print("[AudioController] Music engine ready (45-track manifest loaded). Run tools/generate_soundtrack_45.ps1 to populate assets/audio/music/.")
+		return
+	_music_playlist.shuffle()
+	_music_playlist_idx = 0
+	_crossfade_to_track(_music_playlist[0], 1.5)
+
+
+func stop_music() -> void:
+	_pending_music_context = ""
+	_pending_music_biome = -1
+	_music_context = ""
+	_music_biome_id = -1
+	_music_playlist.clear()
+	_music_playlist_idx = -1
+	_music_current_id = ""
+	if _music_xfade_tween != null and is_instance_valid(_music_xfade_tween):
+		_music_xfade_tween.kill()
+		_music_xfade_tween = null
+	if _music_deck_a != null and is_instance_valid(_music_deck_a):
+		_music_deck_a.stop()
+	if _music_deck_b != null and is_instance_valid(_music_deck_b):
+		_music_deck_b.stop()
+
+
+func _on_music_deck_finished(deck_idx: int) -> void:
+	if deck_idx != _music_active_deck or _music_playlist.is_empty():
+		return
+	_music_playlist_idx = (_music_playlist_idx + 1) % _music_playlist.size()
+	if _music_playlist_idx == 0 and _music_playlist.size() > 1:
+		var last_id: String = _music_current_id
+		_music_playlist.shuffle()
+		if String(_music_playlist[0]["id"]) == last_id:
+			_music_playlist.push_back(_music_playlist.pop_front())
+	_crossfade_to_track(_music_playlist[_music_playlist_idx], 1.2)
+
+
+func _crossfade_to_track(track: Dictionary, fade_sec: float = 1.5) -> void:
+	if _music_deck_a == null or _music_deck_b == null:
+		return
+	var stream: AudioStream = track.get("stream") as AudioStream
+	if stream == null:
+		var cached_path: String = String(track.get("path", ""))
+		if not cached_path.is_empty():
+			stream = _load_music_stream_by_path(cached_path)
+		else:
+			stream = _load_music_stream_by_id(String(track.get("id", "")))
+	if stream == null:
+		return
+	var from_deck: AudioStreamPlayer = _music_deck_a if _music_active_deck == 0 else _music_deck_b
+	var next_idx: int = 1 - _music_active_deck
+	var to_deck: AudioStreamPlayer = _music_deck_a if next_idx == 0 else _music_deck_b
+	_music_active_deck = next_idx
+	_music_current_id = String(track.get("id", ""))
+
+	if _music_xfade_tween != null and is_instance_valid(_music_xfade_tween):
+		_music_xfade_tween.kill()
+	to_deck.stream = stream
+	to_deck.volume_db = -50.0
+	_safe_play(to_deck)
+	_music_xfade_tween = create_tween()
+	_music_xfade_tween.set_parallel(true)
+	_music_xfade_tween.tween_property(to_deck, "volume_db", 0.0, fade_sec).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if from_deck.playing:
+		_music_xfade_tween.tween_property(from_deck, "volume_db", -50.0, fade_sec).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		_music_xfade_tween.chain().tween_callback(from_deck.stop)
 
 
 func _start_carrier_bed(gain: float) -> void:
@@ -320,7 +690,7 @@ func _start_carrier_bed(gain: float) -> void:
 	var target_db: float = CARRIER_BASE_DB + linear_to_db(vol_scale)
 	if not _carrier_player.playing:
 		_carrier_player.volume_db = -54.0
-		_carrier_player.play()
+		_safe_play(_carrier_player)
 	_carrier_tween = create_tween()
 	_carrier_tween.tween_property(_carrier_player, "volume_db", target_db, 0.045)
 
@@ -343,23 +713,33 @@ func _stop_carrier_bed(immediate: bool = false) -> void:
 func _on_voice_finished() -> void:
 	if not _voice_transmission_active:
 		return
+	var had_radio_ptt: bool = _voice_uses_radio_ptt
 	_voice_transmission_active = false
+	_voice_uses_radio_ptt = false
 	_stop_carrier_bed(false)
+	set_music_ducked(get_tree(), false)
 	apply_voice_profile(DEFAULT_VOICE_PROFILE)
-	play_sfx("comms_ptt_out", clampf(_last_voice_gain * 0.42, 0.15, 0.55), 1.0)
+	if had_radio_ptt:
+		play_sfx("comms_ptt_out", clampf(_last_voice_gain * 0.42, 0.15, 0.55), 1.0)
 
 
 func stop_voice_transmission() -> void:
 	_voice_seq += 1
 	_voice_transmission_active = false
+	_voice_uses_radio_ptt = false
 	if _voice_player != null and _voice_player.playing:
 		_voice_player.stop()
 	_stop_carrier_bed(true)
+	set_music_ducked(get_tree(), false)
 	apply_voice_profile(DEFAULT_VOICE_PROFILE)
 
 
 func play_comms_voice(voice_path: String, chime_key: String = "menu_confirm", gain: float = 0.90, faction_id: int = -1) -> void:
+	if not is_inside_tree() or _voice_player == null:
+		_pending_voice_cue = {"path": voice_path, "chime": chime_key, "gain": gain, "faction": faction_id}
+		return
 	var profile: Dictionary = DEFAULT_VOICE_PROFILE
+	var use_radio_ptt: bool = (faction_id >= 0)
 	if faction_id >= 0:
 		profile = FACTION_VOICE_PROFILES[posmod(faction_id, FACTION_VOICE_PROFILES.size())]
 	var resolved_chime: String = chime_key if (not chime_key.is_empty() and _clips.has(chime_key)) else String(profile.get("chime", "menu_confirm"))
@@ -368,13 +748,16 @@ func play_comms_voice(voice_path: String, chime_key: String = "menu_confirm", ga
 	# Tactical Chimes Only mode: zero TTS playback, lush layered bridge chime + subtle mic click
 	if voice_mode == 1:
 		stop_voice_transmission()
-		play_sfx("comms_ptt_in", clampf(gain * 0.28, 0.12, 0.42), 1.0)
+		if use_radio_ptt:
+			play_sfx("comms_ptt_in", clampf(gain * 0.28, 0.12, 0.42), 1.0)
 		play_sfx(resolved_chime, clampf(gain * 0.88, 0.25, 1.15), 1.0)
 		return
 
-	# Comms Voices mode: full studio DSP rack + PTT framing + orbital carrier bed + signature chime
-	play_sfx("comms_ptt_in", clampf(gain * 0.40, 0.16, 0.52), 1.0)
-	var chime_gain: float = gain * (0.64 if faction_id >= 0 else 0.48)
+	# Comms Voices mode: clean futuristic bridge chime for UI (faction_id < 0),
+	# or full tactical radio PTT + carrier bed for battlefield faction comms (faction_id >= 0)
+	if use_radio_ptt:
+		play_sfx("comms_ptt_in", clampf(gain * 0.40, 0.16, 0.52), 1.0)
+	var chime_gain: float = gain * (0.64 if faction_id >= 0 else 0.42)
 	play_sfx(resolved_chime, clampf(chime_gain, 0.20, 0.95), 1.0)
 
 	if _voice_player == null:
@@ -390,14 +773,19 @@ func play_comms_voice(voice_path: String, chime_key: String = "menu_confirm", ga
 	_voice_seq += 1
 	_last_voice_gain = gain
 	_voice_transmission_active = true
+	_voice_uses_radio_ptt = use_radio_ptt
 	apply_voice_profile(profile)
-	_start_carrier_bed(gain)
+	if use_radio_ptt:
+		_start_carrier_bed(gain)
+	else:
+		_stop_carrier_bed(true)
 
 	_voice_player.stream = stream
 	_voice_player.pitch_scale = clampf(float(profile.get("pitch", 1.0)), 0.80, 1.25)
 	var linear: float = clampf(gain * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
 	_voice_player.volume_db = linear_to_db(linear)
-	_voice_player.play()
+	set_music_ducked(get_tree(), true)
+	_safe_play(_voice_player)
 
 
 func play_faction_turn_voice(faction_id: int, gain: float = 0.95) -> void:
@@ -441,6 +829,7 @@ func play_weather_event(fx_kind: String, gain: float = 0.95) -> void:
 	_voice_seq += 1
 	_last_voice_gain = gain
 	_voice_transmission_active = true
+	_voice_uses_radio_ptt = true
 	apply_voice_profile(ALERT_VOICE_PROFILE)
 	_start_carrier_bed(gain * 0.85)
 
@@ -448,12 +837,13 @@ func play_weather_event(fx_kind: String, gain: float = 0.95) -> void:
 	_voice_player.pitch_scale = float(ALERT_VOICE_PROFILE["pitch"])
 	var linear: float = clampf(gain * 1.02 * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
 	_voice_player.volume_db = linear_to_db(linear)
-	_voice_player.play()
+	set_music_ducked(get_tree(), true)
+	_safe_play(_voice_player)
 
 
 func play_sfx(sfx_name: String, gain: float = 0.85, pitch: float = 1.0) -> void:
 	var key := _map_event_name(sfx_name)
-	var clip: AudioStreamWAV = _clips.get(key)
+	var clip := _clips.get(key) as AudioStream
 	if clip == null or _pool.is_empty():
 		return
 	var p: AudioStreamPlayer = _pool[_pool_cursor]
@@ -462,7 +852,7 @@ func play_sfx(sfx_name: String, gain: float = 0.85, pitch: float = 1.0) -> void:
 	var linear: float = clampf(gain * GameSession.sfx_volume * GameSession.master_volume, 0.001, 1.5)
 	p.volume_db = linear_to_db(linear)
 	p.pitch_scale = clampf(pitch, 0.5, 2.5)
-	p.play()
+	_safe_play(p)
 
 
 func set_charge_loop(active: bool, power01: float = 0.0) -> void:
@@ -475,7 +865,7 @@ func set_charge_loop(active: bool, power01: float = 0.0) -> void:
 		_charge_player.volume_db = linear_to_db(linear)
 		_charge_player.pitch_scale = lerpf(0.82, 1.24, p01)
 		if not _charge_active or not _charge_player.playing:
-			_charge_player.play()
+			_safe_play(_charge_player)
 		_charge_active = true
 	else:
 		if _charge_active and _charge_player.playing:

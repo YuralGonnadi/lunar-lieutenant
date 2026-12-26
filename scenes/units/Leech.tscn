@@ -1,17 +1,19 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_yrp4r"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/leech.tres" id="2_l7nv0"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/leech_spinner.tres" id="3_ij8k5"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/leech.res" id="2_l7nv0"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/leech_spinner.res" id="3_ij8k5"]
 
 [node name="Leech" type="Node3D"]
 script = ExtResource("1_yrp4r")
 unit_role = "projectile"
+armor_style = "biosphere"
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 mesh = ExtResource("2_l7nv0")
 
 [node name="AnimSpinner" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.16, 0)
 mesh = ExtResource("3_ij8k5")
 
 [node name="CalibratedGlow" type="OmniLight3D" parent="."]

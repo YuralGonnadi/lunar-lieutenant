@@ -3,7 +3,7 @@ render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, specular_sch
 
 // 128x128 RGBAF: R = height, G = scorch, B = fog [0..1], A = unused
 uniform sampler2D u_height_fog_tex : filter_linear, repeat_enable;
-// 128x128 RGF: R = finite-volume blue waterDepth, G = deep royal-purple Energy Pool poolDepth
+// 128x128 RGBAF: R = waterDepth, G = poolDepth, B = extrapolated flat waterSurface (> -500) OR encoded poolRim (< -1500: -2000-surf) OR -999 dry, A = flowSpeed
 uniform sampler2D u_liquid_tex : filter_linear, repeat_enable;
 // Seamless tileable RGBA8 procedural noise
 uniform sampler2D u_noise_tex : filter_linear_mipmap, repeat_enable;
@@ -58,14 +58,40 @@ vec4 sample_bicubic_bspline(sampler2D tex, vec2 uv, vec2 tex_size) {
 	return mix(mix(s11, s01, g0.x), mix(s10, s00, g0.x), g0.y);
 }
 
+// Valid-only bilinear sampler for extrapolated flat water surface (B > -500) so dry/pool sentinels never bleed!
+vec2 sample_valid_water_surface(vec2 uv) {
+	vec2 tc = uv * 128.0 - 0.5;
+	vec2 f = fract(tc);
+	ivec2 b = ivec2(floor(tc));
+	ivec2 i00 = ivec2(b.x & 127, b.y & 127);
+	ivec2 i10 = ivec2((b.x + 1) & 127, b.y & 127);
+	ivec2 i01 = ivec2(b.x & 127, (b.y + 1) & 127);
+	ivec2 i11 = ivec2((b.x + 1) & 127, (b.y + 1) & 127);
+
+	float s00 = texelFetch(u_liquid_tex, i00, 0).b;
+	float s10 = texelFetch(u_liquid_tex, i10, 0).b;
+	float s01 = texelFetch(u_liquid_tex, i01, 0).b;
+	float s11 = texelFetch(u_liquid_tex, i11, 0).b;
+
+	float w00 = (s00 > -500.0) ? ((1.0 - f.x) * (1.0 - f.y)) : 0.0;
+	float w10 = (s10 > -500.0) ? (f.x * (1.0 - f.y)) : 0.0;
+	float w01 = (s01 > -500.0) ? ((1.0 - f.x) * f.y) : 0.0;
+	float w11 = (s11 > -500.0) ? (f.x * f.y) : 0.0;
+
+	float w_tot = w00 + w10 + w01 + w11;
+	if (w_tot <= 0.0001) {
+		return vec2(-999.0, 0.0);
+	}
+	return vec2((s00 * w00 + s10 * w10 + s01 * w01 + s11 * w11) / w_tot, 1.0);
+}
+
 void vertex() {
 	vec2 xz = u_patch_origin + VERTEX.xz;
 	float ws = max(u_world_size, 1.0);
 	vec2 uv = xz / ws;
 
 	float terrain_h = textureLod(u_height_fog_tex, uv, 0.0).r;
-	vec2 liq = textureLod(u_liquid_tex, uv, 0.0).rg;
-	float depth = max(liq.r, liq.g);
+	vec4 liq = textureLod(u_liquid_tex, uv, 0.0);
 
 	float eps = 1.0 / 128.0;
 	vec2 uv_l = uv - vec2(eps, 0.0);
@@ -78,66 +104,30 @@ void vertex() {
 	float hU = textureLod(u_height_fog_tex, uv_u, 0.0).r;
 	v_grad = vec2(hR - hL, hU - hD);
 
-	float wy;
-	float geo_flat_global = 1.0 - step(0.5, u_geothermal_mode);
-	if (depth > 0.008) {
-		// Finite-volume liquid elevation: ocean uses traveling swell; pools use calm in-place standing breathing heave (zero directional drift!)
-		float v_is_pool = smoothstep(0.02, 0.14, liq.g - liq.r * 0.5);
-		float geo_flat = 1.0 - step(0.5, u_geothermal_mode) * v_is_pool;
-		float wave_amp = smoothstep(0.05, 0.85, depth) * mix(0.045, 0.024, v_is_pool) * geo_flat;
-		float w1 = sin(xz.x * 1.05 + xz.y * 0.65 + TIME * 1.35);
-		float w2 = cos(xz.x * 0.62 - xz.y * 1.18 - TIME * 1.02);
-		float ocean_w = w1 * 0.58 + w2 * 0.42;
+	float wy = terrain_h - 0.12;
+	float geo_flat = 1.0 - step(0.5, u_geothermal_mode);
+
+	if (liq.g > 0.008 && liq.g >= liq.r * 0.8) {
+		// Calm in-place standing breathing heave on translucent Energy Pools (zero directional drift!)
+		float wave_amp = smoothstep(0.05, 0.85, liq.g) * 0.024 * geo_flat;
 		float pool_stand = sin(xz.x * 1.10) * cos(xz.y * 1.05) * sin(TIME * 1.05) * 0.60
 		                 + cos(xz.x * 1.55 - xz.y * 1.45) * cos(TIME * 0.82 + 1.2) * 0.40;
-		// +0.075 vertical cushion on fluid pools keeps the C2 B-Spline shoreline cleanly above coarse 1u terrain triangles
-		wy = terrain_h + depth + (0.075 * v_is_pool * geo_flat) + mix(ocean_w, pool_stand, v_is_pool) * wave_amp;
-	} else {
-		// Unrolled 8-tap neighbor snap: dry shore vertices snap flat to neighbor liquid
-		// surface so water never climbs banks; dry upland vertices sink below terrain.
-		float w_sum = 0.0;
-		float s_sum = 0.0;
-		float p_sum = 0.0;
-
-		vec2 liq_l = textureLod(u_liquid_tex, uv_l, 0.0).rg;
-		float nd_l = max(liq_l.r, liq_l.g);
-		if (nd_l > 0.008) { s_sum += (hL + nd_l) * nd_l; w_sum += nd_l; p_sum += liq_l.g; }
-
-		vec2 liq_r = textureLod(u_liquid_tex, uv_r, 0.0).rg;
-		float nd_r = max(liq_r.r, liq_r.g);
-		if (nd_r > 0.008) { s_sum += (hR + nd_r) * nd_r; w_sum += nd_r; p_sum += liq_r.g; }
-
-		vec2 liq_d = textureLod(u_liquid_tex, uv_d, 0.0).rg;
-		float nd_d = max(liq_d.r, liq_d.g);
-		if (nd_d > 0.008) { s_sum += (hD + nd_d) * nd_d; w_sum += nd_d; p_sum += liq_d.g; }
-
-		vec2 liq_u = textureLod(u_liquid_tex, uv_u, 0.0).rg;
-		float nd_u = max(liq_u.r, liq_u.g);
-		if (nd_u > 0.008) { s_sum += (hU + nd_u) * nd_u; w_sum += nd_u; p_sum += liq_u.g; }
-
-		// Also check diagonals so lake corners don't plunge below the terrain
-		vec2 uv_ul = uv + vec2(-eps, eps);
-		vec2 liq_ul = textureLod(u_liquid_tex, uv_ul, 0.0).rg;
-		float nd_ul = max(liq_ul.r, liq_ul.g);
-		if (nd_ul > 0.008) { s_sum += (textureLod(u_height_fog_tex, uv_ul, 0.0).r + nd_ul) * nd_ul * 0.7; w_sum += nd_ul * 0.7; p_sum += liq_ul.g * 0.7; }
-
-		vec2 uv_ur = uv + vec2(eps, eps);
-		vec2 liq_ur = textureLod(u_liquid_tex, uv_ur, 0.0).rg;
-		float nd_ur = max(liq_ur.r, liq_ur.g);
-		if (nd_ur > 0.008) { s_sum += (textureLod(u_height_fog_tex, uv_ur, 0.0).r + nd_ur) * nd_ur * 0.7; w_sum += nd_ur * 0.7; p_sum += liq_ur.g * 0.7; }
-
-		vec2 uv_dl = uv + vec2(-eps, -eps);
-		vec2 liq_dl = textureLod(u_liquid_tex, uv_dl, 0.0).rg;
-		float nd_dl = max(liq_dl.r, liq_dl.g);
-		if (nd_dl > 0.008) { s_sum += (textureLod(u_height_fog_tex, uv_dl, 0.0).r + nd_dl) * nd_dl * 0.7; w_sum += nd_dl * 0.7; p_sum += liq_dl.g * 0.7; }
-
-		vec2 uv_dr = uv + vec2(eps, -eps);
-		vec2 liq_dr = textureLod(u_liquid_tex, uv_dr, 0.0).rg;
-		float nd_dr = max(liq_dr.r, liq_dr.g);
-		if (nd_dr > 0.008) { s_sum += (textureLod(u_height_fog_tex, uv_dr, 0.0).r + nd_dr) * nd_dr * 0.7; w_sum += nd_dr * 0.7; p_sum += liq_dr.g * 0.7; }
-
-		float pool_lift = (p_sum > 0.01) ? (0.075 * geo_flat_global) : 0.0;
-		wy = (w_sum > 0.0) ? (s_sum / w_sum + pool_lift) : (terrain_h - 0.12);
+		// +0.075 vertical cushion keeps the C2 B-Spline shoreline cleanly above coarse 1u terrain triangles
+		wy = terrain_h + liq.g + (0.075 * geo_flat) + pool_stand * wave_amp;
+	} else if (liq.b > -950.0) {
+		// Extrapolated flat ocean/lake surface: deep interior uses bilinear liq.b; shore uses 4-tap valid-only filter!
+		vec2 ws_info = (liq.r > 0.35 && liq.b > -500.0) ? vec2(liq.b, 1.0) : sample_valid_water_surface(uv);
+		if (ws_info.y > 0.5) {
+			float water_plane_y = ws_info.x;
+			float local_d = max(water_plane_y - terrain_h, 0.0);
+			float wave_amp = smoothstep(0.08, 0.90, local_d) * (0.024 + clamp(liq.a, 0.0, 2.0) * 0.022);
+			float stand_w = sin(xz.x * 0.95) * cos(xz.y * 0.88) * sin(TIME * 1.15) * 0.55
+			              + cos(xz.x * 1.40 - xz.y * 1.25) * cos(TIME * 0.92 + 0.8) * 0.45;
+			wy = water_plane_y + stand_w * wave_amp;
+		}
+	} else if (liq.b < -1500.0) {
+		// CPU-precomputed 1-ring Energy Pool rim lift (encoded as -2000.0 - poolSurf)
+		wy = (-2000.0 - liq.b) + (0.075 * geo_flat);
 	}
 
 	VERTEX.y = wy;
@@ -155,13 +145,15 @@ void fragment() {
 	vec4 h_data = textureLod(u_height_fog_tex, v_uv, 0.0);
 	float fog_val = (u_fog_enabled > 0.5) ? clamp(h_data.b, 0.0, 1.0) : 1.0;
 
-	vec2 liq = textureLod(u_liquid_tex, v_uv, 0.0).rg;
-	float is_pool = smoothstep(0.02, 0.14, liq.g - liq.r * 0.5);
+	vec4 liq = textureLod(u_liquid_tex, v_uv, 0.0);
 	float geo_mode = step(0.5, u_geothermal_mode);
 
-	// True C2-continuous 4-tap Cubic B-Spline pool depth: mathematically smooth curves, ZERO bilinear texel kinks!
-	float smooth_pool_d = sample_bicubic_bspline(u_liquid_tex, v_uv, vec2(128.0)).g;
-	is_pool = max(is_pool, smoothstep(0.04, 0.14, smooth_pool_d - liq.r * 0.5));
+	// True C2-continuous 4-tap Cubic B-Spline depth & terrain lookup: mathematically smooth curves, ZERO bilinear texel kinks!
+	vec4 smooth_liq = sample_bicubic_bspline(u_liquid_tex, v_uv, vec2(128.0));
+	float smooth_terrain_h = sample_bicubic_bspline(u_height_fog_tex, v_uv, vec2(128.0)).r;
+	float smooth_water_d = max(smooth_liq.r, 0.0);
+	float smooth_pool_d = max(smooth_liq.g, 0.0);
+	float is_pool = smoothstep(0.02, 0.14, max(liq.g, smooth_pool_d) - max(liq.r, smooth_water_d) * 0.5);
 
 	vec2 wp = v_toroidal_xz;
 	// Gentle 4K per-pixel organic scalloped shoreline undulation riding the C2 B-Spline contour
@@ -171,17 +163,27 @@ void fragment() {
 	float scallop_env = smoothstep(0.06, 0.22, smooth_pool_d) * smoothstep(0.62, 0.18, smooth_pool_d);
 	float edge_depth_pool = max(smooth_pool_d + scallop_wave * scallop_env * 0.042 * (1.0 - geo_mode), 0.0);
 
-	float tex_depth = mix(max(liq.r, liq.g), mix(edge_depth_pool, liq.g, geo_mode), is_pool);
-	float terrain_h = h_data.r;
-	float geo_depth = v_world_pos.y - terrain_h;
+	// Flat extrapolated water surface intersection eliminates stairstepping on ocean/lake shorelines
+	vec2 ws_frag = (liq.r > 0.35 && liq.b > -500.0) ? vec2(liq.b, 1.0) : sample_valid_water_surface(v_uv);
+	float bank_h = mix(h_data.r, smooth_terrain_h, 0.55);
+	float raw_plane_d = (ws_frag.y > 0.5) ? (ws_frag.x - bank_h) : 0.0;
+	float shore_ripple = scallop_wave * 0.016 * smoothstep(0.0, 0.16, raw_plane_d) * smoothstep(0.40, 0.08, raw_plane_d);
+	float water_plane_d = max(raw_plane_d + shore_ripple, 0.0);
+	float water_presence = smoothstep(0.002, 0.032, smooth_water_d);
+	float effective_water_d = water_plane_d * water_presence;
+
+	float tex_depth = mix(effective_water_d, mix(edge_depth_pool, liq.g, geo_mode), is_pool);
+	float geo_depth = v_world_pos.y - smooth_terrain_h;
 	// For fluid pools, the C2 Cubic B-Spline pool_feather defines the shoreline cleanly above 1u terrain triangles
-	float geo_valid = mix(smoothstep(-0.02, 0.04, geo_depth), smoothstep(-0.14, -0.02, geo_depth), is_pool * (1.0 - geo_mode));
-	float valid = step(0.008, fog_val) * smoothstep(0.015, 0.065, tex_depth) * geo_valid;
+	float geo_valid = mix(smoothstep(-0.015, 0.025, effective_water_d), smoothstep(-0.14, -0.02, geo_depth), is_pool * (1.0 - geo_mode));
+	float valid = step(0.008, fog_val) * smoothstep(0.008, 0.045, tex_depth) * geo_valid;
 
 	float depth = max(tex_depth, 0.0);
 
-	// Smooth, moire-free dual-layer world-space dynamic water ripples
-	float flow_speed = mix(0.45, 1.15, smoothstep(0.12, 2.0, depth));
+	// Smooth, moire-free dual-layer world-space dynamic water ripples driven by finite-volume flowSpeed (liq.a)
+	float hyd_speed = clamp(liq.a, 0.0, 2.5);
+	float rush_factor = smoothstep(0.06, 0.65, hyd_speed);
+	float flow_speed = mix(0.22, 1.25, smoothstep(0.06, 0.90, hyd_speed));
 	vec2 dir_a = vec2(0.842, 0.539);
 	vec2 dir_b = vec2(-0.485, 0.874);
 
@@ -386,11 +388,12 @@ void fragment() {
 	vec3 pool_body = mix(purple_pool_body, geo_pool_body, geo_mode);
 	vec3 water_body = mix(ocean_body, pool_body, is_pool);
 
-	// Crisp crystalline ocean foam (energy pools & geothermal vents blend cleanly into crater rock)
-	float foam_band = smoothstep(0.030, 0.085, depth) * smoothstep(0.200, 0.095, depth);
-	float foam_edge = foam_band * smoothstep(0.32, 0.72, n_flow.g);
-	vec3 ocean_foam = vec3(0.32, 0.56, 0.84);
-	vec3 albedo = mix(water_body, ocean_foam, foam_edge * 0.28 * (1.0 - is_pool));
+	// Crisp crystalline ocean foam + rushing-channel rapids foam (energy pools & geothermal vents blend cleanly into crater rock)
+	float foam_band = smoothstep(0.015, 0.065, effective_water_d) * smoothstep(0.185, 0.075, effective_water_d);
+	float rapid_foam = rush_factor * smoothstep(0.30, 0.70, n_flow.g) * 0.50;
+	float foam_edge = clamp(foam_band * smoothstep(0.32, 0.72, n_flow.g) + rapid_foam, 0.0, 1.0);
+	vec3 ocean_foam = mix(vec3(0.32, 0.56, 0.84), vec3(0.76, 0.88, 0.98), rush_factor);
+	vec3 albedo = mix(water_body, ocean_foam, foam_edge * 0.30 * (1.0 - is_pool));
 
 	// Emission: Ocean vs Restrained "Slightly Glowing" Deep Violet Liquid vs Incandescent Geothermal Magma
 	float star_glint = pow(max(n_flow.g, 0.0), 9.0) * 0.55;
@@ -410,8 +413,8 @@ void fragment() {
 	vec3 pool_em = mix(purple_pool_em, geo_pool_em, geo_mode);
 	vec3 emission = mix(ocean_em, pool_em, is_pool);
 
-	// Silky C2-continuous Cubic B-Spline waterline strictly inside the lifted rim (zero 1u polygon chords!)
-	float ocean_feather = smoothstep(0.016, 0.14, depth);
+	// Silky flat-plane ocean shoreline & C2-continuous Cubic B-Spline pool waterline (zero 1u polygon chords!)
+	float ocean_feather = smoothstep(0.006, 0.085, effective_water_d);
 	float pool_feather = smoothstep(0.155, 0.235, edge_depth_pool);
 	float geo_feather = smoothstep(0.016, 0.14, liq.g);
 	float edge_feather = mix(ocean_feather, mix(pool_feather, geo_feather, geo_mode), is_pool);

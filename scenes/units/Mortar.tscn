@@ -1,8 +1,8 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UnitVisual.gd" id="1_pfm2t"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/mortar_hub.tres" id="2_wbiq2"]
-[ext_resource type="ArrayMesh" path="res://assets/meshes/mortar_hub_turret.tres" id="3_8h6u6"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/mortar_hub.res" id="2_wbiq2"]
+[ext_resource type="ArrayMesh" path="res://assets/meshes/mortar_hub_turret.res" id="3_8h6u6"]
 
 [node name="Mortar" type="Node3D"]
 script = ExtResource("1_pfm2t")

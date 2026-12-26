@@ -1,8 +1,17 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="StandardMaterial3D" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/textures/lunar_hub/hull_normal.png" id="1_gjd8s"]
+[ext_resource type="Texture2D" path="res://assets/textures/lunar_hub/hull_roughness.png" id="2_irujc"]
 
 [resource]
 resource_name = "mat_2_titanium"
 albedo_color = Color(0.62, 0.67, 0.74, 1)
-metallic = 0.9
+metallic = 0.58
 metallic_specular = 0.75
-roughness = 0.24
+roughness = 0.44
+roughness_texture = ExtResource("2_irujc")
+normal_enabled = true
+normal_scale = 0.4
+normal_texture = ExtResource("1_gjd8s")
+uv1_scale = Vector3(1.35, 1.35, 1.35)
+texture_filter = 5
